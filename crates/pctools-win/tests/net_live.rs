@@ -4,15 +4,26 @@
 #![cfg(windows)]
 
 use std::net::Ipv4Addr;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use pctools_core::action::{ActionContext, Status};
 
 use pctools_core::net::{self, NetProbe, Targets, speed};
 use pctools_win::WindowsNet;
 
 const NET: WindowsNet = WindowsNet;
 
+/// The DNS test changes settings the other tests depend on.
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[test]
 fn adapters_have_a_primary_connection() {
+    let _g = serial();
     let adapters = NET.adapters().expect("adapters");
     for a in &adapters {
         println!(
@@ -49,6 +60,7 @@ fn icmp_echo_ttl_and_df() {
 
 #[test]
 fn diagnosis_on_a_connected_runner_is_healthy() {
+    let _g = serial();
     let d = net::diagnose(&NET, &Targets::default());
     for c in &d.checks {
         println!("{:<22} {:<5} {}", c.label, c.ok, c.detail);
@@ -79,6 +91,7 @@ fn wifi_status_reads_or_reports_none() {
 
 #[test]
 fn speed_test_reaches_cloudflare() {
+    let _g = serial();
     let targets = speed::SpeedTargets {
         streams: 2,
         phase_secs: 2.0,
@@ -90,4 +103,30 @@ fn speed_test_reaches_cloudflare() {
     println!("{r:#?}");
     assert!(r.download_mbps > 1.0, "{:?}", r.notes);
     assert!(r.upload_mbps > 1.0, "{:?}", r.notes);
+}
+
+#[test]
+fn dns_switch_and_restore() {
+    let _g = serial();
+    let reg = pctools_win::netsettings::registry();
+    let action = |id: &str| reg.iter().find(|a| a.id() == id).unwrap();
+    let preview = action("dns-cloudflare").preview(&ActionContext::default());
+    println!("{preview:#?}");
+    assert!(matches!(preview.status, Status::Success | Status::Skipped), "{}", preview.detail);
+
+    if std::env::var("PCTOOLS_DESTRUCTIVE_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let ctx = ActionContext::new(pctools_win::is_elevated());
+    let adapter = pctools_core::net::primary_adapter(&NET.adapters().unwrap()).unwrap().clone();
+    let before = pctools_win::dns_config(&adapter.id).unwrap();
+    let r = action("dns-quad9").run(&ctx);
+    println!("{r:#?}");
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    let during = pctools_win::dns_config(&adapter.id).unwrap();
+    assert_eq!(during.ipv4.as_ref().unwrap()[0].to_string(), "9.9.9.9");
+    let r = action("dns-restore").run(&ctx);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert_eq!(pctools_win::dns_config(&adapter.id).unwrap(), before);
+    assert_eq!(action("dns-restore").preview(&ctx).status, Status::Skipped, "backup is cleared");
 }

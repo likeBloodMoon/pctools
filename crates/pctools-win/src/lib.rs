@@ -8,17 +8,18 @@ pub mod actions;
 pub mod appearance;
 pub mod codes;
 pub mod dism;
+pub mod netsettings;
 pub mod process;
 
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use crate::windows::{WindowsNet, WindowsProbe, is_elevated, relaunch_as_admin, wifi_status};
+pub use crate::windows::{WindowsNet, WindowsProbe, dns_config, is_elevated, relaunch_as_admin, wifi_status};
 
 #[cfg(not(windows))]
 mod stub;
 #[cfg(not(windows))]
-pub use crate::stub::{WindowsNet, WindowsProbe, is_elevated, relaunch_as_admin, wifi_status};
+pub use crate::stub::{WindowsNet, WindowsProbe, dns_config, is_elevated, relaunch_as_admin, wifi_status};
 
 #[cfg(windows)]
 pub(crate) use crate::windows::sys;

@@ -135,13 +135,59 @@ pub fn lookup(server: SocketAddr, name: &str, qtype: QType, timeout: Duration) -
     Err("no answer".into())
 }
 
-/// Public resolvers people actually switch to, with what each is known for.
-pub const PUBLIC_RESOLVERS: &[(&str, [u8; 4], &str)] = &[
-    ("Cloudflare", [1, 1, 1, 1], "Fast, privacy-focused"),
-    ("Google", [8, 8, 8, 8], "Reliable everywhere"),
-    ("Quad9", [9, 9, 9, 9], "Blocks known malware domains"),
-    ("AdGuard", [94, 140, 14, 14], "Blocks ads and trackers"),
-    ("OpenDNS", [208, 67, 222, 222], "Optional family filtering"),
+/// A public DNS service people actually switch to.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Resolver {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub note: &'static str,
+    pub ipv4: [Ipv4Addr; 2],
+    pub ipv6: [Ipv6Addr; 2],
+}
+
+const fn v6(a: u16, b: u16, c: u16, h: u16) -> Ipv6Addr {
+    Ipv6Addr::new(a, b, c, 0, 0, 0, 0, h)
+}
+
+pub const PUBLIC_RESOLVERS: &[Resolver] = &[
+    Resolver {
+        id: "cloudflare",
+        name: "Cloudflare",
+        note: "Fast, privacy-focused",
+        ipv4: [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(1, 0, 0, 1)],
+        ipv6: [v6(0x2606, 0x4700, 0x4700, 0x1111), v6(0x2606, 0x4700, 0x4700, 0x1001)],
+    },
+    Resolver {
+        id: "google",
+        name: "Google",
+        note: "Reliable everywhere",
+        ipv4: [Ipv4Addr::new(8, 8, 8, 8), Ipv4Addr::new(8, 8, 4, 4)],
+        ipv6: [v6(0x2001, 0x4860, 0x4860, 0x8888), v6(0x2001, 0x4860, 0x4860, 0x8844)],
+    },
+    Resolver {
+        id: "quad9",
+        name: "Quad9",
+        note: "Blocks known malware domains",
+        ipv4: [Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(149, 112, 112, 112)],
+        ipv6: [v6(0x2620, 0xfe, 0, 0xfe), v6(0x2620, 0xfe, 0, 0x9)],
+    },
+    Resolver {
+        id: "adguard",
+        name: "AdGuard",
+        note: "Blocks ads and trackers",
+        ipv4: [Ipv4Addr::new(94, 140, 14, 14), Ipv4Addr::new(94, 140, 15, 15)],
+        ipv6: [
+            Ipv6Addr::new(0x2a10, 0x50c0, 0, 0, 0, 0, 0xad1, 0xff),
+            Ipv6Addr::new(0x2a10, 0x50c0, 0, 0, 0, 0, 0xad2, 0xff),
+        ],
+    },
+    Resolver {
+        id: "opendns",
+        name: "OpenDNS",
+        note: "Optional family filtering",
+        ipv4: [Ipv4Addr::new(208, 67, 222, 222), Ipv4Addr::new(208, 67, 220, 220)],
+        ipv6: [v6(0x2620, 0x119, 0x35, 0x35), v6(0x2620, 0x119, 0x53, 0x53)],
+    },
 ];
 
 #[derive(Debug, Clone, Serialize)]

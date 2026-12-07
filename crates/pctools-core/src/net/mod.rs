@@ -24,7 +24,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use stats::PingStats;
 pub use verdict::{ConnectivityInputs, Layer, Verdict, WebProbe};
@@ -135,6 +135,28 @@ pub fn primary_adapter(adapters: &[Adapter]) -> Option<&Adapter> {
         .iter()
         .filter(|a| a.is_usable())
         .min_by_key(|a| (a.ipv4_gateway().is_none(), rank(a)))
+}
+
+/// An adapter's DNS servers per IP version; `None` means automatic (the
+/// router hands them out through DHCP).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DnsConfig {
+    pub ipv4: Option<Vec<IpAddr>>,
+    pub ipv6: Option<Vec<IpAddr>>,
+}
+
+impl DnsConfig {
+    pub fn describe(&self) -> String {
+        let list = |v: &Option<Vec<IpAddr>>| match v {
+            None => "automatic".to_string(),
+            Some(a) => a.iter().map(IpAddr::to_string).collect::<Vec<_>>().join(", "),
+        };
+        if self.ipv4.is_none() && self.ipv6.is_none() {
+            "automatic (from the router)".into()
+        } else {
+            format!("{} (IPv6: {})", list(&self.ipv4), list(&self.ipv6))
+        }
+    }
 }
 
 /// One traceroute hop.

@@ -21,7 +21,7 @@ use pctools_core::model::{BatteryInfo, DiskHealth, DiskSpace, EventSummary, Secu
 use pctools_core::probe::SystemProbe;
 
 pub use elevation::{is_elevated, relaunch_as_admin};
-pub use net::{WindowsNet, wifi_status};
+pub use net::{WindowsNet, dns_config, wifi_status};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WindowsProbe;

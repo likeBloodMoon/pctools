@@ -15,7 +15,7 @@ use windows::Win32::Networking::WinSock::{
 use windows::core::GUID;
 
 use pctools_core::net::wifi::{WifiConnection, WifiNetwork, WifiStatus, quality_to_rssi, standard_name};
-use pctools_core::net::{Adapter, AdapterKind, HopReply, NetProbe};
+use pctools_core::net::{Adapter, AdapterKind, DnsConfig, HopReply, NetProbe};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WindowsNet;
@@ -218,6 +218,25 @@ fn reverse_name(address: Ipv4Addr) -> Option<String> {
     };
     let end = host.iter().position(|c| *c == 0).unwrap_or(host.len());
     (rc == 0 && end > 0).then(|| String::from_utf16_lossy(&host[..end]))
+}
+
+/// Static DNS servers from the registry; an empty `NameServer` means DHCP.
+pub fn dns_config(adapter_id: &str) -> Result<DnsConfig> {
+    let hklm = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE);
+    let read = |service: &str| -> Option<Vec<IpAddr>> {
+        let key = hklm
+            .open_subkey(format!(
+                r"SYSTEM\CurrentControlSet\Services\{service}\Parameters\Interfaces\{adapter_id}"
+            ))
+            .ok()?;
+        let value: String = key.get_value("NameServer").ok()?;
+        let list: Vec<IpAddr> = value.split([',', ' ']).filter_map(|s| s.trim().parse().ok()).collect();
+        (!list.is_empty()).then_some(list)
+    };
+    Ok(DnsConfig {
+        ipv4: read("Tcpip"),
+        ipv6: read("Tcpip6"),
+    })
 }
 
 struct Wlan(HANDLE);

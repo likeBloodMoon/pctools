@@ -65,3 +65,7 @@ impl pctools_core::net::NetProbe for WindowsNet {
 pub fn wifi_status() -> Result<Option<pctools_core::net::wifi::WifiStatus>> {
     Ok(None)
 }
+
+pub fn dns_config(_adapter_id: &str) -> Result<pctools_core::net::DnsConfig> {
+    bail!(MESSAGE)
+}

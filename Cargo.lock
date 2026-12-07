@@ -2416,6 +2416,7 @@ dependencies = [
  "chrono",
  "pctools-core",
  "serde",
+ "serde_json",
  "windows",
  "winreg",
  "wmi",
