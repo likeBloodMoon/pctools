@@ -235,7 +235,7 @@ pub fn summarize(findings: &[Finding]) -> String {
         parts.push(format!("{warning} worth looking at"));
     }
     if parts.is_empty() {
-        parts.push(format!("{} minor note(s)", findings.len()));
+        parts.push(crate::format::count(findings.len() as u64, "minor note"));
     }
     parts.join(", ")
 }

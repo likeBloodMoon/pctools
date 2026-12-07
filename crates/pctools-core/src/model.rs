@@ -148,7 +148,7 @@ impl DiskHealth {
             concerns.push(format!("{wear}% of rated write endurance used"));
         }
         if let Some(errors) = self.uncorrected_read_errors.filter(|e| *e > 0) {
-            concerns.push(format!("{errors} uncorrected read error(s)"));
+            concerns.push(crate::format::count(errors, "uncorrected read error"));
         }
         self.verdict = if !concerns.is_empty() {
             DiskVerdict::Attention
@@ -374,14 +374,26 @@ impl EventSummary {
             .count() as u32;
 
         let verdict = if !crashes.is_empty() {
+            let times = match crashes.len() {
+                1 => "once".to_string(),
+                2 => "twice".to_string(),
+                n => format!("{n} times"),
+            };
             format!(
-                "This machine has crashed or lost power unexpectedly {} time(s) in the last {days} day(s).",
-                crashes.len()
+                "This machine has crashed or lost power unexpectedly {times} in the last {}.",
+                crate::format::count(days as u64, "day")
             )
         } else if disk_errors > 0 {
-            format!("{disk_errors} disk or filesystem error(s) in the last {days} day(s). Check disk health.")
+            format!(
+                "{} in the last {}. Check disk health.",
+                crate::format::count(disk_errors as u64, "disk or filesystem error"),
+                crate::format::count(days as u64, "day")
+            )
         } else {
-            format!("No crashes or disk errors in the last {days} day(s).")
+            format!(
+                "No crashes or disk errors in the last {}.",
+                crate::format::count(days as u64, "day")
+            )
         };
 
         Self {
@@ -596,7 +608,7 @@ mod tests {
         assert_eq!(s.crashes.len(), 2);
         assert_eq!(s.crashes[0].provider, "BugCheck", "newest first");
         assert_eq!(s.disk_errors, 1);
-        assert!(s.verdict.contains("2 time(s)"));
+        assert!(s.verdict.contains("twice"), "{}", s.verdict);
 
         let quiet = EventSummary::summarize(7, vec![event("disk", 7, 1)]);
         assert!(quiet.crashes.is_empty());

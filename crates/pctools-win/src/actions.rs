@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use pctools_core::action::{Action, ActionContext, ActionResult, Change, Mode, Risk, Status};
 use pctools_core::clean::{CleanReport, CleanTarget, TargetKind};
 use pctools_core::cleanup::{CleanupAction, NoteFn, PrepareFn};
-use pctools_core::format::format_bytes;
+use pctools_core::format::{count, format_bytes};
 
 use crate::dism::{self, DismOutcome};
 use crate::process::run_hidden;
@@ -521,18 +521,18 @@ impl Action for RecycleBin {
         let mut result = ActionResult::simple(self.id(), mode, Status::Success, "");
         result.changes.push(Change {
             target: "Recycle Bin (all drives)".into(),
-            what: format!("{what} {items} item(s)"),
+            what: format!("{what} {}", count(items, "item")),
             bytes: Some(bytes),
         });
         result.freed_bytes = Some(bytes);
         if mode == Mode::Preview {
-            result.detail = format!("Would empty {items} item(s), freeing {}.", format_bytes(bytes));
+            result.detail = format!("Would empty {}, freeing {}.", count(items, "item"), format_bytes(bytes));
         } else if let Err(e) = sys::empty_recycle_bin() {
             result.status = Status::Failed;
             result.freed_bytes = None;
             result.detail = format!("Windows could not empty the Recycle Bin: {e}");
         } else {
-            result.detail = format!("Emptied {items} item(s), {} freed.", format_bytes(bytes));
+            result.detail = format!("Emptied {}, {} freed.", count(items, "item"), format_bytes(bytes));
         }
         timed(started, result)
     }
@@ -647,8 +647,10 @@ impl Action for ComponentStore {
                     r.detail = "Windows says no cleanup is needed right now.".into();
                 }
                 (_, Some(n)) => {
-                    r.detail =
-                        format!("Windows recommends a cleanup: {n} reclaimable package(s). DISM reports space freed only afterwards.")
+                    r.detail = format!(
+                        "Windows recommends a cleanup: {} can go. DISM reports the space freed only afterwards.",
+                        count(n as u64, "old package")
+                    )
                 }
                 _ => r.detail = "DISM analysed the component store; see the details.".into(),
             }
@@ -736,7 +738,8 @@ impl Action for WindowsOld {
                 mode,
                 Status::Skipped,
                 format!(
-                    "Windows.old is {days} day(s) old, so going back is still possible. It can be removed from day 10, and Windows usually removes it itself."
+                    "Windows.old is {} old, so going back is still possible. It can be removed from day 10, and Windows usually removes it itself.",
+                    count(days, "day")
                 ),
             );
         }

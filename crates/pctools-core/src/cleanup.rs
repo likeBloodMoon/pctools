@@ -117,7 +117,14 @@ pub fn summarize(id: &str, mode: Mode, report: &CleanReport, extra: Option<Strin
         parts.push(format!("{} too recent to delete, kept", files(report.kept_recent())));
     }
     if needs_admin > 0 {
-        parts.push(format!("{needs_admin} location(s) need administrator rights"));
+        parts.push(format!(
+            "{} administrator rights",
+            if needs_admin == 1 {
+                "1 location needs".to_string()
+            } else {
+                format!("{needs_admin} locations need")
+            }
+        ));
     }
     parts.extend(extra);
     let detail = format!("{}.", parts.join("; "));

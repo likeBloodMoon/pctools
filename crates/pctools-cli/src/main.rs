@@ -143,10 +143,10 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 );
             }
             logger.info(format!(
-                "Health report: score {} ({}), {} finding(s)",
+                "Health report: score {} ({}), {}",
                 report.score,
                 report.grade.label(),
-                report.findings.len()
+                pctools_core::format::count(report.findings.len() as u64, "finding")
             ));
             emit(cli, &report, text::health)?;
             // The report itself succeeded; a section it could not read is a warning.

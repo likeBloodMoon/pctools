@@ -13,6 +13,12 @@ pub fn format_bytes(bytes: u64) -> String {
 }
 
 /// Formats an uptime as "3d 4h 12m".
+/// "1 item", "3 items". Every noun the app counts takes a plain "s".
+pub fn count(n: impl Into<u64>, noun: &str) -> String {
+    let n = n.into();
+    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
+}
+
 pub fn format_duration_secs(secs: u64) -> String {
     let days = secs / 86_400;
     let hours = (secs % 86_400) / 3_600;

@@ -14,7 +14,10 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1.0.105"
 chrono = "0.4.45"
-eframe = "0.38.0"
+# Only what a Windows desktop app uses: no Wayland, no web screen reader,
+# no system font scan (Segoe UI is loaded directly). wgpu stays: it falls
+# back to software rendering (WARP) on PCs with broken GPU drivers.
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "wgpu", "x11"] }
 egui-phosphor = { version = "0.15.0", features = ["regular", "fill"] }
 egui_extras = "0.38"
 egui_plot = "0.39"

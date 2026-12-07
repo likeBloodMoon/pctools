@@ -80,7 +80,15 @@ pub fn health(r: &HealthReport) -> String {
     for b in &r.battery {
         let _ = writeln!(out, "Battery\n  {}: {}\n", b.name, b.verdict);
     }
-    let _ = writeln!(out, "Startup\n  {} program(s) start with Windows\n", r.startup_count);
+    let _ = writeln!(
+        out,
+        "Startup\n  {} with Windows\n",
+        if r.startup_count == 1 {
+            "1 program starts".to_string()
+        } else {
+            format!("{} programs start", r.startup_count)
+        }
+    );
 
     if !r.unavailable.is_empty() {
         let _ = writeln!(out, "Could not read");
@@ -129,7 +137,12 @@ pub fn storage(r: &StorageReport) -> String {
             let _ = writeln!(out, "  {:>10}  {}", format_bytes(e.size), e.path.display());
         }
         if u.skipped_folders > 0 {
-            let _ = writeln!(out, "\n{} folder(s) could not be opened and were skipped.", u.skipped_folders);
+            let _ = writeln!(
+                out,
+                "\n{} could not be opened and {} skipped.",
+                pctools_core::format::count(u.skipped_folders, "folder"),
+                if u.skipped_folders == 1 { "was" } else { "were" }
+            );
         }
     }
     out
@@ -142,7 +155,13 @@ pub fn security(s: &SecurityStatus) -> String {
         Some(d) => {
             let age = d
                 .signature_age_days
-                .map(|a| format!("{a} day(s) old"))
+                .map(|a| {
+                    if a == 0 {
+                        "updated today".to_string()
+                    } else {
+                        format!("{} old", pctools_core::format::count(a as u64, "day"))
+                    }
+                })
                 .unwrap_or_else(|| "age unknown".into());
             let _ = writeln!(
                 out,

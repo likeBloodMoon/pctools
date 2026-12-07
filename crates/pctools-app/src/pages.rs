@@ -302,7 +302,10 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
                     usage.duration_ms as f64 / 1000.0
                 );
                 if usage.skipped_folders > 0 {
-                    note.push_str(&format!(" · {} folder(s) could not be opened", usage.skipped_folders));
+                    note.push_str(&format!(
+                        " · {} could not be opened",
+                        pctools_core::format::count(usage.skipped_folders, "folder")
+                    ));
                 }
                 if usage.cancelled {
                     note.push_str(" · stopped early, totals are partial");
@@ -449,7 +452,11 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
                         "Real-time protection {}, signatures {}",
                         if d.real_time_protection { "on" } else { "off" },
                         d.signature_age_days
-                            .map(|a| format!("{a} day(s) old"))
+                            .map(|a| if a == 0 {
+                                "updated today".to_string()
+                            } else {
+                                format!("{} old", pctools_core::format::count(a as u64, "day"))
+                            })
                             .unwrap_or_else(|| "age unknown".into())
                     ),
                     if d.real_time_protection { Level::Good } else { Level::Caution },

@@ -183,10 +183,10 @@ impl PcToolsApp {
                 build_report(&WindowsProbe, &ReportOptions::default())
             };
             logger.info(format!(
-                "Health report: score {} ({}), {} finding(s), {} of {} checks read, {} ms",
+                "Health report: score {} ({}), {}, {} of {} checks read, {} ms",
                 report.score,
                 report.grade.label(),
-                report.findings.len(),
+                pctools_core::format::count(report.findings.len() as u64, "finding"),
                 report.sections_read,
                 report.sections_total,
                 report.duration_ms
