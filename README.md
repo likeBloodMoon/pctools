@@ -170,7 +170,7 @@ Riskier features come later, and each version stops for testing before the next 
 | v0.1 | Read-only dashboard, health score, storage analysis, security checks ✅ |
 | **v0.2** | Cleanup: 16 actions with a preview of exactly what goes, Quick and Storage profiles ✅ |
 | v0.3 | Network diagnostics that name the failing layer, then DNS and adapter settings. A redesigned interface. |
-| v0.4 | Startup programs, services and Windows preferences, all reversible |
+| v0.4 | Startup programs, services and Windows preferences, plus a Tweaks page: privacy, telemetry, ads and suggestions, Copilot and Recall, gaming and visual settings. Every tweak shows what it changes first and has its own undo |
 | v0.5 | Repair: DISM, SFC and CHKDSK, behind a restore point |
 | v0.6 | Windows Update, winget, bloatware from an allowlist, your own profiles, scheduling, HTML/JSON/CSV reports |
 
