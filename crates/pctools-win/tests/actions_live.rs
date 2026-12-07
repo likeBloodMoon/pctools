@@ -68,14 +68,14 @@ fn preview_of_temp_matches_a_second_preview() {
     assert!(s + 1024 * 1024 >= f, "second preview much smaller: {f} then {s}");
 }
 
+/// A file that arrived three days ago: both times set back, because the
+/// cleanup keeps anything modified *or created* in the last day.
 fn old_file(path: &PathBuf, bytes: usize) {
+    use std::os::windows::fs::FileTimesExt;
     fs::write(path, vec![7u8; bytes]).unwrap();
-    File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(SystemTime::now() - Duration::from_secs(3 * 86_400))
-        .unwrap();
+    let then = SystemTime::now() - Duration::from_secs(3 * 86_400);
+    let times = fs::FileTimes::new().set_modified(then).set_created(then);
+    File::options().write(true).open(path).unwrap().set_times(times).unwrap();
 }
 
 #[test]
