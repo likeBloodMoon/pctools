@@ -5,6 +5,7 @@
 //! anywhere, but every probe returns "only available on Windows".
 
 pub mod actions;
+pub mod appearance;
 pub mod codes;
 pub mod dism;
 pub mod process;

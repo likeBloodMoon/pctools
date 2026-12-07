@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
+use egui_phosphor::regular as icon;
 
 use pctools_core::health::{HealthReport, ReportOptions, build_report};
 use pctools_core::log::Logger;
@@ -12,7 +13,8 @@ use pctools_win::WindowsProbe;
 
 use crate::job::Job;
 use crate::pages;
-use crate::widgets;
+use crate::theme::{self, ThemeChoice, p};
+use crate::ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
@@ -51,6 +53,19 @@ impl Page {
         }
     }
 
+    pub fn icon(self) -> &'static str {
+        match self {
+            Page::Dashboard => icon::HOUSE,
+            Page::Storage => icon::HARD_DRIVES,
+            Page::Health => icon::HEARTBEAT,
+            Page::Maintenance => icon::BROOM,
+            Page::Network => icon::WIFI_HIGH,
+            Page::Software => icon::PACKAGE,
+            Page::Preferences => icon::SLIDERS,
+            Page::Log => icon::SCROLL,
+        }
+    }
+
     /// The version a page arrives in, if it is not here yet.
     pub fn arrives_in(self) -> Option<&'static str> {
         match self {
@@ -67,21 +82,27 @@ impl Page {
 }
 
 pub struct LaunchOptions {
-    pub light: bool,
+    pub theme: ThemeChoice,
     pub page: Page,
 }
 
 impl LaunchOptions {
-    /// `--theme light|dark` and `--page <name>`, as `Start-PCTools` took them.
+    /// `--theme system|light|dark` and `--page <name>`.
     pub fn from_args(args: &[String]) -> Self {
         let mut options = LaunchOptions {
-            light: false,
+            theme: ThemeChoice::System,
             page: Page::Dashboard,
         };
         let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
-                "--theme" => options.light = args.get(i + 1).is_some_and(|t| t.eq_ignore_ascii_case("light")),
+                "--theme" => {
+                    options.theme = match args.get(i + 1).map(|t| t.to_ascii_lowercase()).as_deref() {
+                        Some("light") => ThemeChoice::Light,
+                        Some("dark") => ThemeChoice::Dark,
+                        _ => ThemeChoice::System,
+                    }
+                }
                 "--page" => {
                     if let Some(page) = args.get(i + 1).and_then(|p| Page::from_name(p)) {
                         options.page = page;
@@ -103,7 +124,7 @@ pub struct ScanState {
 
 pub struct PcToolsApp {
     pub page: Page,
-    pub light: bool,
+    pub theme: ThemeChoice,
     pub is_admin: bool,
     pub logger: Arc<Logger>,
     pub health: Job<HealthReport>,
@@ -114,7 +135,8 @@ pub struct PcToolsApp {
 
 impl PcToolsApp {
     pub fn new(cc: &eframe::CreationContext<'_>, options: LaunchOptions) -> Self {
-        widgets::install_style(&cc.egui_ctx, options.light);
+        theme::install_fonts(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx, options.theme);
         let logger = Arc::new(Logger::new());
         let is_admin = pctools_win::is_elevated();
         logger.info(format!(
@@ -131,7 +153,7 @@ impl PcToolsApp {
 
         let mut app = Self {
             page: options.page,
-            light: options.light,
+            theme: options.theme,
             is_admin,
             logger,
             health: Job::Idle,
@@ -155,7 +177,11 @@ impl PcToolsApp {
         self.logger.info("Building health report");
         let logger = Arc::clone(&self.logger);
         self.health = Job::spawn(ctx, move || {
-            let report = build_report(&WindowsProbe, &ReportOptions::default());
+            let report = if crate::demo::enabled() {
+                build_report(&crate::demo::DemoProbe, &ReportOptions::default())
+            } else {
+                build_report(&WindowsProbe, &ReportOptions::default())
+            };
             logger.info(format!(
                 "Health report: score {} ({}), {} finding(s), {} of {} checks read, {} ms",
                 report.score,
@@ -173,9 +199,12 @@ impl PcToolsApp {
     }
 
     pub fn relaunch_as_admin(&mut self) {
-        let page = self.page.title();
-        let theme = if self.light { "light" } else { "dark" };
-        match pctools_win::relaunch_as_admin(&format!("--page {page} --theme {theme}")) {
+        let theme = match self.theme {
+            ThemeChoice::System => "system",
+            ThemeChoice::Light => "light",
+            ThemeChoice::Dark => "dark",
+        };
+        match pctools_win::relaunch_as_admin(&format!("--page {} --theme {theme}", self.page.title())) {
             Ok(()) => {
                 self.logger.info("Restarting as administrator");
                 std::process::exit(0);
@@ -188,35 +217,65 @@ impl PcToolsApp {
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
+        let pal = p();
         ui.add_space(14.0);
-        ui.label(RichText::new("PC Tools").size(22.0).strong());
-        ui.label(RichText::new(format!("v{}", pctools_core::VERSION)).small().weak());
-        ui.add_space(18.0);
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.label(RichText::new(icon::GAUGE).size(20.0).color(pal.accent_text));
+            ui.label(RichText::new("PC Tools").font(theme::semibold(15.0)).color(pal.text));
+        });
+        ui.add_space(14.0);
 
         for page in Page::ALL {
-            let selected = self.page == page;
-            let label = match page.arrives_in() {
-                Some(version) => RichText::new(format!("{}   {version}", page.title())).weak(),
-                None => RichText::new(page.title()),
-            };
-            let button = egui::Button::selectable(selected, label).min_size(egui::vec2(ui.available_width(), 32.0));
-            if ui.add(button).clicked() {
+            if page == Page::Log {
+                ui.add_space(4.0);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+                ui.painter()
+                    .hline(rect.x_range().shrink(8.0), rect.center().y, egui::Stroke::new(1.0, pal.divider));
+                ui.add_space(4.0);
+            }
+            if ui::nav_item(ui, page.icon(), page.title(), self.page == page, page.arrives_in()).clicked() {
                 self.page = page;
             }
         }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.add_space(12.0);
-            let theme_label = if self.light { "Dark theme" } else { "Light theme" };
-            if ui.button(theme_label).clicked() {
-                self.light = !self.light;
-                widgets::install_style(ui.ctx(), self.light);
-            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                ui.label(RichText::new(format!("v{}", pctools_core::VERSION)).small().color(pal.text3));
+            });
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                let before = self.theme;
+                egui::ComboBox::from_id_salt("theme")
+                    .selected_text(match self.theme {
+                        ThemeChoice::System => format!("{}  Windows default", icon::DESKTOP),
+                        ThemeChoice::Light => format!("{}  Light", icon::SUN),
+                        ThemeChoice::Dark => format!("{}  Dark", icon::MOON),
+                    })
+                    .width(ui.available_width() - 10.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.theme, ThemeChoice::System, format!("{}  Windows default", icon::DESKTOP));
+                        ui.selectable_value(&mut self.theme, ThemeChoice::Light, format!("{}  Light", icon::SUN));
+                        ui.selectable_value(&mut self.theme, ThemeChoice::Dark, format!("{}  Dark", icon::MOON));
+                    });
+                if self.theme != before {
+                    theme::apply(ui.ctx(), self.theme);
+                }
+            });
+            ui.add_space(2.0);
             if self.is_admin {
-                ui.label(RichText::new("Running as administrator").small().color(widgets::GOOD));
-            } else if ui
-                .button("Restart as admin")
-                .on_hover_text("BitLocker status, disk wear and battery capacity need administrator rights to read.")
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(format!("{}  Running as administrator", icon::SHIELD_CHECK))
+                            .small()
+                            .color(pal.good),
+                    );
+                });
+            } else if ui::nav_item(ui, icon::SHIELD_STAR, "Restart as admin", false, None)
+                .on_hover_text("System cleanup locations, BitLocker status, disk wear and battery capacity need administrator rights.")
                 .clicked()
             {
                 self.relaunch_as_admin();
@@ -231,45 +290,76 @@ impl eframe::App for PcToolsApp {
         self.scan.job.poll();
         self.maintenance.job.poll();
         if self.health.is_running() || self.scan.job.is_running() || self.maintenance.job.is_running() {
-            // Keep spinners and scan counters moving.
+            // Keep spinners and counters moving.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
+        let pal = p();
 
         egui::Panel::left("nav")
             .resizable(false)
-            .exact_size(200.0)
+            .show_separator_line(false)
+            .exact_size(232.0)
+            .frame(egui::Frame::new().fill(pal.base).inner_margin(egui::Margin::symmetric(6, 4)))
             .show(ui, |ui| self.sidebar(ui));
 
         if let Some(status) = self.status.clone() {
-            egui::Panel::bottom("status").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(status).color(widgets::WARN));
+            egui::Panel::bottom("status")
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(pal.base).inner_margin(10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui::info_bar(ui, ui::Level::Caution, "", &status);
+                    });
                     if ui.small_button("Dismiss").clicked() {
                         self.status = None;
                     }
                 });
-            });
         }
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.add_space(8.0);
-                match self.page {
-                    Page::Dashboard => pages::dashboard(self, ui),
-                    Page::Storage => pages::storage(self, ui),
-                    Page::Health => pages::health(self, ui),
-                    Page::Log => pages::log(self, ui),
-                    Page::Maintenance => {
-                        let logger = Arc::clone(&self.logger);
-                        if crate::maintenance::page(&mut self.maintenance, ui, self.is_admin, &logger) {
-                            // Disk space changed; refresh the numbers everywhere.
-                            self.refresh_health(ui.ctx());
-                        }
-                    }
-                    other => pages::coming_soon(ui, other),
-                }
+        if crate::demo::enabled() {
+            egui::Panel::top("demo")
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(pal.base).inner_margin(egui::Margin::symmetric(28, 8)))
+                .show(ui, |ui| {
+                    ui::info_bar(
+                        ui,
+                        ui::Level::Caution,
+                        "Demo data",
+                        "This debug build is showing sample data (PCTOOLS_DEMO=1), not this PC.",
+                    );
+                });
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(pal.base))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    // A readable column, as Windows Settings uses.
+                    let width = ui.available_width().min(1080.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(28.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(width - 56.0);
+                            ui.add_space(24.0);
+                            match self.page {
+                                Page::Dashboard => pages::dashboard(self, ui),
+                                Page::Storage => pages::storage(self, ui),
+                                Page::Health => pages::health(self, ui),
+                                Page::Log => pages::log(self, ui),
+                                Page::Maintenance => {
+                                    let logger = Arc::clone(&self.logger);
+                                    if crate::maintenance::page(&mut self.maintenance, ui, self.is_admin, &logger) {
+                                        // Disk space changed; refresh the numbers everywhere.
+                                        self.refresh_health(ui.ctx());
+                                    }
+                                }
+                                other => pages::coming_soon(ui, other),
+                            }
+                            ui.add_space(32.0);
+                        });
+                    });
+                });
             });
-        });
     }
 }
 
@@ -284,22 +374,25 @@ mod tests {
     #[test]
     fn launch_options() {
         let o = LaunchOptions::from_args(&[]);
-        assert!(!o.light);
+        assert_eq!(o.theme, ThemeChoice::System);
         assert_eq!(o.page, Page::Dashboard);
         let o = LaunchOptions::from_args(&args(&["--theme", "Light", "--page", "storage"]));
-        assert!(o.light);
+        assert_eq!(o.theme, ThemeChoice::Light);
         assert_eq!(o.page, Page::Storage);
+        let o = LaunchOptions::from_args(&args(&["--theme", "dark"]));
+        assert_eq!(o.theme, ThemeChoice::Dark);
         // Unknown values fall back instead of failing to start.
         let o = LaunchOptions::from_args(&args(&["--page", "nope", "--theme"]));
         assert_eq!(o.page, Page::Dashboard);
-        assert!(!o.light);
+        assert_eq!(o.theme, ThemeChoice::System);
     }
 
     #[test]
-    fn every_page_has_a_unique_title() {
+    fn every_page_has_a_unique_title_and_an_icon() {
         let mut titles: Vec<_> = Page::ALL.iter().map(|p| p.title()).collect();
         titles.sort();
         titles.dedup();
         assert_eq!(titles.len(), Page::ALL.len());
+        assert!(Page::ALL.iter().all(|p| !p.icon().is_empty()));
     }
 }

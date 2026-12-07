@@ -1,10 +1,12 @@
-//! One function per page. Nothing on any v0.1 page changes the machine.
+//! Dashboard, Storage, Health, Log, and the placeholders for later pages.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use eframe::egui::{self, RichText, Ui};
+use egui_extras::{Column, TableBuilder};
+use egui_phosphor::regular as icon;
 
 use pctools_core::format::{format_bytes, format_duration_secs};
 use pctools_core::health::HealthReport;
@@ -13,7 +15,9 @@ use pctools_core::usage::{ScanOptions, ScanProgress, UsageEntry, scan};
 
 use crate::app::{Page, PcToolsApp};
 use crate::job::Job;
-use crate::widgets::{self, card, facts, page_title};
+use crate::theme::{self, p};
+use crate::ui::{self, Level};
+use crate::widgets;
 
 fn yes_no(value: Option<bool>) -> String {
     match value {
@@ -26,10 +30,7 @@ fn yes_no(value: Option<bool>) -> String {
 /// Shows a spinner while the health report runs, or the report.
 fn with_report(app: &mut PcToolsApp, ui: &mut Ui, show: impl FnOnce(&mut PcToolsApp, &mut Ui, &HealthReport)) {
     if let Some(secs) = app.health.elapsed_secs() {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(format!("Checking this PC… {secs:.0} s"));
-        });
+        ui::card(ui, |ui| ui::working(ui, &format!("Checking this PC… {secs:.0} s")));
         return;
     }
     // Take the report out so `show` can borrow the app mutably.
@@ -37,7 +38,7 @@ fn with_report(app: &mut PcToolsApp, ui: &mut Ui, show: impl FnOnce(&mut PcTools
     match &job {
         Job::Done(report) => show(app, ui, report),
         _ => {
-            if ui.button("Check this PC").clicked() {
+            if ui::primary_button(ui, icon::PLAY, "Check this PC").clicked() {
                 app.refresh_health(ui.ctx());
             }
         }
@@ -47,128 +48,221 @@ fn with_report(app: &mut PcToolsApp, ui: &mut Ui, show: impl FnOnce(&mut PcTools
     }
 }
 
+/// Where a finding's area is dealt with.
+fn page_for_area(area: &str) -> Page {
+    match area {
+        "Disk" => Page::Storage,
+        _ => Page::Health,
+    }
+}
+
 // --------------------------------------------------------------- dashboard ---
 
 pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
-    page_title(ui, "Dashboard", "How this PC is doing, and why.");
+    ui::page_header(ui, "Dashboard", "How this PC is doing, and why.");
     with_report(app, ui, |app, ui, report| {
-        card(ui, "", |ui| {
+        let pal = p();
+
+        // Hero: the score, what it means, the two things to do next.
+        ui::card(ui, |ui| {
             ui.horizontal(|ui| {
-                widgets::score_gauge(ui, report.score, report.grade.label());
-                ui.add_space(20.0);
+                ui::score_ring(ui, report.score, report.grade.label(), widgets::score_color(report.score));
+                ui.add_space(24.0);
                 ui.vertical(|ui| {
-                    ui.add_space(24.0);
-                    ui.label(RichText::new(&report.summary).size(20.0).strong());
-                    ui.add_space(4.0);
+                    ui.add_space(22.0);
+                    ui.label(RichText::new(&report.summary).font(theme::semibold(20.0)).color(pal.text));
                     let host = if report.computer_name.is_empty() {
-                        "this PC".to_string()
+                        "This PC".to_string()
                     } else {
                         report.computer_name.clone()
                     };
-                    ui.label(
-                        RichText::new(format!(
-                            "{host} · checked {} · {:.1} s",
+                    ui::secondary(
+                        ui,
+                        &format!(
+                            "{host} · checked at {} · took {:.1} s",
                             report.generated.format("%H:%M"),
                             report.duration_ms as f64 / 1000.0
-                        ))
-                        .weak(),
+                        ),
                     );
                     if report.sections_read < report.sections_total {
                         ui.label(
                             RichText::new(format!(
-                                "Based on {} of {} checks. The rest are listed on the Health page.",
+                                "Based on {} of {} checks; the rest are listed on the Health page.",
                                 report.sections_read, report.sections_total
                             ))
-                            .color(widgets::WARN),
+                            .small()
+                            .color(pal.caution),
                         );
                     }
-                    ui.add_space(10.0);
-                    if ui.button("Check again").clicked() {
-                        app.refresh_health(ui.ctx());
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui::primary_button(ui, icon::BROOM, "Clean up").clicked() {
+                            app.page = Page::Maintenance;
+                        }
+                        if ui::button(ui, icon::ARROWS_CLOCKWISE, "Check again").clicked() {
+                            app.refresh_health(ui.ctx());
+                        }
+                    });
+                });
+            });
+        });
+        ui.add_space(12.0);
+
+        // Tiles.
+        let system_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let drive = report
+            .disk_space
+            .iter()
+            .find(|d| d.drive.eq_ignore_ascii_case(&system_drive))
+            .or(report.disk_space.first());
+        let crashes = report.events.as_ref().map(|e| e.crashes.len());
+        let mut go = None;
+        ui.columns(4, |cols| {
+            let (value, detail, level) = match drive {
+                Some(d) => (
+                    format!("{} free", format_bytes(d.free)),
+                    format!("{} of {}", d.drive, format_bytes(d.size)),
+                    widgets::pressure_level(d.pressure),
+                ),
+                None => ("–".into(), "Drives not read".into(), Level::Neutral),
+            };
+            if ui::stat_tile(&mut cols[0], icon::HARD_DRIVES, "Storage", &value, &detail, level).clicked() {
+                go = Some(Page::Storage);
+            }
+            let (value, detail, level) = match &report.security {
+                Some(s) => (
+                    s.grade.clone(),
+                    if s.findings.is_empty() {
+                        "Nothing to fix".into()
+                    } else {
+                        format!("{} to look at", s.findings.len())
+                    },
+                    if s.findings.is_empty() { Level::Good } else { Level::Caution },
+                ),
+                None => ("–".into(), "Not read".into(), Level::Neutral),
+            };
+            if ui::stat_tile(&mut cols[1], icon::SHIELD_CHECK, "Security", &value, &detail, level).clicked() {
+                go = Some(Page::Health);
+            }
+            let (value, detail, level): (String, String, Level) = match crashes {
+                Some(0) => ("Stable".into(), "No crashes in 7 days".into(), Level::Good),
+                Some(n) => (
+                    format!("{n} crash{}", if n == 1 { "" } else { "es" }),
+                    "In the last 7 days".into(),
+                    Level::Bad,
+                ),
+                None => ("–".into(), "Not read".into(), Level::Neutral),
+            };
+            if ui::stat_tile(&mut cols[2], icon::HEARTBEAT, "Stability", &value, &detail, level).clicked() {
+                go = Some(Page::Health);
+            }
+            let level = if report.startup_count > 15 {
+                Level::Caution
+            } else {
+                Level::Neutral
+            };
+            if ui::stat_tile(
+                &mut cols[3],
+                icon::ROCKET_LAUNCH,
+                "Startup",
+                &format!("{} apps", report.startup_count),
+                "Start with Windows",
+                level,
+            )
+            .clicked()
+            {
+                go = Some(Page::Health);
+            }
+        });
+        if let Some(page) = go {
+            app.page = page;
+        }
+
+        ui::section(ui, "What to look at");
+        if report.findings.is_empty() {
+            ui::info_bar(ui, Level::Good, "All good", "Nothing needs attention.");
+        }
+        for (i, finding) in report.findings.iter().enumerate() {
+            let level = widgets::severity_level(finding.severity);
+            let mut open = false;
+            ui.push_id(i, |ui| {
+                ui::settings_row_tinted(ui, level.icon(), level.color(), &finding.message, &finding.next_step, |ui| {
+                    if ui::button(ui, icon::ARROW_RIGHT, "Open").clicked() {
+                        open = true;
                     }
+                    ui::badge(ui, finding.area.as_str(), level.color());
                 });
             });
-        });
-        ui.add_space(12.0);
+            if open {
+                app.page = page_for_area(&finding.area);
+            }
+        }
 
-        card(ui, "What to look at", |ui| {
-            if report.findings.is_empty() {
-                ui.label(RichText::new("Nothing needs attention.").color(widgets::GOOD));
-            }
-            for finding in &report.findings {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("● {}", finding.severity.label()))
-                            .color(widgets::severity_color(finding.severity))
-                            .strong(),
-                    );
-                    ui.label(RichText::new(&finding.area).weak());
-                    ui.label(&finding.message);
-                });
-                ui.label(RichText::new(format!("     → {}", finding.next_step)).small().weak());
-                ui.add_space(4.0);
-            }
-        });
-        ui.add_space(12.0);
-
-        card(ui, "Drives", |ui| {
-            if report.disk_space.is_empty() {
-                ui.label(RichText::new("Drive list unavailable.").weak());
-            }
-            for disk in &report.disk_space {
-                widgets::drive_bar(ui, disk);
-            }
-            ui.horizontal(|ui| {
-                if ui.link("Find what is using the space →").clicked() {
-                    app.page = Page::Storage;
-                }
-                ui.add_space(16.0);
-                if ui.link("Clean up →").clicked() {
-                    app.page = Page::Maintenance;
-                }
-            });
-            if let Some(freed) = app.maintenance.last_freed {
-                ui.label(
-                    RichText::new(format!("Your last cleanup freed {}.", format_bytes(freed)))
-                        .small()
-                        .weak(),
-                );
-            }
-        });
+        ui::section(ui, "Drives");
+        drive_rows(ui, report);
+        if let Some(freed) = app.maintenance.last_freed {
+            ui.add_space(6.0);
+            ui::caption(ui, &format!("Your last cleanup freed {}.", format_bytes(freed)));
+        }
     });
+}
+
+fn drive_rows(ui: &mut Ui, report: &HealthReport) {
+    if report.disk_space.is_empty() {
+        ui::info_bar(ui, Level::Neutral, "", "The drive list could not be read.");
+    }
+    for disk in &report.disk_space {
+        let title = if disk.label.is_empty() {
+            disk.drive.clone()
+        } else {
+            format!("{}  {}", disk.drive, disk.label)
+        };
+        let desc = format!(
+            "{} free of {} · {}",
+            format_bytes(disk.free),
+            format_bytes(disk.size),
+            disk.file_system
+        );
+        ui.push_id(&disk.drive, |ui| {
+            ui::settings_row(ui, icon::HARD_DRIVE, &title, &desc, |ui| {
+                let level = widgets::pressure_level(disk.pressure);
+                ui::badge(ui, disk.pressure.label(), level.color());
+                let used = if disk.size > 0 { disk.used as f32 / disk.size as f32 } else { 0.0 };
+                ui::meter(ui, used, 180.0, widgets::pressure_color(disk.pressure));
+            });
+        });
+    }
 }
 
 // ----------------------------------------------------------------- storage ---
 
 pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
-    page_title(
+    ui::page_header(
         ui,
         "Storage",
-        "Free space per drive, and the largest folders and files. Nothing is deleted here.",
+        "Free space per drive, and the largest folders and files. Nothing is deleted on this page.",
     );
 
     if let Some(report) = app.health.done() {
-        let drives = report.disk_space.clone();
-        card(ui, "Drives", |ui| {
-            for disk in &drives {
-                widgets::drive_bar(ui, disk);
-            }
-        });
-        ui.add_space(12.0);
+        let report = report.clone();
+        ui::section(ui, "Drives");
+        drive_rows(ui, &report);
     }
 
-    card(ui, "Where did the space go?", |ui| {
-        let running = app.scan.job.is_running();
+    ui::section(ui, "Where did the space go?");
+    let running = app.scan.job.is_running();
+    ui::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Folder");
+            ui.label(RichText::new(icon::FOLDER_OPEN).size(18.0));
             ui.add_enabled(
                 !running,
-                egui::TextEdit::singleline(&mut app.scan.path).desired_width(ui.available_width() - 260.0),
+                egui::TextEdit::singleline(&mut app.scan.path)
+                    .desired_width((ui.available_width() - 300.0).max(200.0))
+                    .margin(egui::vec2(8.0, 6.0)),
             );
             if let Some(report) = app.health.done() {
                 for disk in report.disk_space.iter().take(3) {
-                    if ui
-                        .add_enabled(!running, egui::Button::new(&disk.drive))
+                    if ui::button_enabled(ui, !running, "", &disk.drive)
                         .on_hover_text("Scan the whole drive")
                         .clicked()
                     {
@@ -177,32 +271,29 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
                 }
             }
             if running {
-                if ui.button("Stop").clicked() {
+                if ui::button(ui, icon::STOP, "Stop").clicked() {
                     app.scan.progress.cancel.store(true, Ordering::Relaxed);
                 }
-            } else if ui.button(RichText::new("Scan").strong()).clicked() {
+            } else if ui::primary_button(ui, icon::MAGNIFYING_GLASS, "Scan").clicked() {
                 start_scan(app, ui.ctx());
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(6.0);
 
         if let Some(secs) = app.scan.job.elapsed_secs() {
-            let p = &app.scan.progress;
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(format!(
+            let pr = &app.scan.progress;
+            ui::working(
+                ui,
+                &format!(
                     "{} files, {} so far · {secs:.0} s",
-                    p.files.load(Ordering::Relaxed),
-                    format_bytes(p.bytes.load(Ordering::Relaxed))
-                ));
-            });
+                    pr.files.load(Ordering::Relaxed),
+                    format_bytes(pr.bytes.load(Ordering::Relaxed))
+                ),
+            );
             return;
         }
-
         match app.scan.job.done() {
-            Some(Err(error)) => {
-                ui.label(RichText::new(error).color(widgets::BAD));
-            }
+            Some(Err(error)) => ui::info_bar(ui, Level::Bad, "Scan failed", error),
             Some(Ok(usage)) => {
                 let mut note = format!(
                     "{} in {} files · {:.1} s",
@@ -216,18 +307,29 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
                 if usage.cancelled {
                     note.push_str(" · stopped early, totals are partial");
                 }
-                ui.label(RichText::new(note).weak());
-                ui.add_space(8.0);
-                ui.columns(2, |cols| {
-                    usage_list(&mut cols[0], "Largest folders", &usage.largest_folders, usage.total_bytes);
-                    usage_list(&mut cols[1], "Largest files", &usage.largest_files, usage.total_bytes);
-                });
+                ui::secondary(ui, &note);
             }
-            None => {
-                ui.label(RichText::new("Your user folder is where the surprises usually are. Scanning a whole drive takes longer.").weak());
-            }
+            None => ui::caption(
+                ui,
+                "Your user folder is where the surprises usually are. A whole drive takes longer.",
+            ),
         }
     });
+
+    if let Some(Ok(usage)) = app.scan.job.done() {
+        let usage = usage.clone();
+        ui.add_space(8.0);
+        ui.columns(2, |cols| {
+            usage_list(
+                &mut cols[0],
+                "Largest folders",
+                icon::FOLDER,
+                &usage.largest_folders,
+                usage.total_bytes,
+            );
+            usage_list(&mut cols[1], "Largest files", icon::FILE, &usage.largest_files, usage.total_bytes);
+        });
+    }
 }
 
 fn start_scan(app: &mut PcToolsApp, ctx: &egui::Context) {
@@ -252,46 +354,68 @@ fn start_scan(app: &mut PcToolsApp, ctx: &egui::Context) {
     });
 }
 
-fn usage_list(ui: &mut Ui, title: &str, entries: &[UsageEntry], total: u64) {
-    ui.label(RichText::new(title).strong());
-    ui.add_space(4.0);
-    if entries.is_empty() {
-        ui.label(RichText::new("Nothing over 10 MB.").weak());
-    }
-    for entry in entries {
-        ui.horizontal(|ui| {
-            ui.add_sized([72.0, 18.0], egui::Label::new(RichText::new(format_bytes(entry.size)).monospace()));
-            let share = if total > 0 { entry.size as f32 / total as f32 } else { 0.0 };
-            ui.add(egui::ProgressBar::new(share).desired_width(60.0).desired_height(8.0));
-            let name = entry
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| entry.path.display().to_string());
-            let response = ui.add(egui::Label::new(name).truncate().sense(egui::Sense::click()));
-            if response
-                .on_hover_text(format!("{}\nClick to show in Explorer", entry.path.display()))
-                .clicked()
-            {
-                widgets::reveal_in_explorer(&entry.path);
-            }
-        });
-    }
+fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], total: u64) {
+    let pal = p();
+    ui::card(ui, |ui| {
+        ui.label(RichText::new(title).font(theme::semibold(14.0)).color(pal.text));
+        ui.add_space(4.0);
+        if entries.is_empty() {
+            ui::caption(ui, "Nothing over 10 MB.");
+        }
+        for (i, entry) in entries.iter().enumerate() {
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(glyph).color(pal.text2));
+                    let name = entry
+                        .path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| entry.path.display().to_string());
+                    let response = ui.add_sized(
+                        [(ui.available_width() - 150.0).max(80.0), 20.0],
+                        egui::Label::new(RichText::new(name).color(pal.text))
+                            .truncate()
+                            .sense(egui::Sense::click()),
+                    );
+                    if response
+                        .on_hover_text(format!("{}\nClick to show in Explorer", entry.path.display()))
+                        .clicked()
+                    {
+                        widgets::reveal_in_explorer(&entry.path);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(format_bytes(entry.size)).color(pal.text2));
+                        let share = if total > 0 { entry.size as f32 / total as f32 } else { 0.0 };
+                        ui::meter(ui, share, 50.0, pal.accent_fill);
+                    });
+                });
+            });
+        }
+    });
 }
 
 // ------------------------------------------------------------------ health ---
 
 pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
-    page_title(ui, "Health", "Read-only reports. Nothing on this page changes the machine.");
+    ui::page_header(ui, "Health", "Read-only reports. Nothing on this page changes the machine.");
     with_report(app, ui, |app, ui, report| {
+        let pal = p();
         if let Some(system) = &report.system {
-            card(ui, "This PC", |ui| {
-                facts(
+            ui::section(ui, "This PC");
+            ui::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icon::DESKTOP).size(36.0).color(pal.accent_text));
+                    ui.add_space(8.0);
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(&system.computer_name).font(theme::semibold(20.0)).color(pal.text));
+                        ui::secondary(ui, format!("{} {}", system.manufacturer, system.model).trim());
+                    });
+                });
+                ui.add_space(10.0);
+                ui::facts(
                     ui,
                     "system",
                     &[
-                        ("Computer", system.computer_name.clone()),
-                        ("Model", format!("{} {}", system.manufacturer, system.model).trim().to_string()),
                         (
                             "Windows",
                             format!("{} {}", system.operating_system, system.display_version).trim().to_string(),
@@ -315,206 +439,289 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
                     ],
                 );
             });
-            ui.add_space(12.0);
         }
 
         if let Some(security) = &report.security {
-            card(ui, &format!("Security · {}", security.grade), |ui| {
-                let mut rows: Vec<(&str, String)> = Vec::new();
-                rows.push((
-                    "Defender",
-                    match &security.defender {
-                        Some(d) => format!(
-                            "Real-time protection {}, signatures {}",
-                            if d.real_time_protection { "on" } else { "off" },
-                            d.signature_age_days
-                                .map(|a| format!("{a} day(s) old"))
-                                .unwrap_or_else(|| "age unknown".into())
-                        ),
-                        None => "Not available".into(),
+            ui::section(ui, &format!("Security · {}", security.grade));
+            let defender = match &security.defender {
+                Some(d) => (
+                    format!(
+                        "Real-time protection {}, signatures {}",
+                        if d.real_time_protection { "on" } else { "off" },
+                        d.signature_age_days
+                            .map(|a| format!("{a} day(s) old"))
+                            .unwrap_or_else(|| "age unknown".into())
+                    ),
+                    if d.real_time_protection { Level::Good } else { Level::Caution },
+                ),
+                None => ("Not available".into(), Level::Neutral),
+            };
+            let firewall_on = security.firewall.iter().all(|f| f.enabled);
+            let firewall = security
+                .firewall
+                .iter()
+                .map(|p| {
+                    format!(
+                        "{} {}{}",
+                        p.name,
+                        if p.enabled { "on" } else { "off" },
+                        if p.from_policy { " (policy)" } else { "" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let bitlocker = match &security.bitlocker {
+                None => ("Unknown: needs admin, or not on this edition".to_string(), Level::Neutral),
+                Some(v) if v.is_empty() => ("No encryptable volumes".to_string(), Level::Neutral),
+                Some(v) => (
+                    v.iter()
+                        .map(|b| format!("{} {}", b.mount_point, b.protection_status))
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                    if v.iter().all(|b| b.protection_status == "On") {
+                        Level::Good
+                    } else {
+                        Level::Caution
                     },
-                ));
-                rows.push(("Antivirus", security.antivirus_products.join(", ")));
-                let firewall = security
-                    .firewall
-                    .iter()
-                    .map(|p| {
-                        format!(
-                            "{} {}{}",
-                            p.name,
-                            if p.enabled { "on" } else { "off" },
-                            if p.from_policy { " (policy)" } else { "" }
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                rows.push(("Firewall", firewall));
-                rows.push((
-                    "BitLocker",
-                    match &security.bitlocker {
-                        None => "Unknown (needs admin, or not on this edition)".into(),
-                        Some(v) if v.is_empty() => "No encryptable volumes".into(),
-                        Some(v) => v
-                            .iter()
-                            .map(|b| format!("{} {}", b.mount_point, b.protection_status))
-                            .collect::<Vec<_>>()
-                            .join(", "),
+                ),
+            };
+            let rows: Vec<(&str, &str, String, Level)> = vec![
+                (icon::SHIELD_CHECK, "Microsoft Defender", defender.0, defender.1),
+                (
+                    icon::SHIELD,
+                    "Antivirus registered",
+                    if security.antivirus_products.is_empty() {
+                        "None reported".into()
+                    } else {
+                        security.antivirus_products.join(", ")
                     },
-                ));
-                rows.push(("UAC", yes_no(security.uac_enabled)));
-                rows.push((
+                    if security.antivirus_products.is_empty() {
+                        Level::Caution
+                    } else {
+                        Level::Good
+                    },
+                ),
+                (
+                    icon::FIRE,
+                    "Firewall",
+                    firewall,
+                    if firewall_on { Level::Good } else { Level::Caution },
+                ),
+                (icon::LOCK, "BitLocker", bitlocker.0, bitlocker.1),
+                (
+                    icon::SHIELD_STAR,
+                    "User Account Control",
+                    yes_no(security.uac_enabled),
+                    if security.uac_enabled == Some(false) {
+                        Level::Caution
+                    } else {
+                        Level::Good
+                    },
+                ),
+                (
+                    icon::FINGERPRINT,
                     "SmartScreen",
                     if security.smart_screen.is_empty() {
                         "Windows default".into()
                     } else {
                         security.smart_screen.clone()
                     },
-                ));
-                rows.push(("Restart pending", yes_no(Some(security.reboot_pending))));
-                facts(ui, "security", &rows);
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new("PC Tools reports these and never changes them. Change them in Windows Security.")
-                        .small()
-                        .weak(),
-                );
-            });
-            ui.add_space(12.0);
+                    if security.smart_screen.starts_with("Off") {
+                        Level::Caution
+                    } else {
+                        Level::Good
+                    },
+                ),
+                (
+                    icon::ARROWS_CLOCKWISE,
+                    "Restart pending",
+                    yes_no(Some(security.reboot_pending)),
+                    if security.reboot_pending { Level::Info } else { Level::Good },
+                ),
+            ];
+            for (i, (glyph, title, value, level)) in rows.iter().enumerate() {
+                ui.push_id(("sec", i), |ui| {
+                    ui::settings_row(ui, glyph, title, value, |ui| {
+                        ui.label(RichText::new(level.icon()).size(18.0).color(level.color()));
+                    });
+                });
+            }
+            ui.add_space(8.0);
+            ui::info_bar(
+                ui,
+                Level::Info,
+                "",
+                "PC Tools reports these and never changes them. Change them in Windows Security.",
+            );
+            ui.add_space(6.0);
+            if ui::button(ui, icon::ARROW_SQUARE_OUT, "Open Windows Security").clicked() {
+                widgets::open_settings("windowsdefender:");
+            }
         }
 
         if !report.disk_health.is_empty() {
-            card(ui, "Disks", |ui| {
-                for disk in &report.disk_health {
-                    let color = match disk.verdict {
-                        DiskVerdict::Healthy => widgets::GOOD,
-                        DiskVerdict::Attention => widgets::BAD,
-                        DiskVerdict::Unknown => egui::Color32::GRAY,
-                    };
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("●").color(color));
-                        ui.label(RichText::new(&disk.friendly_name).strong());
-                        ui.label(RichText::new(format!("{} {} · {}", disk.bus_type, disk.media_type, format_bytes(disk.size))).weak());
-                        ui.label(&disk.health_status);
-                    });
-                    let mut details = Vec::new();
-                    if let Some(w) = disk.wear {
-                        details.push(format!("{w}% worn"));
-                    }
-                    if let Some(t) = disk.temperature_c {
-                        details.push(format!("{t} °C"));
-                    }
-                    if let Some(h) = disk.power_on_hours {
-                        details.push(format!("{h} hours powered on"));
-                    }
-                    if !disk.counters_readable {
-                        details.push("wear and errors need admin".into());
-                    }
-                    details.extend(disk.concerns.iter().cloned());
-                    ui.label(RichText::new(format!("    {}", details.join(" · "))).small().weak());
+            ui::section(ui, "Disks");
+            for (i, disk) in report.disk_health.iter().enumerate() {
+                let level = match disk.verdict {
+                    DiskVerdict::Healthy => Level::Good,
+                    DiskVerdict::Attention => Level::Bad,
+                    DiskVerdict::Unknown => Level::Neutral,
+                };
+                let mut details = vec![format!("{} {} · {}", disk.bus_type, disk.media_type, format_bytes(disk.size))];
+                if let Some(w) = disk.wear {
+                    details.push(format!("{w}% worn"));
                 }
-            });
-            ui.add_space(12.0);
+                if let Some(t) = disk.temperature_c {
+                    details.push(format!("{t} °C"));
+                }
+                if let Some(h) = disk.power_on_hours {
+                    details.push(format!("{h} h powered on"));
+                }
+                if !disk.counters_readable {
+                    details.push("wear and errors need admin".into());
+                }
+                details.extend(disk.concerns.iter().cloned());
+                ui.push_id(("disk", i), |ui| {
+                    ui::settings_row(ui, icon::HARD_DRIVE, &disk.friendly_name, &details.join(" · "), |ui| {
+                        ui::badge(ui, &disk.health_status, level.color());
+                    });
+                });
+            }
         }
 
         if let Some(events) = &report.events {
-            card(ui, "Stability", |ui| {
-                ui.label(&events.verdict);
-                for crash in &events.crashes {
-                    let when = crash.time.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
-                    ui.label(
-                        RichText::new(format!("{when}  {}  {}", crash.provider, crash.message))
-                            .small()
-                            .weak(),
-                    );
-                }
-            });
-            ui.add_space(12.0);
+            ui::section(ui, "Stability");
+            let level = if !events.crashes.is_empty() {
+                Level::Bad
+            } else if events.disk_errors > 0 {
+                Level::Caution
+            } else {
+                Level::Good
+            };
+            ui::info_bar(ui, level, "", &events.verdict);
+            for crash in &events.crashes {
+                let when = crash.time.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+                ui::caption(ui, &format!("{when}  ·  {}  ·  {}", crash.provider, crash.message));
+            }
         }
 
-        for battery in &report.battery {
-            card(ui, "Battery", |ui| {
-                ui.label(&battery.verdict);
+        for (i, battery) in report.battery.iter().enumerate() {
+            if i == 0 {
+                ui::section(ui, "Battery");
+            }
+            let level = match battery.health_percent {
+                Some(h) if h >= 80.0 => Level::Good,
+                Some(h) if h >= 60.0 => Level::Caution,
+                Some(_) => Level::Bad,
+                None => Level::Neutral,
+            };
+            ui.push_id(("bat", i), |ui| {
+                ui::settings_row(ui, icon::BATTERY_FULL, &battery.name, &battery.verdict, |ui| {
+                    if let Some(h) = battery.health_percent {
+                        ui::badge(ui, &format!("{h}%"), level.color());
+                    }
+                });
             });
-            ui.add_space(12.0);
         }
 
-        let startup_read = !report.unavailable.iter().any(|u| u.section == "Startup");
-        if startup_read {
-            card(
-                ui,
-                &format!("Startup · {} program(s) start with Windows", report.startup_count),
-                |ui| {
-                    egui::CollapsingHeader::new("Show the list").show(ui, |ui| {
-                        egui::Grid::new("startup")
-                            .num_columns(4)
-                            .striped(true)
-                            .spacing([16.0, 4.0])
-                            .show(ui, |ui| {
-                                for item in &report.startup {
-                                    ui.label(if item.enabled {
-                                        RichText::new("On").color(widgets::GOOD)
-                                    } else {
-                                        RichText::new("Off").weak()
-                                    });
-                                    ui.label(&item.name);
-                                    ui.label(
-                                        RichText::new(match item.source {
-                                            StartupSource::Registry => "Registry",
-                                            StartupSource::Folder => "Startup folder",
-                                            StartupSource::ScheduledTask => "Task",
-                                        })
-                                        .weak(),
-                                    );
-                                    ui.add(egui::Label::new(RichText::new(&item.command).small().weak()).truncate());
-                                    ui.end_row();
-                                }
-                            });
-                    });
-                    ui.label(RichText::new("Switching these off, reversibly, arrives in v0.4.").small().weak());
-                },
-            );
+        if !report.unavailable.iter().any(|u| u.section == "Startup") {
+            ui::section(ui, &format!("Startup · {} programs start with Windows", report.startup_count));
+            ui::card(ui, |ui| {
+                startup_table(ui, report);
+                ui.add_space(6.0);
+                ui::caption(ui, "Switching these off, reversibly, arrives in v0.4.");
+            });
         }
 
         if !report.unavailable.is_empty() {
-            ui.add_space(12.0);
-            card(ui, "Could not read", |ui| {
-                for u in &report.unavailable {
-                    ui.label(format!("{}: {}", u.section, u.error));
-                }
-                if !app.is_admin {
-                    ui.add_space(6.0);
-                    if ui.button("Restart as admin").clicked() {
-                        app.relaunch_as_admin();
-                    }
-                }
-            });
+            ui::section(ui, "Could not read");
+            for u in &report.unavailable {
+                ui::info_bar(ui, Level::Neutral, &u.section, &u.error);
+                ui.add_space(4.0);
+            }
+            if !app.is_admin && ui::button(ui, icon::SHIELD_STAR, "Restart as admin").clicked() {
+                app.relaunch_as_admin();
+            }
         }
 
         ui.add_space(12.0);
-        if ui.button("Check again").clicked() {
+        if ui::button(ui, icon::ARROWS_CLOCKWISE, "Check again").clicked() {
             app.refresh_health(ui.ctx());
         }
     });
 }
 
+fn startup_table(ui: &mut Ui, report: &HealthReport) {
+    let pal = p();
+    TableBuilder::new(ui)
+        .id_salt("startup")
+        .striped(true)
+        .resizable(true)
+        .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        .column(Column::exact(52.0))
+        .column(Column::initial(200.0).at_least(100.0))
+        .column(Column::initial(120.0))
+        .column(Column::remainder().clip(true))
+        .max_scroll_height(320.0)
+        .header(26.0, |mut h| {
+            for title in ["State", "Name", "From", "Command"] {
+                h.col(|ui| {
+                    ui.label(RichText::new(title).small().color(pal.text2));
+                });
+            }
+        })
+        .body(|mut body| {
+            for item in &report.startup {
+                body.row(26.0, |mut row| {
+                    row.col(|ui| {
+                        if item.enabled {
+                            ui.label(RichText::new("On").color(pal.good));
+                        } else {
+                            ui.label(RichText::new("Off").color(pal.text3));
+                        }
+                    });
+                    row.col(|ui| {
+                        ui.label(RichText::new(&item.name).color(pal.text));
+                    });
+                    row.col(|ui| {
+                        ui.label(
+                            RichText::new(match item.source {
+                                StartupSource::Registry => "Registry",
+                                StartupSource::Folder => "Startup folder",
+                                StartupSource::ScheduledTask => "Task",
+                            })
+                            .color(pal.text2),
+                        );
+                    });
+                    row.col(|ui| {
+                        ui.add(egui::Label::new(RichText::new(&item.command).small().color(pal.text3)).truncate());
+                    });
+                });
+            }
+        });
+}
+
 // --------------------------------------------------------------------- log ---
 
 pub fn log(app: &mut PcToolsApp, ui: &mut Ui) {
-    page_title(ui, "Log", "Everything this session has done. Nothing is ever sent anywhere.");
+    ui::page_header(ui, "Log", "Everything this session has done. Nothing is ever sent anywhere.");
     if let Some(path) = app.logger.path().cloned() {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(path.display().to_string()).weak().monospace());
-            if ui.small_button("Open folder").clicked()
+        ui::settings_row(ui, icon::FOLDER, "Log file", &path.display().to_string(), |ui| {
+            if ui::button(ui, icon::ARROW_SQUARE_OUT, "Open folder").clicked()
                 && let Some(dir) = path.parent()
             {
                 widgets::open_folder(dir);
             }
         });
-        ui.add_space(8.0);
+        ui.add_space(12.0);
     }
-    card(ui, "", |ui| {
-        for line in app.logger.session_lines() {
-            ui.label(RichText::new(line).monospace().small());
+    ui::card(ui, |ui| {
+        let lines = app.logger.session_lines();
+        if lines.is_empty() {
+            ui::caption(ui, "Nothing yet.");
+        }
+        for line in lines {
+            ui.label(RichText::new(line).monospace().size(12.0).color(p().text2));
         }
     });
 }
@@ -522,23 +729,19 @@ pub fn log(app: &mut PcToolsApp, ui: &mut Ui) {
 // --------------------------------------------------------------- not yet ---
 
 pub fn coming_soon(ui: &mut Ui, page: Page) {
-    page_title(ui, page.title(), "");
+    ui::page_header(ui, page.title(), "");
     let what = match page {
-        Page::Network => "A connectivity verdict that names the failing layer, then DNS and adapter settings.",
+        Page::Network => {
+            "A connectivity verdict that names the failing layer, speed and bufferbloat, DNS benchmark, Wi-Fi, then DNS and adapter settings."
+        }
         Page::Software => "Windows Update, winget upgrades, problem devices, and preinstalled-app removal from an allowlist.",
-        Page::Preferences => "Windows settings as checkboxes that show what is set now. Clearing one restores the default.",
+        Page::Preferences => "Windows settings as switches that show what is set now. Turning one off restores the default.",
         _ => "",
     };
-    card(
+    ui::info_bar(
         ui,
+        Level::Info,
         &format!("Arrives in {}", page.arrives_in().unwrap_or("a later version")),
-        |ui| {
-            ui.label(what);
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("v0.1 is read-only on purpose: the parts that change things come one at a time, each with a preview first.")
-                    .weak(),
-            );
-        },
+        what,
     );
 }

@@ -4,9 +4,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod demo;
 mod job;
 mod maintenance;
 mod pages;
+mod theme;
+mod ui;
 mod widgets;
 
 use eframe::egui;
@@ -18,8 +21,8 @@ fn main() -> eframe::Result {
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("PC Tools {}", pctools_core::VERSION))
-            .with_inner_size([1120.0, 740.0])
-            .with_min_inner_size([820.0, 540.0]),
+            .with_inner_size([1240.0, 820.0])
+            .with_min_inner_size([900.0, 600.0]),
         ..Default::default()
     };
 

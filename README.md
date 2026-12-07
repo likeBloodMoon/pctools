@@ -176,7 +176,7 @@ Riskier features come later, and each version stops for testing before the next 
 
 ## Building from source
 
-You need Rust 1.88 or newer.
+You need Rust 1.95 or newer.
 
 ```powershell
 git clone https://github.com/likeBloodMoon/pctools
