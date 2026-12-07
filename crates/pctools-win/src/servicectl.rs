@@ -16,11 +16,34 @@ pub enum Target {
 
 /// Each service name's start type and whether it runs; `None` where it
 /// is not installed (Fax on Home, Xbox services removed, ...).
+/// One service's start type and whether it runs; `None` if not installed.
+pub fn state(name: &str) -> Option<(StartType, bool)> {
+    sys::service_state(name)
+}
+
 pub fn states(svc: &OptionalService) -> Vec<(&'static str, Option<(StartType, bool)>)> {
-    svc.names.iter().map(|n| (*n, sys::service_state(n))).collect()
+    states_with(svc, &sys::service_state)
+}
+
+pub type Lookup = dyn Fn(&str) -> Option<(StartType, bool)>;
+
+pub fn states_with(svc: &OptionalService, lookup: &Lookup) -> Vec<(&'static str, Option<(StartType, bool)>)> {
+    svc.names.iter().map(|n| (*n, lookup(n))).collect()
 }
 
 pub fn change(svc: &OptionalService, target: Target, mode: Mode, is_admin: bool, backups: &mut ServiceBackups) -> ActionResult {
+    change_with(svc, target, mode, is_admin, backups, &sys::service_state)
+}
+
+/// [`change`] with the service lookup passed in (the demo window uses this).
+pub fn change_with(
+    svc: &OptionalService,
+    target: Target,
+    mode: Mode,
+    is_admin: bool,
+    backups: &mut ServiceBackups,
+    lookup: &Lookup,
+) -> ActionResult {
     let mut result = ActionResult::simple(svc.id, mode, Status::Success, "");
     // A second guard behind the allowlist, in case the two lists ever drift.
     if let Some(n) = svc.names.iter().find(|n| NEVER.iter().any(|x| x.eq_ignore_ascii_case(n))) {
@@ -30,7 +53,8 @@ pub fn change(svc: &OptionalService, target: Target, mode: Mode, is_admin: bool,
     }
 
     let mut plan = Vec::new();
-    for (name, state) in states(svc) {
+    let current = states_with(svc, lookup);
+    for (name, state) in current.iter().copied() {
         let Some((now, running)) = state else { continue };
         let want = match target {
             Target::Disabled => StartType::Disabled,
@@ -62,7 +86,7 @@ pub fn change(svc: &OptionalService, target: Target, mode: Mode, is_admin: bool,
         result.status = Status::Skipped;
         result.detail = match target {
             Target::Restore => "Nothing to restore: PC Tools has not changed this service.".into(),
-            _ if states(svc).iter().all(|(_, s)| s.is_none()) => "Not installed on this PC.".into(),
+            _ if current.iter().all(|(_, s)| s.is_none()) => "Not installed on this PC.".into(),
             _ => "Already set.".into(),
         };
         return result;

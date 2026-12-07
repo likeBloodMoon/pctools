@@ -24,7 +24,7 @@ pub enum Page {
     Maintenance,
     Network,
     Software,
-    Preferences,
+    Tweaks,
     Log,
 }
 
@@ -35,8 +35,8 @@ impl Page {
         Page::Health,
         Page::Maintenance,
         Page::Network,
+        Page::Tweaks,
         Page::Software,
-        Page::Preferences,
         Page::Log,
     ];
 
@@ -48,7 +48,7 @@ impl Page {
             Page::Maintenance => "Maintenance",
             Page::Network => "Network",
             Page::Software => "Software",
-            Page::Preferences => "Preferences",
+            Page::Tweaks => "Tweaks",
             Page::Log => "Log",
         }
     }
@@ -61,7 +61,7 @@ impl Page {
             Page::Maintenance => icon::BROOM,
             Page::Network => icon::WIFI_HIGH,
             Page::Software => icon::PACKAGE,
-            Page::Preferences => icon::SLIDERS,
+            Page::Tweaks => icon::SLIDERS_HORIZONTAL,
             Page::Log => icon::SCROLL,
         }
     }
@@ -69,7 +69,6 @@ impl Page {
     /// The version a page arrives in, if it is not here yet.
     pub fn arrives_in(self) -> Option<&'static str> {
         match self {
-            Page::Preferences => Some("v0.4"),
             Page::Software => Some("v0.6"),
             _ => None,
         }
@@ -130,6 +129,7 @@ pub struct PcToolsApp {
     pub scan: ScanState,
     pub maintenance: crate::maintenance::Maintenance,
     pub network: crate::network::Network,
+    pub tweaks: crate::tweaks::TweaksPage,
     pub status: Option<String>,
 }
 
@@ -164,6 +164,7 @@ impl PcToolsApp {
             },
             maintenance: crate::maintenance::Maintenance::new(),
             network: crate::network::Network::new(),
+            tweaks: crate::tweaks::TweaksPage::new(),
             status: None,
         };
         // The dashboard opens with a fresh report: it is read-only and safe.
@@ -275,7 +276,7 @@ impl PcToolsApp {
                             .color(pal.good),
                     );
                 });
-            } else if self.maintenance.job.is_running() || self.network.busy() {
+            } else if self.maintenance.job.is_running() || self.network.busy() || self.tweaks.busy() {
                 // Restarting now would leave a paused service or Explorer stopped.
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
@@ -300,7 +301,12 @@ impl eframe::App for PcToolsApp {
         self.health.poll();
         self.scan.job.poll();
         self.maintenance.job.poll();
-        if self.health.is_running() || self.scan.job.is_running() || self.maintenance.job.is_running() || self.network.busy() {
+        if self.health.is_running()
+            || self.scan.job.is_running()
+            || self.maintenance.job.is_running()
+            || self.network.busy()
+            || self.tweaks.busy()
+        {
             // Keep spinners and counters moving.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -367,6 +373,10 @@ impl eframe::App for PcToolsApp {
                                 Page::Network => {
                                     let logger = Arc::clone(&self.logger);
                                     crate::network::page(&mut self.network, ui, self.is_admin, &logger);
+                                }
+                                Page::Tweaks => {
+                                    let logger = Arc::clone(&self.logger);
+                                    crate::tweaks::page(&mut self.tweaks, ui, self.is_admin, &logger);
                                 }
                                 other => pages::coming_soon(ui, other),
                             }

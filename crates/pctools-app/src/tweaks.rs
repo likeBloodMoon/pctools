@@ -1,0 +1,417 @@
+//! The Tweaks page: Windows settings, startup apps and optional services,
+//! each switched with a preview first and switched back the same way.
+
+use std::sync::Arc;
+
+use eframe::egui::{self, RichText, Ui};
+use egui_phosphor::regular as icon;
+
+use pctools_core::action::{ActionResult, Mode, Status};
+use pctools_core::log::Logger;
+use pctools_core::model::StartupItem;
+use pctools_core::probe::SystemProbe;
+use pctools_core::services::{self, ServiceBackups, StartType};
+use pctools_core::tweaks::{self, Backups, Category, Hive, Registry, State, Value, catalogue::TWEAKS};
+use pctools_win::servicectl::{self, Target};
+
+use crate::demo;
+use crate::job::Job;
+use crate::theme::p;
+use crate::ui::{self, Level};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Tweaks,
+    Startup,
+    Services,
+}
+
+/// What the preview and run below a row are for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Pending {
+    Tweak(&'static str, bool),
+    Service(&'static str, Target),
+}
+
+type ServiceStates = Vec<(&'static str, Vec<(&'static str, Option<(StartType, bool)>)>)>;
+
+pub struct TweaksPage {
+    tab: Tab,
+    states: Job<Vec<(&'static str, Result<State, String>)>>,
+    home_edition: bool,
+    pending: Option<Pending>,
+    job: Job<ActionResult>,
+    startup: Job<Result<Vec<StartupItem>, String>>,
+    startup_note: Option<String>,
+    services: Job<ServiceStates>,
+    /// A tweak that needs Explorer restarted was applied in this session.
+    explorer_dirty: bool,
+    /// The finished run in `job` has been reacted to.
+    seen: bool,
+}
+
+fn registry() -> &'static dyn Registry {
+    if demo::enabled() {
+        &demo::reg::DEMO
+    } else {
+        &pctools_win::WinRegistry
+    }
+}
+
+fn service_lookup(name: &str) -> Option<(StartType, bool)> {
+    if demo::enabled() {
+        demo::reg::service(name)
+    } else {
+        pctools_win::servicectl::state(name)
+    }
+}
+
+impl TweaksPage {
+    pub fn new() -> Self {
+        let home_edition = matches!(
+            registry().get(Hive::Machine, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID"),
+            Ok(Some(Value::Str(e))) if e.starts_with("Core")
+        );
+        Self {
+            tab: Tab::Tweaks,
+            states: Job::Idle,
+            home_edition,
+            pending: None,
+            job: Job::Idle,
+            startup: Job::Idle,
+            startup_note: None,
+            services: Job::Idle,
+            explorer_dirty: false,
+            seen: true,
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.states.is_running() || self.job.is_running() || self.startup.is_running() || self.services.is_running()
+    }
+
+    fn refresh(&mut self, ctx: &egui::Context) {
+        self.states = Job::spawn(ctx, || TWEAKS.iter().map(|t| (t.id, tweaks::state(registry(), t))).collect());
+        self.startup = Job::spawn(ctx, || {
+            if demo::enabled() {
+                demo::DemoProbe.startup_items()
+            } else {
+                pctools_win::WindowsProbe.startup_items()
+            }
+            .map_err(|e| format!("{e:#}"))
+        });
+        self.services = Job::spawn(ctx, || {
+            services::OPTIONAL
+                .iter()
+                .map(|s| (s.id, s.names.iter().map(|n| (*n, service_lookup(n))).collect()))
+                .collect()
+        });
+    }
+
+    fn start(&mut self, ctx: &egui::Context, pending: Pending, mode: Mode, is_admin: bool, logger: &Arc<Logger>) {
+        self.pending = Some(pending);
+        self.seen = false;
+        let logger = Arc::clone(logger);
+        self.job = Job::spawn(ctx, move || {
+            let r = match pending {
+                Pending::Tweak(id, on) => {
+                    let path = Backups::default_path();
+                    let mut b = Backups::load(&path);
+                    let t = tweaks::catalogue::find(id).expect("known tweak");
+                    let r = tweaks::set(registry(), t, on, mode, is_admin, &mut b);
+                    if mode == Mode::Apply && !demo::enabled() {
+                        let _ = b.save(&path);
+                    }
+                    r
+                }
+                Pending::Service(id, target) => {
+                    let path = ServiceBackups::default_path();
+                    let mut b = ServiceBackups::load(&path);
+                    let svc = services::find(id).expect("known service");
+                    let r = servicectl::change_with(svc, target, mode, is_admin, &mut b, &service_lookup);
+                    if mode == Mode::Apply && !demo::enabled() {
+                        let _ = b.save(&path);
+                    }
+                    r
+                }
+            };
+            if mode == Mode::Apply {
+                logger.info(format!("{}: {:?}, {}", r.action, r.status, r.detail));
+            }
+            r
+        });
+    }
+}
+
+pub fn page(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
+    t.job.poll();
+    t.states.poll();
+    t.startup.poll();
+    t.services.poll();
+    if matches!(t.states, Job::Idle) {
+        t.refresh(ui.ctx());
+        if demo::enabled() {
+            // Screenshots: show a preview without clicking.
+            t.start(ui.ctx(), Pending::Tweak("start-suggestions", true), Mode::Preview, is_admin, logger);
+        }
+    }
+    // A finished run changes what the switches show; react to it once.
+    if !t.seen
+        && let Some(r) = t.job.done()
+        && r.mode == Mode::Apply
+    {
+        t.seen = true;
+        if r.status == Status::Success
+            && let Some(Pending::Tweak(id, true)) = t.pending
+            && tweaks::catalogue::find(id).is_some_and(|tw| tw.after == tweaks::After::Explorer)
+        {
+            t.explorer_dirty = true;
+        }
+        let ctx = ui.ctx().clone();
+        t.refresh(&ctx);
+    }
+
+    ui::page_header(
+        ui,
+        "Tweaks",
+        "Windows settings, startup apps and services. Every change shows what it does first, and switches back the same way.",
+    );
+    ui::tabs(
+        ui,
+        &mut t.tab,
+        &[
+            (Tab::Tweaks, "Settings"),
+            (Tab::Startup, "Startup apps"),
+            (Tab::Services, "Services"),
+        ],
+    );
+    match t.tab {
+        Tab::Tweaks => tweaks_tab(t, ui, is_admin, logger),
+        Tab::Startup => startup_tab(t, ui, is_admin),
+        Tab::Services => services_tab(t, ui, is_admin, logger),
+    }
+}
+
+/// The preview or result under a row, with Apply when it is a preview.
+fn result_panel(t: &mut TweaksPage, ui: &mut Ui, this: Pending, is_admin: bool, needs_admin: bool, logger: &Arc<Logger>) {
+    if t.pending != Some(this) {
+        return;
+    }
+    let pal = p();
+    if t.job.is_running() {
+        ui::working(ui, "Working…");
+        return;
+    }
+    let Some(r) = t.job.done() else { return };
+    let level = match r.status {
+        Status::Success => Level::Good,
+        Status::Skipped => Level::Info,
+        Status::Warning => Level::Caution,
+        Status::Failed => Level::Bad,
+    };
+    let preview = r.mode == Mode::Preview && r.status == Status::Success;
+    let mut apply = false;
+    let mut cancel = false;
+    ui.indent(format!("{this:?}"), |ui| {
+        ui::info_bar(ui, if preview { Level::Info } else { level }, "", &r.detail);
+        for c in &r.changes {
+            ui.label(
+                RichText::new(format!("{}  {}: {}", icon::ARROW_RIGHT, c.target, c.what))
+                    .small()
+                    .color(pal.text2),
+            );
+        }
+        if preview {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let ok = is_admin || !needs_admin;
+                apply = ui::primary_enabled(ui, ok, icon::CHECK, "Apply")
+                    .on_disabled_hover_text("Needs administrator rights: use Restart as admin in the sidebar.")
+                    .clicked();
+                cancel = ui::button(ui, icon::X, "Cancel").clicked();
+            });
+        }
+    });
+    ui.add_space(6.0);
+    if apply {
+        t.start(ui.ctx(), this, Mode::Apply, is_admin, logger);
+    }
+    if cancel {
+        t.pending = None;
+    }
+}
+
+fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
+    let pal = p();
+    if t.explorer_dirty {
+        ui::info_bar(
+            ui,
+            Level::Info,
+            "",
+            "Some changes show up after Explorer restarts. Sign out and back in, or restart Explorer from Task Manager.",
+        );
+        ui.add_space(8.0);
+    }
+    let Some(states) = t.states.done().cloned() else {
+        ui::card(ui, |ui| ui::working(ui, "Reading the current settings…"));
+        return;
+    };
+    for category in Category::ALL {
+        ui::section(ui, category.label());
+        for tw in TWEAKS.iter().filter(|tw| tw.category == category) {
+            let state = states
+                .iter()
+                .find(|(id, _)| *id == tw.id)
+                .map(|(_, s)| s.clone())
+                .unwrap_or(Err("not read".into()));
+            let blocked = tw.pro_only && t.home_edition;
+            let mut clicked = false;
+            let mut description = tw.description.to_string();
+            if tw.after != tweaks::After::Now {
+                description.push_str(&format!(" {}.", tw.after.label()));
+            }
+            ui::settings_row(ui, "", tw.title, &description, |ui| {
+                match &state {
+                    Ok(s) => {
+                        let label = match s {
+                            State::On => "On",
+                            State::Off => "Off",
+                            State::Partly => "Partly",
+                        };
+                        clicked = ui::switch(ui, *s == State::On, *s == State::Partly, !blocked && !t.job.is_running())
+                            .on_disabled_hover_text("Windows Home ignores this policy.")
+                            .clicked();
+                        ui.label(RichText::new(label).color(pal.text2));
+                    }
+                    Err(e) => {
+                        ui.label(RichText::new(format!("Could not read: {e}")).small().color(pal.caution));
+                    }
+                }
+                if tw.needs_admin() {
+                    ui::badge(ui, "Admin", pal.text3);
+                }
+                if tw.pro_only {
+                    ui::badge(ui, "Pro and up", if blocked { pal.caution } else { pal.text3 });
+                }
+            });
+            ui.add_space(4.0);
+            if clicked && let Ok(s) = &state {
+                let p = Pending::Tweak(tw.id, *s != State::On);
+                t.start(ui.ctx(), p, Mode::Preview, is_admin, logger);
+            }
+            if let Ok(s) = &state {
+                result_panel(t, ui, Pending::Tweak(tw.id, *s != State::On), is_admin, tw.needs_admin(), logger);
+            }
+        }
+    }
+}
+
+fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool) {
+    let pal = p();
+    ui::secondary(
+        ui,
+        "Switching an app off here is the same switch as in Task Manager: the app stays installed and its entry stays in place, so you can switch it back on at any time.",
+    );
+    ui.add_space(8.0);
+    if let Some(note) = &t.startup_note {
+        ui::info_bar(ui, Level::Caution, "", note);
+        ui.add_space(6.0);
+    }
+    let mut toggle: Option<(usize, bool)> = None;
+    match t.startup.done() {
+        None => ui::card(ui, |ui| ui::working(ui, "Reading startup apps…")),
+        Some(Err(e)) => ui::info_bar(ui, Level::Caution, "Startup apps could not be read", e),
+        Some(Ok(items)) => {
+            ui::caption(
+                ui,
+                &format!(
+                    "{} of {} start with Windows",
+                    items.iter().filter(|i| i.enabled).count(),
+                    items.len()
+                ),
+            );
+            ui.add_space(4.0);
+            for (i, item) in items.iter().enumerate() {
+                let needs_admin = item.toggle.as_ref().is_some_and(|tg| tg.hive == Hive::Machine);
+                let can = item.toggle.is_some() && (is_admin || !needs_admin);
+                let desc = format!("{} · {}", item.scope, item.command);
+                ui::settings_row(ui, icon::ROCKET_LAUNCH, &item.name, &desc, |ui| {
+                    let r = ui::switch(ui, item.enabled, false, can).on_disabled_hover_text(if item.toggle.is_none() {
+                        "A RunOnce entry runs once and removes itself; it cannot be switched off."
+                    } else {
+                        "Starts for every user, so switching it needs administrator rights."
+                    });
+                    ui.label(RichText::new(if item.enabled { "On" } else { "Off" }).color(pal.text2));
+                    if r.clicked() {
+                        toggle = Some((i, !item.enabled));
+                    }
+                });
+                ui.add_space(4.0);
+            }
+        }
+    }
+    if let (Some((i, on)), Some(Ok(items))) = (toggle, t.startup.done_mut()) {
+        let item = &mut items[i];
+        let result = if demo::enabled() {
+            Ok(())
+        } else {
+            pctools_win::set_startup_enabled(item.toggle.as_ref().expect("switchable"), on).map_err(|e| format!("{e:#}"))
+        };
+        match result {
+            Ok(()) => {
+                item.enabled = on;
+                t.startup_note = None;
+            }
+            Err(e) => t.startup_note = Some(format!("Could not switch {}: {e}", item.name)),
+        }
+    }
+}
+
+fn services_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
+    ui::secondary(
+        ui,
+        "Only services on this list can be changed here, each with what stops working without it. Security, update, network and sign-in services are never touched. The first change saves the original setting, and Restore puts it back.",
+    );
+    ui.add_space(8.0);
+    let Some(rows) = t.services.done().cloned() else {
+        ui::card(ui, |ui| ui::working(ui, "Reading services…"));
+        return;
+    };
+    let saved = ServiceBackups::load(&ServiceBackups::default_path());
+    for (id, states) in rows {
+        let svc = services::find(id).expect("known service");
+        let installed: Vec<_> = states.iter().filter_map(|(n, s)| s.map(|s| (*n, s))).collect();
+        let summary = if installed.is_empty() {
+            "Not installed".to_string()
+        } else {
+            let (start, running) = installed[0].1;
+            format!("{}{}", start.label(), if running { " · running" } else { "" })
+        };
+        let mut action: Option<Target> = None;
+        let description = format!("{} Without it: {}\nNow: {summary}.", svc.what, svc.cost);
+        ui::settings_row(ui, icon::GEAR_SIX, svc.title, &description, |ui| {
+            if installed.is_empty() {
+                return;
+            }
+            // Two buttons at most, so the text beside them keeps its room.
+            let all = |st: StartType| installed.iter().all(|(_, s)| s.0 == st);
+            if !all(StartType::Disabled) && ui::button(ui, icon::PROHIBIT, "Disable").clicked() {
+                action = Some(Target::Disabled);
+            }
+            if svc.names.iter().any(|n| saved.0.contains_key(*n)) {
+                if ui::button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Restore").clicked() {
+                    action = Some(Target::Restore);
+                }
+            } else if !all(StartType::Manual) && !all(StartType::Disabled) && ui::button(ui, icon::HAND_TAP, "Manual").clicked() {
+                action = Some(Target::Manual);
+            }
+        });
+        ui.add_space(4.0);
+        if let Some(target) = action {
+            t.start(ui.ctx(), Pending::Service(id, target), Mode::Preview, is_admin, logger);
+        }
+        for target in [Target::Disabled, Target::Manual, Target::Restore] {
+            result_panel(t, ui, Pending::Service(id, target), is_admin, true, logger);
+        }
+    }
+}

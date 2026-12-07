@@ -378,3 +378,103 @@ pub mod net {
         }
     }
 }
+
+/// A registry in memory for the Tweaks page, seeded so the page shows a mix
+/// of on, off and half-applied tweaks.
+pub mod reg {
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, OnceLock};
+
+    use pctools_core::tweaks::{Hive, Registry, Value};
+
+    type Map = BTreeMap<(Hive, String, String), Value>;
+
+    pub struct DemoRegistry(OnceLock<Mutex<Map>>);
+
+    pub static DEMO: DemoRegistry = DemoRegistry(OnceLock::new());
+
+    fn k(s: &str) -> String {
+        s.to_lowercase()
+    }
+
+    impl DemoRegistry {
+        fn map(&self) -> &Mutex<Map> {
+            self.0.get_or_init(|| {
+                let adv = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+                let mut m = Map::new();
+                m.insert((Hive::User, k(adv), k("HideFileExt")), Value::Dword(0));
+                m.insert((Hive::User, k(adv), k("TaskbarAl")), Value::Dword(0));
+                m.insert(
+                    (
+                        Hive::User,
+                        k(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+                        k("AppsUseLightTheme"),
+                    ),
+                    Value::Dword(0),
+                );
+                m.insert(
+                    (
+                        Hive::User,
+                        k(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+                        k("SystemUsesLightTheme"),
+                    ),
+                    Value::Dword(0),
+                );
+                m.insert(
+                    (
+                        Hive::Machine,
+                        k(r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI"),
+                        k("DisableAIDataAnalysis"),
+                    ),
+                    Value::Dword(1),
+                );
+                m.insert(
+                    (Hive::Machine, k(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), k("EditionID")),
+                    Value::Str("Professional".into()),
+                );
+                Mutex::new(m)
+            })
+        }
+    }
+
+    impl Registry for DemoRegistry {
+        fn get(&self, hive: Hive, key: &str, name: &str) -> Result<Option<Value>, String> {
+            Ok(self.map().lock().unwrap().get(&(hive, k(key), k(name))).cloned())
+        }
+        fn key_exists(&self, hive: Hive, key: &str) -> bool {
+            let key = k(key);
+            self.map()
+                .lock()
+                .unwrap()
+                .keys()
+                .any(|(h, x, _)| *h == hive && (*x == key || x.starts_with(&format!("{key}\\"))))
+        }
+        fn set(&self, hive: Hive, key: &str, name: &str, value: &Value) -> Result<(), String> {
+            self.map().lock().unwrap().insert((hive, k(key), k(name)), value.clone());
+            Ok(())
+        }
+        fn delete_value(&self, hive: Hive, key: &str, name: &str) -> Result<(), String> {
+            self.map().lock().unwrap().remove(&(hive, k(key), k(name)));
+            Ok(())
+        }
+        fn delete_key(&self, hive: Hive, key: &str) -> Result<(), String> {
+            let key = k(key);
+            self.map()
+                .lock()
+                .unwrap()
+                .retain(|(h, x, _), _| !(*h == hive && (*x == key || x.starts_with(&format!("{key}\\")))));
+            Ok(())
+        }
+    }
+
+    /// Service states for the Services tab.
+    pub fn service(name: &str) -> Option<(pctools_core::services::StartType, bool)> {
+        use pctools_core::services::StartType::*;
+        match name {
+            "DiagTrack" | "SysMain" | "WSearch" | "Spooler" => Some((Automatic, true)),
+            "WerSvc" | "MapsBroker" | "lfsvc" | "XblAuthManager" | "XblGameSave" | "XboxNetApiSvc" | "XboxGipSvc" | "WpcMonSvc"
+            | "wisvc" | "RetailDemo" => Some((Manual, false)),
+            _ => None,
+        }
+    }
+}

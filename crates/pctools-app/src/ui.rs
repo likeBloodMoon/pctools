@@ -389,3 +389,70 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
         egui::CursorIcon::Default
     })
 }
+
+/// The Windows 11 toggle switch. `partly` draws the knob in the middle, for
+/// a setting that is half applied. Returns the response; the caller decides
+/// what a click does.
+pub fn switch(ui: &mut Ui, on: bool, partly: bool, enabled: bool) -> Response {
+    let pal = p();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(40.0, 20.0), if enabled { Sense::click() } else { Sense::hover() });
+    let painter = ui.painter_at(rect.expand(1.0));
+    let radius = CornerRadius::same(10);
+    let filled = on || partly;
+    let hovered = enabled && response.hovered();
+    if filled {
+        let fill = if enabled { pal.accent_fill } else { pal.text3 };
+        painter.rect_filled(rect, radius, if hovered { fill.gamma_multiply(0.9) } else { fill });
+    } else {
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            radius,
+            Stroke::new(1.0, if enabled { pal.text2 } else { pal.text3 }),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let x = if partly {
+        rect.center().x
+    } else if on {
+        rect.right() - 10.0
+    } else {
+        rect.left() + 10.0
+    };
+    let knob = if filled {
+        pal.on_accent
+    } else if enabled {
+        pal.text2
+    } else {
+        pal.text3
+    };
+    painter.circle_filled(egui::pos2(x, rect.center().y), if hovered { 6.0 } else { 5.0 }, knob);
+    response.on_hover_cursor(if enabled {
+        egui::CursorIcon::PointingHand
+    } else {
+        egui::CursorIcon::Default
+    })
+}
+
+/// A row of tabs with the accent underline under the selected one.
+pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str)]) {
+    let pal = p();
+    ui.horizontal(|ui| {
+        for (value, label) in items {
+            let selected = *current == *value;
+            let text = RichText::new(*label).size(15.0).color(if selected { pal.text } else { pal.text2 });
+            let r = ui.add(egui::Label::new(if selected { text.font(theme::semibold(15.0)) } else { text }).sense(Sense::click()));
+            if selected {
+                let y = r.rect.bottom() + 4.0;
+                ui.painter().line_segment(
+                    [egui::pos2(r.rect.center().x - 8.0, y), egui::pos2(r.rect.center().x + 8.0, y)],
+                    Stroke::new(3.0, pal.accent),
+                );
+            }
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                *current = *value;
+            }
+            ui.add_space(20.0);
+        }
+    });
+    ui.add_space(14.0);
+}

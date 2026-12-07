@@ -324,7 +324,7 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
         } else {
             result.changes.push(Change {
                 target: s.path(),
-                what: format!("{} to {}", shown(&before), shown(&after)),
+                what: format!("from {} to {}", shown(&before), shown(&after)),
                 bytes: None,
             });
         }

@@ -646,7 +646,7 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
             ui::card(ui, |ui| {
                 startup_table(ui, report);
                 ui.add_space(6.0);
-                ui::caption(ui, "Switching these off, reversibly, arrives in v0.4.");
+                ui::caption(ui, "Switch these on and off on the Tweaks page, under Startup apps.");
             });
         }
 
@@ -748,11 +748,7 @@ pub fn log(app: &mut PcToolsApp, ui: &mut Ui) {
 pub fn coming_soon(ui: &mut Ui, page: Page) {
     ui::page_header(ui, page.title(), "");
     let what = match page {
-        Page::Network => {
-            "A connectivity verdict that names the failing layer, speed and bufferbloat, DNS benchmark, Wi-Fi, then DNS and adapter settings."
-        }
         Page::Software => "Windows Update, winget upgrades, problem devices, and preinstalled-app removal from an allowlist.",
-        Page::Preferences => "Windows settings as switches that show what is set now. Turning one off restores the default.",
         _ => "",
     };
     ui::info_bar(

@@ -73,7 +73,7 @@ fn on_then_off_restores_exactly_what_was_there() {
     let preview = set(&reg, t, true, Mode::Preview, false, &mut backups);
     assert_eq!(preview.status, Status::Success);
     assert_eq!(preview.changes.len(), 5);
-    assert!(preview.changes.iter().any(|c| c.what == "7 to 0"), "{:?}", preview.changes);
+    assert!(preview.changes.iter().any(|c| c.what == "from 7 to 0"), "{:?}", preview.changes);
     assert_eq!(snapshot(&reg), before, "a preview writes nothing");
     assert!(backups.0.is_empty());
 

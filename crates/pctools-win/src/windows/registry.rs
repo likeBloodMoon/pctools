@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 
 use winreg::RegKey;
 use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE, RegType};
+use winreg::types::FromRegValue;
 
 use pctools_core::tweaks::{Hive, Registry, Value};
 
@@ -33,15 +34,7 @@ impl Registry for WinRegistry {
                 RegType::REG_DWORD if v.bytes.len() >= 4 => {
                     Some(Value::Dword(u32::from_le_bytes([v.bytes[0], v.bytes[1], v.bytes[2], v.bytes[3]])))
                 }
-                RegType::REG_SZ | RegType::REG_EXPAND_SZ => {
-                    let wide: Vec<u16> = v
-                        .bytes
-                        .chunks_exact(2)
-                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                        .take_while(|c| *c != 0)
-                        .collect();
-                    Some(Value::Str(String::from_utf16_lossy(&wide)))
-                }
+                RegType::REG_SZ | RegType::REG_EXPAND_SZ => Some(Value::Str(String::from_reg_value(&v).unwrap_or_default())),
                 // Another type than a tweak writes: it can't match, so report it as text.
                 other => Some(Value::Str(format!("({other:?})"))),
             }),
