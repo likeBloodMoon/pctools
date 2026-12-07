@@ -13,6 +13,7 @@ pub mod format;
 pub mod health;
 pub mod log;
 pub mod model;
+pub mod net;
 pub mod probe;
 pub mod runner;
 pub mod usage;
