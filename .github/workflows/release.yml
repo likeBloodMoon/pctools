@@ -31,10 +31,31 @@ jobs:
           } | Set-Content -Encoding ascii out/SHA256SUMS
           Get-Content out/SHA256SUMS
 
+      - name: Release notes from the changelog
+        shell: pwsh
+        run: |
+          # The section of CHANGELOG.md for this version, up to the next heading.
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          $lines = Get-Content CHANGELOG.md
+          $start = [array]::IndexOf($lines, "## $version")
+          if ($start -lt 0) { "See CHANGELOG.md." | Set-Content out/NOTES.md; exit 0 }
+          $end = $start + 1
+          while ($end -lt $lines.Count -and -not $lines[$end].StartsWith('## ')) { $end++ }
+          $lines[($start + 1)..($end - 1)] | Set-Content out/NOTES.md
+          Get-Content out/NOTES.md
+
+      # Works whether the tag was pushed from a PC (no release yet) or the
+      # release was drafted on github.com (it exists; attach the files to it).
       - name: Publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" out/pctools.exe out/pctools-cli.exe out/SHA256SUMS `
-            --title "PC Tools ${{ github.ref_name }}" --generate-notes
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag out/pctools.exe out/pctools-cli.exe out/SHA256SUMS --clobber
+          } else {
+            gh release create $tag out/pctools.exe out/pctools-cli.exe out/SHA256SUMS `
+              --title "PC Tools $tag" --notes-file out/NOTES.md
+          }
