@@ -193,10 +193,13 @@ fn router_that_ignores_pings_is_only_a_note() {
 fn no_adapter_and_dhcp_failure() {
     let mut net = healthy_net();
     net.adapters.clear();
-    assert_eq!(diagnose(&net, &local_targets(NCSI_OK)).verdict.title, "No network connection");
+    net.internet_answers = false;
+    let mut targets = local_targets(NCSI_OK);
+    targets.internet_tcp = vec![closed_port()];
+    assert_eq!(diagnose(&net, &targets).verdict.title, "No network connection");
 
     net.adapters = vec![wifi_adapter(Ipv4Addr::new(169, 254, 10, 2), None)];
-    let d = diagnose(&net, &local_targets(NCSI_OK));
+    let d = diagnose(&net, &targets);
     assert_eq!(d.verdict.layer, Layer::Adapter);
     assert!(d.verdict.title.contains("no address"));
     assert!(d.checks[0].detail.contains("169.254"));
@@ -228,9 +231,14 @@ fn primary_adapter_prefers_wired_with_gateway() {
     let mut no_gw = wired.clone();
     no_gw.name = "Ethernet 2".into();
     no_gw.gateways.clear();
-    let list = vec![vpn, no_gw, wifi.clone(), wired];
+    let list = vec![vpn.clone(), no_gw, wifi.clone(), wired];
     assert_eq!(primary_adapter(&list).unwrap().name, "Ethernet");
     assert_eq!(primary_adapter(&list[..3]).unwrap().name, "Wi-Fi");
+    // A VM's only connection is a Hyper-V adapter: it still counts.
+    let mut hyperv = vpn;
+    hyperv.kind = AdapterKind::from_if_type(6, "Microsoft Hyper-V Network Adapter");
+    assert_eq!(hyperv.kind, AdapterKind::Virtual);
+    assert_eq!(primary_adapter(&[hyperv]).unwrap().kind, AdapterKind::Virtual);
     assert_eq!(
         AdapterKind::from_if_type(6, "Hyper-V Virtual Ethernet Adapter"),
         AdapterKind::Virtual
@@ -332,21 +340,20 @@ fn handle_speed(mut s: TcpStream) {
             left -= k as u64;
         }
     } else if line.starts_with("POST /__up") {
-        // Chunked body from `curl -T -`: read until the terminating chunk.
-        let mut tail: Vec<u8> = Vec::new();
+        // Like the real endpoint: a body with a length, never chunked.
+        let Some(mut left) = head.lines().find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        }) else {
+            let _ = s.write_all(b"HTTP/1.1 411 Length Required\r\nContent-Length: 0\r\n\r\n");
+            return;
+        };
         let mut buf = [0u8; 64 * 1024];
-        loop {
+        while left > 0 {
             match s.read(&mut buf) {
                 Ok(0) | Err(_) => return,
-                Ok(n) => {
-                    tail.extend_from_slice(&buf[..n]);
-                    if tail.len() > 16 {
-                        tail.drain(..tail.len() - 16);
-                    }
-                    if tail.ends_with(b"\r\n0\r\n\r\n") || tail == b"0\r\n\r\n" {
-                        break;
-                    }
-                }
+                Ok(n) => left = left.saturating_sub(n as u64),
             }
         }
         let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");

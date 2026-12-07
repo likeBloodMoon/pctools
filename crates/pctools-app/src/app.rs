@@ -69,7 +69,6 @@ impl Page {
     /// The version a page arrives in, if it is not here yet.
     pub fn arrives_in(self) -> Option<&'static str> {
         match self {
-            Page::Network => Some("v0.3"),
             Page::Preferences => Some("v0.4"),
             Page::Software => Some("v0.6"),
             _ => None,
@@ -130,6 +129,7 @@ pub struct PcToolsApp {
     pub health: Job<HealthReport>,
     pub scan: ScanState,
     pub maintenance: crate::maintenance::Maintenance,
+    pub network: crate::network::Network,
     pub status: Option<String>,
 }
 
@@ -163,6 +163,7 @@ impl PcToolsApp {
                 job: Job::Idle,
             },
             maintenance: crate::maintenance::Maintenance::new(),
+            network: crate::network::Network::new(),
             status: None,
         };
         // The dashboard opens with a fresh report: it is read-only and safe.
@@ -274,6 +275,16 @@ impl PcToolsApp {
                             .color(pal.good),
                     );
                 });
+            } else if self.maintenance.job.is_running() || self.network.busy() {
+                // Restarting now would leave a paused service or Explorer stopped.
+                ui.horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(
+                        RichText::new(format!("{}  Restart as admin after this run", icon::SHIELD_STAR))
+                            .small()
+                            .color(pal.text3),
+                    );
+                });
             } else if ui::nav_item(ui, icon::SHIELD_STAR, "Restart as admin", false, None)
                 .on_hover_text("System cleanup locations, BitLocker status, disk wear and battery capacity need administrator rights.")
                 .clicked()
@@ -289,7 +300,7 @@ impl eframe::App for PcToolsApp {
         self.health.poll();
         self.scan.job.poll();
         self.maintenance.job.poll();
-        if self.health.is_running() || self.scan.job.is_running() || self.maintenance.job.is_running() {
+        if self.health.is_running() || self.scan.job.is_running() || self.maintenance.job.is_running() || self.network.busy() {
             // Keep spinners and counters moving.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -352,6 +363,10 @@ impl eframe::App for PcToolsApp {
                                         // Disk space changed; refresh the numbers everywhere.
                                         self.refresh_health(ui.ctx());
                                     }
+                                }
+                                Page::Network => {
+                                    let logger = Arc::clone(&self.logger);
+                                    crate::network::page(&mut self.network, ui, self.is_admin, &logger);
                                 }
                                 other => pages::coming_soon(ui, other),
                             }

@@ -102,12 +102,11 @@ pub struct Adapter {
 }
 
 impl Adapter {
-    /// An adapter that is up, is not virtual or loopback, and has an IPv4
-    /// address that is not link-local (169.254.x.x means DHCP failed).
+    /// Up, not loopback, with an IPv4 address that is not link-local
+    /// (169.254.x.x means DHCP failed). Virtual adapters count: in a VM or
+    /// on Azure the only real connection is a Hyper-V adapter.
     pub fn is_usable(&self) -> bool {
-        self.up
-            && !matches!(self.kind, AdapterKind::Loopback | AdapterKind::Virtual)
-            && self.ipv4.iter().any(|a| !a.is_link_local() && !a.is_loopback())
+        self.up && self.kind != AdapterKind::Loopback && self.ipv4.iter().any(|a| !a.is_link_local() && !a.is_loopback())
     }
 
     pub fn ipv4_gateway(&self) -> Option<Ipv4Addr> {
@@ -123,7 +122,7 @@ impl Adapter {
 }
 
 /// The primary connection: the usable adapter with a default gateway,
-/// preferring wired over Wi-Fi over everything else.
+/// preferring wired over Wi-Fi over mobile over virtual.
 pub fn primary_adapter(adapters: &[Adapter]) -> Option<&Adapter> {
     let rank = |a: &Adapter| match a.kind {
         AdapterKind::Ethernet => 0,
@@ -385,7 +384,7 @@ pub fn diagnose(probe: &dyn NetProbe, targets: &Targets) -> Diagnosis {
         detail: sys_results
             .iter()
             .map(|(n, r)| match r {
-                Ok(a) => format!("{n} → {}", a.first().map(|i| i.to_string()).unwrap_or_default()),
+                Ok(a) => format!("{n}: {}", a.first().map(|i| i.to_string()).unwrap_or_default()),
                 Err(e) => format!("{n}: {e}"),
             })
             .collect::<Vec<_>>()
@@ -423,9 +422,9 @@ pub fn diagnose(probe: &dyn NetProbe, targets: &Targets) -> Diagnosis {
         label: "Windows DNS check".into(),
         ok: ncsi_correct == Some(true),
         detail: match &ncsi_dns {
-            Ok(a) if ncsi_correct == Some(true) => format!("{} → {}", targets.ncsi_dns_name, a[0]),
+            Ok(a) if ncsi_correct == Some(true) => format!("{}: {}", targets.ncsi_dns_name, a[0]),
             Ok(a) => format!(
-                "{} → {} (expected {})",
+                "{}: {} (expected {})",
                 targets.ncsi_dns_name,
                 a.first().map(|i| i.to_string()).unwrap_or_default(),
                 targets.ncsi_dns_expected

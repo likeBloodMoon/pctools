@@ -193,8 +193,37 @@ fn profile_preview_runs_every_action_and_deletes_nothing() {
         .output()
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    assert_eq!(json["results"].as_array().unwrap().len(), 9);
+    assert_eq!(json["results"].as_array().unwrap().len(), 8);
     assert!(json["results"].as_array().unwrap().iter().all(|r| r["mode"] == "Preview"));
     assert!(local.join("Local/npm-cache/_cacache/a").exists());
     std::fs::remove_dir_all(local).unwrap();
+}
+
+#[test]
+fn irreversible_actions_need_yes() {
+    let out = cli().args(["clean", "prefetch"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("cannot be undone") && err.contains("--yes"), "{err}");
+    // A preview needs no confirmation.
+    let out = cli().args(["clean", "prefetch", "--preview", "--json"]).output().unwrap();
+    assert!(out.status.code().unwrap() <= 2);
+    assert!(serde_json::from_slice::<serde_json::Value>(&out.stdout).is_ok());
+    let out = cli().args(["net", "set", "network-reset"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--yes"));
+}
+
+#[test]
+fn net_set_knows_only_network_settings() {
+    let out = cli().args(["net", "set", "temp"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("dns-cloudflare"));
+}
+
+#[test]
+fn diagnose_always_gives_a_verdict() {
+    let out = cli().args(["--diagnose", "--json"]).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert!(json["verdict"]["title"].as_str().is_some_and(|t| !t.is_empty()));
+    assert_eq!(out.status.code(), Some(if json["verdict"]["healthy"] == true { 0 } else { 2 }));
 }

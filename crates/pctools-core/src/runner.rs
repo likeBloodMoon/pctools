@@ -23,7 +23,7 @@ pub struct Profile {
 }
 
 /// The built-in maintenance profiles. Same names as the PowerShell version;
-/// Storage also covers app caches and old logs. Repair steps arrive in v0.5.
+/// Storage also covers app caches and old logs.
 pub const PROFILES: &[Profile] = &[
     Profile {
         name: "Quick",
@@ -32,7 +32,7 @@ pub const PROFILES: &[Profile] = &[
     },
     Profile {
         name: "Storage",
-        description: "The deeper reclaims: app caches, update and delivery caches, crash dumps, old logs, thumbnails. No repairs.",
+        description: "More space: app caches, update and delivery caches, crash dumps and old logs. No repairs.",
         actions: &[
             "temp",
             "recycle-bin",
@@ -42,7 +42,6 @@ pub const PROFILES: &[Profile] = &[
             "delivery-optimization",
             "crash-dumps",
             "windows-logs",
-            "thumbnail-cache",
         ],
     },
 ];

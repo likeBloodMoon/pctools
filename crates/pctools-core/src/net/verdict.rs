@@ -84,7 +84,7 @@ fn v(layer: Layer, title: &str, advice: &str) -> Verdict {
 
 pub fn verdict(i: &ConnectivityInputs) -> Verdict {
     let internet = i.internet_ping || i.internet_tcp;
-    let mut verdict = if !i.adapter_up {
+    let mut verdict = if !i.adapter_up && !internet {
         if i.apipa {
             v(
                 Layer::Adapter,
@@ -203,11 +203,23 @@ mod tests {
         type Case = (Box<dyn Fn(&mut ConnectivityInputs)>, Layer, &'static str);
         let cases: Vec<Case> = vec![
             (Box::new(|_| {}), Layer::None, "Connected"),
-            (Box::new(|i| i.adapter_up = false), Layer::Adapter, "No network connection"),
             (
                 Box::new(|i| {
                     i.adapter_up = false;
-                    i.apipa = true
+                    i.internet_ping = false;
+                    i.internet_tcp = false
+                }),
+                Layer::Adapter,
+                "No network connection",
+            ),
+            // Traffic gets out, so the adapter list was wrong, not the network.
+            (Box::new(|i| i.adapter_up = false), Layer::None, "Connected"),
+            (
+                Box::new(|i| {
+                    i.adapter_up = false;
+                    i.apipa = true;
+                    i.internet_ping = false;
+                    i.internet_tcp = false
                 }),
                 Layer::Adapter,
                 "no address",

@@ -12,8 +12,8 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::Win32::System::Services::{
     CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT,
-    SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED,
-    StartServiceW,
+    SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOP_PENDING,
+    SERVICE_STOPPED, StartServiceW,
 };
 use windows::Win32::UI::Shell::{
     SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW,
@@ -80,9 +80,20 @@ pub struct PausedService {
 
 impl Drop for PausedService {
     fn drop(&mut self) {
-        if let Ok((_m, service)) = open_service(&self.name, SERVICE_START | SERVICE_QUERY_STATUS) {
+        let Ok((_m, service)) = open_service(&self.name, SERVICE_START | SERVICE_QUERY_STATUS) else {
+            return;
+        };
+        // A service still stopping refuses to start; wait it out first.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while state(&service) == Some(SERVICE_STOP_PENDING.0) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        for _ in 0..3 {
             // SAFETY: valid handle; no arguments.
-            let _ = unsafe { StartServiceW(service.0, None) };
+            if unsafe { StartServiceW(service.0, None) }.is_ok() || state(&service) == Some(SERVICE_RUNNING.0) {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
         }
     }
 }
@@ -141,10 +152,7 @@ pub struct StoppedExplorer;
 
 impl Drop for StoppedExplorer {
     fn drop(&mut self) {
-        let explorer = std::env::var("SystemRoot")
-            .map(|r| format!("{r}\\explorer.exe"))
-            .unwrap_or_else(|_| "explorer.exe".into());
-        let _ = std::process::Command::new(explorer).spawn();
+        let _ = std::process::Command::new(crate::process::windows_tool("explorer.exe")).spawn();
     }
 }
 

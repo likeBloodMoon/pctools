@@ -8,8 +8,13 @@
 //! - A target that is a filesystem root, or one of the protected folders
 //!   (Windows, Program Files, the user profile and so on), is refused.
 //! - A target that is itself a link or junction is refused, and links inside
-//!   a target are left alone: the walk never leaves the folder it was given.
-//! - Files newer than a target's minimum age are kept.
+//!   a target are never followed: the walk never leaves the folder it was
+//!   given. On Windows each folder is held open while it is worked on, and
+//!   its real path is checked, so it cannot be swapped for a junction
+//!   halfway. Removing a whole folder removes the link entries inside it.
+//! - Files newer than a target's minimum age are kept. On Windows that is
+//!   the newer of the modified and created times, because a copied or
+//!   unpacked file keeps its old modified time.
 //! - A file that is in use is left in place and counted, not treated as an
 //!   error. Read-only files are made writable and deleted.
 
@@ -183,8 +188,15 @@ pub fn refusal(path: &Path, protected: &[PathBuf]) -> Option<String> {
     if path.components().any(|c| matches!(c, Component::ParentDir)) {
         return Some("contains '..'".into());
     }
-    let wanted = normalize(path);
-    if protected.iter().any(|p| normalize(p) == wanted) {
+    // Compare real paths (8.3 short names expanded), and refuse the folder
+    // itself or anything above it: emptying AppData empties LOCALAPPDATA.
+    let real = |p: &Path| normalize(&fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+    let wanted = real(path);
+    if protected
+        .iter()
+        .map(|p| real(p))
+        .any(|p| p == wanted || p.starts_with(&format!("{wanted}/")))
+    {
         return Some("a protected system or user folder".into());
     }
     if fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
@@ -202,25 +214,78 @@ struct Tally {
     locked: AtomicU64,
     kept_recent: AtomicU64,
     links_skipped: AtomicU64,
-    unreadable: AtomicU64,
 }
 
 struct Walk<'a> {
     mode: Mode,
     ctx: &'a ActionContext,
-    /// Files modified after this are kept.
+    /// Files and folders newer than this are kept.
     keep_after: Option<SystemTime>,
+    /// The target's real path; every folder entered must still be inside it.
+    root: PathBuf,
+    /// The whole target goes, so link entries inside it are removed (never followed).
+    remove_links: bool,
     tally: Tally,
 }
 
+/// When a file last arrived or changed.
+fn newest(meta: &fs::Metadata) -> Option<SystemTime> {
+    let modified = meta.modified().ok();
+    if cfg!(windows) {
+        modified.max(meta.created().ok())
+    } else {
+        modified
+    }
+}
+
+/// Opens a folder so it cannot be renamed, moved or replaced while it is
+/// held (no FILE_SHARE_DELETE), without following it if it is a link.
+#[cfg(windows)]
+fn hold(dir: &Path) -> Option<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let f = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1 | 2)
+        .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+        .open(dir)
+        .ok()?;
+    (!f.metadata().ok()?.file_type().is_symlink()).then_some(f)
+}
+
+#[cfg(not(windows))]
+fn hold(dir: &Path) -> Option<fs::Metadata> {
+    fs::symlink_metadata(dir).ok().filter(|m| !m.file_type().is_symlink())
+}
+
 impl Walk<'_> {
-    fn file(&self, path: &Path, len: u64, modified: Option<SystemTime>) {
-        if let (Some(cutoff), Some(modified)) = (self.keep_after, modified)
-            && modified > cutoff
-        {
+    fn recent(&self, meta: &fs::Metadata) -> bool {
+        matches!((self.keep_after, newest(meta)), (Some(cutoff), Some(t)) if t > cutoff)
+    }
+
+    /// Holds `dir` and confirms it is still where the target is.
+    fn enter(&self, dir: &Path) -> Option<impl Sized> {
+        let held = hold(dir)?;
+        fs::canonicalize(dir).ok().filter(|real| real.starts_with(&self.root))?;
+        Some(held)
+    }
+
+    fn link(&self, path: &Path) {
+        if self.remove_links && self.mode == Mode::Apply {
+            // Removes the link entry only; what it points at is untouched.
+            let _ = fs::remove_dir(path).or_else(|_| fs::remove_file(path));
+        } else if !self.remove_links {
+            self.tally.links_skipped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn file(&self, path: &Path, meta: &fs::Metadata) {
+        if self.recent(meta) {
             self.tally.kept_recent.fetch_add(1, Ordering::Relaxed);
             return;
         }
+        let len = meta.len();
         if self.mode == Mode::Apply && !delete_file(path) {
             self.tally.locked.fetch_add(1, Ordering::Relaxed);
             return;
@@ -241,27 +306,25 @@ impl Walk<'_> {
             }
             if expanded {
                 // Fails harmlessly when something inside was kept or locked.
-                if self.mode == Mode::Apply && (remove_self || current != dir) {
+                // A folder made recently (an installer's) stays even if empty.
+                let fresh = fs::metadata(&current).map(|m| self.recent(&m)).unwrap_or(true);
+                if self.mode == Mode::Apply && (remove_self || current != dir) && !fresh {
                     let _ = fs::remove_dir(&current);
                 }
                 continue;
             }
-            let entries = match fs::read_dir(&current) {
-                Ok(entries) => entries,
-                Err(_) => {
-                    self.tally.unreadable.fetch_add(1, Ordering::Relaxed);
-                    continue;
-                }
-            };
+            // Unreadable, or no longer inside the target: leave it alone.
+            let Some(_held) = self.enter(&current) else { continue };
+            let Ok(entries) = fs::read_dir(&current) else { continue };
             stack.push((current.clone(), true));
             for entry in entries.flatten() {
                 let Ok(file_type) = entry.file_type() else { continue };
                 if file_type.is_symlink() {
-                    self.tally.links_skipped.fetch_add(1, Ordering::Relaxed);
+                    self.link(&entry.path());
                 } else if file_type.is_dir() {
                     stack.push((entry.path(), false));
                 } else if let Ok(meta) = entry.metadata() {
-                    self.file(&entry.path(), meta.len(), meta.modified().ok());
+                    self.file(&entry.path(), &meta);
                 }
             }
         }
@@ -270,6 +333,7 @@ impl Walk<'_> {
     /// Top-level entries are shared out over threads; each subfolder is then
     /// walked by one thread.
     fn dir_parallel(&self, dir: &Path, remove_self: bool) -> bool {
+        let Some(held) = self.enter(dir) else { return false };
         let entries: Vec<fs::DirEntry> = match fs::read_dir(dir) {
             Ok(entries) => entries.flatten().collect(),
             Err(_) => return false,
@@ -281,11 +345,11 @@ impl Walk<'_> {
             }
             let Ok(file_type) = entry.file_type() else { continue };
             if file_type.is_symlink() {
-                self.tally.links_skipped.fetch_add(1, Ordering::Relaxed);
+                self.link(&entry.path());
             } else if file_type.is_dir() {
                 subdirs.push(entry.path());
             } else if let Ok(meta) = entry.metadata() {
-                self.file(&entry.path(), meta.len(), meta.modified().ok());
+                self.file(&entry.path(), &meta);
             }
         }
         let next = AtomicUsize::new(0);
@@ -301,6 +365,7 @@ impl Walk<'_> {
                 });
             }
         });
+        drop(held);
         if self.mode == Mode::Apply && remove_self {
             let _ = fs::remove_dir(dir);
         }
@@ -317,7 +382,7 @@ impl Walk<'_> {
             if let Ok(meta) = entry.metadata()
                 && meta.is_file()
             {
-                self.file(&entry.path(), meta.len(), meta.modified().ok());
+                self.file(&entry.path(), &meta);
             }
         }
         true
@@ -389,6 +454,8 @@ pub fn clean_with(targets: &[CleanTarget], mode: Mode, ctx: &ActionContext, prot
             mode,
             ctx,
             keep_after: (target.min_age > Duration::ZERO).then(|| now - target.min_age),
+            root: fs::canonicalize(&target.path).unwrap_or_else(|_| target.path.clone()),
+            remove_links: target.kind == TargetKind::Folder,
             tally: Tally::default(),
         };
         let readable = match target.kind {
@@ -396,7 +463,7 @@ pub fn clean_with(targets: &[CleanTarget], mode: Mode, ctx: &ActionContext, prot
             TargetKind::Folder => walk.dir_parallel(&target.path, true),
             TargetKind::File => match fs::metadata(&target.path) {
                 Ok(meta) if meta.is_file() => {
-                    walk.file(&target.path, meta.len(), meta.modified().ok());
+                    walk.file(&target.path, &meta);
                     true
                 }
                 _ => false,
@@ -502,9 +569,15 @@ mod tests {
         age(&t.0.join("cache/a/one.tmp"), 48 * HOUR);
         let target = CleanTarget::contents("temp", t.0.join("cache")).older_than(24 * HOUR);
         let report = run(&[target], Mode::Apply);
-        assert_eq!((report.files(), report.bytes(), report.kept_recent()), (2, 300, 1));
         assert!(t.0.join("cache/a/b/two.tmp").exists(), "the fresh file stays");
-        assert!(!t.0.join("cache/a/one.tmp").exists());
+        if cfg!(windows) {
+            // Created a moment ago, whatever the modified time says: an
+            // installer's copied files look exactly like this.
+            assert_eq!((report.files(), report.kept_recent()), (0, 3));
+        } else {
+            assert_eq!((report.files(), report.bytes(), report.kept_recent()), (2, 300, 1));
+            assert!(!t.0.join("cache/a/one.tmp").exists());
+        }
     }
 
     #[test]
@@ -588,6 +661,17 @@ mod tests {
             }
         }
         assert!(t.0.join("cache/a/b/two.tmp").exists());
+
+        // A folder above a protected one would empty it too.
+        let report = clean_with(
+            &[CleanTarget::contents("x", t.0.join("cache"))],
+            Mode::Apply,
+            &ctx(),
+            &[t.0.join("cache/a")],
+            SystemTime::now(),
+        );
+        assert!(matches!(report.locations[0].state, LocationState::Refused(_)));
+        assert!(t.0.join("cache/top.tmp").exists());
     }
 
     #[test]
@@ -617,6 +701,12 @@ mod tests {
         std::os::unix::fs::symlink(&outside, t.0.join("target-link")).unwrap();
         let report = run(&[CleanTarget::contents("link", t.0.join("target-link"))], Mode::Apply);
         assert!(matches!(report.locations[0].state, LocationState::Refused(_)));
+        assert!(outside.join("precious.txt").exists());
+
+        // Removing a whole folder removes the link entries, not their targets.
+        let report = run(&[CleanTarget::new("old", t.0.join("cache"), TargetKind::Folder)], Mode::Apply);
+        assert_eq!(report.locations[0].links_skipped, 0);
+        assert!(!t.0.join("cache").exists(), "nothing left behind");
         assert!(outside.join("precious.txt").exists());
     }
 

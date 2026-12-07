@@ -3,7 +3,7 @@
 //! itself away.
 
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use super::Targets;
@@ -48,13 +48,7 @@ pub fn probe(targets: &Targets, timeout: Duration) -> WebProbe {
                 Some(ip) => SocketAddr::new(*ip, 80),
                 None => return WebProbe::Failed("no address".into()),
             },
-            Err(e) => {
-                // One more try through the standard resolver path.
-                match (targets.web_host.as_str(), 80).to_socket_addrs().ok().and_then(|mut a| a.next()) {
-                    Some(a) => a,
-                    None => return WebProbe::Failed(format!("name not resolved: {e}")),
-                }
-            }
+            Err(e) => return WebProbe::Failed(format!("name not resolved: {e}")),
         },
     };
     let started = Instant::now();
@@ -65,7 +59,9 @@ pub fn probe(targets: &Targets, timeout: Duration) -> WebProbe {
     let _ = stream.set_read_timeout(Some(timeout));
     let _ = stream.set_write_timeout(Some(timeout));
     let request = format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Microsoft NCSI\r\nConnection: close\r\nCache-Control: no-cache\r\n\r\n",
+        // HTTP/1.0: no chunked bodies, so a proxy cannot turn the answer into
+        // something that looks like a sign-in page.
+        "GET {} HTTP/1.0\r\nHost: {}\r\nUser-Agent: Microsoft NCSI\r\nConnection: close\r\nCache-Control: no-cache\r\n\r\n",
         targets.web_path, targets.web_host
     );
     if let Err(e) = stream.write_all(request.as_bytes()) {

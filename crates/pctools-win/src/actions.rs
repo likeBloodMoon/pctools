@@ -13,7 +13,7 @@
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use pctools_core::action::{Action, ActionContext, ActionResult, Change, Mode, Risk, Status};
 use pctools_core::clean::{CleanReport, CleanTarget, TargetKind};
@@ -130,15 +130,24 @@ fn steam_dir() -> Option<PathBuf> {
 fn open_apps_note(apps: &'static [(&'static str, &'static str)]) -> NoteFn {
     Box::new(move |_mode, _report: &CleanReport| {
         let running = sys::running_processes();
-        let open: Vec<&str> = apps
+        let mut open: Vec<&str> = apps
             .iter()
             .filter(|(exe, _)| running.contains(*exe))
             .map(|(_, name)| *name)
             .collect();
-        match open.len() {
-            0 => None,
-            1 => Some(format!("{} is open; close it to clear everything", open[0])),
-            _ => Some(format!("{} are open; close them to clear everything", open.join(", "))),
+        open.dedup(); // Steam runs two processes under one name
+        let edge = if open.contains(&"Edge") {
+            ", Edge's background process included,"
+        } else {
+            ""
+        };
+        match open.as_slice() {
+            [] => None,
+            [one] => Some(format!("{one} is open; close it{edge} to clear everything")),
+            [rest @ .., last] => Some(format!(
+                "{} and {last} are open; close them{edge} to clear everything",
+                rest.join(", ")
+            )),
         }
     })
 }
@@ -187,7 +196,7 @@ fn take_ownership(paths: fn() -> Vec<PathBuf>) -> PrepareFn {
 
 const BROWSERS: &[(&str, &str)] = &[
     ("chrome.exe", "Chrome"),
-    ("msedge.exe", "Edge (it can keep running in the background)"),
+    ("msedge.exe", "Edge"),
     ("brave.exe", "Brave"),
     ("vivaldi.exe", "Vivaldi"),
     ("opera.exe", "Opera"),
@@ -231,15 +240,12 @@ pub fn registry() -> Vec<Box<dyn Action>> {
                 "Temporary files",
                 "Your temp folder and Windows' own. Files from the last 24 hours are kept, so an installer that is running is not broken.",
                 Box::new(|| {
-                    let mut t: Vec<CleanTarget> = Vec::new();
-                    let mut seen = Vec::new();
-                    for path in [env("TEMP"), env("TMP"), local().map(|l| l.join("Temp"))].into_iter().flatten() {
-                        let key = path.to_string_lossy().to_lowercase();
-                        if !seen.contains(&key) {
-                            seen.push(key);
-                            t.push(CleanTarget::contents("Your temp folder", path).older_than(DAY));
-                        }
-                    }
+                    // TEMP and TMP are usually the same folder; the engine cleans it once.
+                    let mut t: Vec<CleanTarget> = [env("TEMP"), env("TMP"), local().map(|l| l.join("Temp"))]
+                        .into_iter()
+                        .flatten()
+                        .map(|path| CleanTarget::contents("Your temp folder", path).older_than(DAY))
+                        .collect();
                     if let Some(root) = system_root() {
                         t.push(CleanTarget::contents("Windows temp folder", root.join("Temp")).older_than(DAY).admin());
                     }
@@ -337,7 +343,7 @@ pub fn registry() -> Vec<Box<dyn Action>> {
             )
             .prepare(Box::new(|ctx: &ActionContext| Ok(sys::stop_explorer(ctx.is_admin).map(|g| Box::new(g) as Box<dyn Any>))))
             .note(Box::new(|_, report: &CleanReport| {
-                (report.locked() > 0).then(|| "Explorer still had some open; they go after your next sign-in, or run this without admin rights".to_string())
+                (report.locked() > 0).then(|| "Some cache files were still in use. They go after you next sign in, or when this runs without admin rights.".to_string())
             })),
         ),
         Box::new(
@@ -474,11 +480,6 @@ pub fn registry() -> Vec<Box<dyn Action>> {
 
 // ----------------------------------------------------- custom actions ---
 
-fn timed(started: Instant, mut result: ActionResult) -> ActionResult {
-    result.duration_ms = started.elapsed().as_millis() as u64;
-    result
-}
-
 /// The Recycle Bin, through the shell, so it is right on every drive and
 /// for every kind of item.
 struct RecycleBin;
@@ -501,21 +502,14 @@ impl Action for RecycleBin {
     }
 
     fn execute(&self, mode: Mode, _ctx: &ActionContext) -> ActionResult {
-        let started = Instant::now();
         let (bytes, items) = match sys::recycle_bin_size() {
             Ok(size) => size,
             Err(e) => {
-                return timed(
-                    started,
-                    ActionResult::simple(self.id(), mode, Status::Failed, format!("Could not read the Recycle Bin: {e}")),
-                );
+                return ActionResult::simple(self.id(), mode, Status::Failed, format!("Could not read the Recycle Bin: {e}"));
             }
         };
         if items == 0 {
-            return timed(
-                started,
-                ActionResult::simple(self.id(), mode, Status::Skipped, "The Recycle Bin is already empty."),
-            );
+            return ActionResult::simple(self.id(), mode, Status::Skipped, "The Recycle Bin is already empty.");
         }
         let what = if mode == Mode::Preview { "empty" } else { "emptied" };
         let mut result = ActionResult::simple(self.id(), mode, Status::Success, "");
@@ -534,7 +528,7 @@ impl Action for RecycleBin {
         } else {
             result.detail = format!("Emptied {}, {} freed.", count(items, "item"), format_bytes(bytes));
         }
-        timed(started, result)
+        result
     }
 }
 
@@ -558,7 +552,6 @@ impl Action for DnsCache {
     }
 
     fn execute(&self, mode: Mode, _ctx: &ActionContext) -> ActionResult {
-        let started = Instant::now();
         if mode == Mode::Preview {
             let mut r = ActionResult::simple(self.id(), mode, Status::Success, "Would clear the DNS resolver cache.");
             r.changes.push(Change {
@@ -566,9 +559,9 @@ impl Action for DnsCache {
                 what: "clear".into(),
                 bytes: None,
             });
-            return timed(started, r);
+            return r;
         }
-        let result = match run_hidden("ipconfig.exe", &["/flushdns"], Duration::from_secs(30)) {
+        match run_hidden("ipconfig.exe", &["/flushdns"], Duration::from_secs(30)) {
             Ok(out) if out.code == Some(0) => ActionResult::simple(self.id(), mode, Status::Success, "DNS resolver cache cleared."),
             Ok(out) => ActionResult::simple(
                 self.id(),
@@ -577,8 +570,7 @@ impl Action for DnsCache {
                 format!("ipconfig /flushdns failed (exit code {:?}).", out.code),
             ),
             Err(e) => ActionResult::simple(self.id(), mode, Status::Failed, e),
-        };
-        timed(started, result)
+        }
     }
 }
 
@@ -605,17 +597,8 @@ impl Action for ComponentStore {
     }
 
     fn execute(&self, mode: Mode, ctx: &ActionContext) -> ActionResult {
-        let started = Instant::now();
         if !ctx.is_admin {
-            return timed(
-                started,
-                ActionResult::simple(
-                    self.id(),
-                    mode,
-                    Status::Warning,
-                    "Needs administrator rights. Restart PC Tools as admin to run this.",
-                ),
-            );
+            return ActionResult::simple(self.id(), mode, Status::Warning, pctools_core::cleanup::NEEDS_ADMIN);
         }
         if mode == Mode::Preview {
             let out = match run_hidden(
@@ -624,11 +607,11 @@ impl Action for ComponentStore {
                 Duration::from_secs(900),
             ) {
                 Ok(out) => out,
-                Err(e) => return timed(started, ActionResult::simple(self.id(), mode, Status::Failed, e)),
+                Err(e) => return ActionResult::simple(self.id(), mode, Status::Failed, e),
             };
             let (outcome, text) = dism::outcome(out.code);
             if outcome == DismOutcome::Failed {
-                return timed(started, ActionResult::simple(self.id(), mode, Status::Failed, text));
+                return ActionResult::simple(self.id(), mode, Status::Failed, text);
             }
             let analysis = dism::parse_analysis(&out.stdout);
             let mut r = ActionResult::simple(self.id(), mode, Status::Success, "");
@@ -654,7 +637,7 @@ impl Action for ComponentStore {
                 }
                 _ => r.detail = "DISM analysed the component store; see the details.".into(),
             }
-            return timed(started, r);
+            return r;
         }
 
         let drive = system_drive().to_string_lossy().into_owned();
@@ -665,7 +648,7 @@ impl Action for ComponentStore {
             Duration::from_secs(3600),
         ) {
             Ok(out) => out,
-            Err(e) => return timed(started, ActionResult::simple(self.id(), mode, Status::Failed, e)),
+            Err(e) => return ActionResult::simple(self.id(), mode, Status::Failed, e),
         };
         let (outcome, text) = dism::outcome(out.code);
         let after = sys::free_space(&drive);
@@ -690,7 +673,7 @@ impl Action for ComponentStore {
                 r.detail = format!("{} About {} freed.", r.detail, format_bytes(f));
             }
         }
-        timed(started, r)
+        r
     }
 }
 
@@ -701,6 +684,16 @@ struct WindowsOld {
 }
 
 const WINDOWS_OLD_MIN_AGE: Duration = Duration::from_secs(10 * 86_400);
+
+/// Days old, if Windows.old is too young to remove. An age that cannot be
+/// read (a clock that was wrong) counts as too young: this guard fails closed.
+fn too_young(age: Option<Duration>) -> Option<u64> {
+    match age {
+        Some(a) if a >= WINDOWS_OLD_MIN_AGE => None,
+        Some(a) => Some(a.as_secs() / 86_400),
+        None => Some(0),
+    }
+}
 
 impl Action for WindowsOld {
     fn id(&self) -> &'static str {
@@ -720,7 +713,7 @@ impl Action for WindowsOld {
     }
 
     fn execute(&self, mode: Mode, ctx: &ActionContext) -> ActionResult {
-        let path = system_drive().join("Windows.old");
+        let path = windows_old_paths().remove(0);
         if !path.exists() {
             return ActionResult::simple(
                 self.id(),
@@ -729,10 +722,7 @@ impl Action for WindowsOld {
                 "There is no previous Windows installation on this PC.",
             );
         }
-        if let Some(age) = folder_age(&path)
-            && age < WINDOWS_OLD_MIN_AGE
-        {
-            let days = age.as_secs() / 86_400;
+        if let Some(days) = too_young(folder_age(&path)) {
             return ActionResult::simple(
                 self.id(),
                 mode,
@@ -757,6 +747,13 @@ fn folder_age(path: &Path) -> Option<Duration> {
 mod tests {
     use super::*;
     use pctools_core::runner::{PROFILES, select};
+
+    #[test]
+    fn windows_old_age_rule_fails_closed() {
+        assert_eq!(too_young(Some(Duration::from_secs(3 * 86_400))), Some(3));
+        assert_eq!(too_young(Some(WINDOWS_OLD_MIN_AGE)), None);
+        assert_eq!(too_young(None), Some(0), "an unreadable age blocks removal");
+    }
 
     #[test]
     fn ids_are_unique_and_kebab_case() {

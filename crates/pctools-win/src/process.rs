@@ -2,6 +2,7 @@
 //! console window flashing up, with a timeout, and with exit codes kept.
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -13,9 +14,23 @@ pub struct ProcessOutput {
     pub timed_out: bool,
 }
 
-/// Runs a program with no window and no input, waiting at most `timeout`.
+/// `%SystemRoot%\System32\name`, or `%SystemRoot%\name` (explorer.exe).
+/// A bare name would be looked up in the exe's own folder first, so a
+/// `dism.exe` dropped next to a downloaded pctools.exe would run instead.
+pub fn windows_tool(name: &str) -> PathBuf {
+    if let Some(root) = std::env::var_os("SystemRoot").map(PathBuf::from) {
+        for p in [root.join("System32").join(name), root.join(name)] {
+            if p.is_file() {
+                return p;
+            }
+        }
+    }
+    PathBuf::from(name)
+}
+
+/// Runs a Windows tool with no window and no input, waiting at most `timeout`.
 pub fn run_hidden(program: &str, args: &[&str], timeout: Duration) -> Result<ProcessOutput, String> {
-    let mut command = Command::new(program);
+    let mut command = Command::new(windows_tool(program));
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
     {

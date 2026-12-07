@@ -121,3 +121,239 @@ impl SystemProbe for DemoProbe {
         ])
     }
 }
+
+/// Canned network results, shaped like a home Wi-Fi with a busy channel
+/// and a cable modem with bufferbloat.
+pub mod net {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    use pctools_core::net::dns::BenchRow;
+    use pctools_core::net::speed::{BloatGrade, Phase, SpeedProgress, SpeedResult};
+    use pctools_core::net::stats::{PingStats, locate_loss};
+    use pctools_core::net::verdict::{ConnectivityInputs, WebProbe, verdict};
+    use pctools_core::net::wifi::{WifiConnection, WifiNetwork, WifiStatus};
+    use pctools_core::net::{Adapter, AdapterKind, Check, Diagnosis, Hop, Layer, MtuResult};
+
+    const ROUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 0, 1);
+
+    fn adapter() -> Adapter {
+        Adapter {
+            name: "Wi-Fi".into(),
+            description: "Intel(R) Wi-Fi 6 AX200 160MHz".into(),
+            id: "{4F1C2A10-0000-0000-0000-000000000000}".into(),
+            index: 14,
+            kind: AdapterKind::WiFi,
+            up: true,
+            mac: "A4-C3-F0-12-34-56".into(),
+            ipv4: vec![Ipv4Addr::new(192, 168, 0, 23)],
+            ipv6: vec![],
+            gateways: vec![IpAddr::V4(ROUTER)],
+            dns_servers: vec![IpAddr::V4(ROUTER)],
+            dhcp: true,
+            link_speed_bps: 573_500_000,
+            mtu: 1500,
+        }
+    }
+
+    pub fn diagnosis() -> Diagnosis {
+        std::thread::sleep(Duration::from_millis(900));
+        let inputs = ConnectivityInputs {
+            adapter_up: true,
+            apipa: false,
+            has_gateway: true,
+            gateway_ping: Some(true),
+            internet_ping: true,
+            internet_tcp: true,
+            system_dns: true,
+            public_dns: true,
+            ncsi_dns_correct: Some(true),
+            web: WebProbe::Ok { ms: 41.0 },
+        };
+        let check = |layer, label: &str, detail: &str, ms: Option<f64>| Check {
+            layer,
+            label: label.into(),
+            ok: true,
+            detail: detail.into(),
+            ms,
+        };
+        Diagnosis {
+            verdict: verdict(&inputs),
+            adapter: Some(adapter()),
+            adapters: vec![adapter()],
+            checks: vec![
+                check(Layer::Adapter, "Network adapter", "Wi-Fi (Wi-Fi), 192.168.0.23", None),
+                check(Layer::Router, "Router", "192.168.0.1 answered in 3 ms", Some(3.2)),
+                check(Layer::Internet, "Internet (ping)", "1.1.1.1 answered in 14 ms", Some(14.1)),
+                check(
+                    Layer::Internet,
+                    "Internet (TCP 443)",
+                    "Connected to 1.1.1.1:443 in 15 ms",
+                    Some(15.0),
+                ),
+                check(Layer::Dns, "Your DNS", "www.microsoft.com: 23.53.122.18", Some(22.0)),
+                check(Layer::Dns, "Public DNS (1.1.1.1)", "104.18.12.41 in 13 ms", Some(13.0)),
+                check(Layer::Dns, "Windows DNS check", "dns.msftncsi.com: 131.107.255.255", None),
+                check(
+                    Layer::SignIn,
+                    "Windows web check",
+                    "Microsoft Connect Test received in 41 ms",
+                    Some(41.0),
+                ),
+            ],
+            duration_ms: 1840,
+        }
+    }
+
+    pub fn wifi() -> Option<WifiStatus> {
+        let mut networks = vec![
+            WifiNetwork::new("Vodafone-7F2A".into(), "a4:91:b1:00:00:01".into(), -58, 2437, true),
+            WifiNetwork::new("Vodafone-7F2A".into(), "a4:91:b1:00:00:02".into(), -64, 5180, true),
+        ];
+        for (i, (rssi, mhz)) in [
+            (-52, 2437),
+            (-61, 2437),
+            (-66, 2442),
+            (-70, 2412),
+            (-79, 2462),
+            (-74, 5200),
+            (-83, 5745),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            networks.push(WifiNetwork::new(
+                format!("Neighbour {}", i + 1),
+                format!("b8:27:eb:00:00:{i:02x}"),
+                rssi,
+                mhz,
+                true,
+            ));
+        }
+        Some(WifiStatus {
+            interface: "Intel(R) Wi-Fi 6 AX200 160MHz".into(),
+            connection: Some(WifiConnection {
+                ssid: "Vodafone-7F2A".into(),
+                bssid: "a4:91:b1:00:00:01".into(),
+                rssi_dbm: -58,
+                channel: Some(6),
+                band: Some(pctools_core::net::wifi::Band::Ghz2_4),
+                rx_mbps: 144,
+                tx_mbps: 130,
+                standard: "Wi-Fi 4 (802.11n)".into(),
+                security: "WPA2-Personal".into(),
+            }),
+            networks,
+            location_blocked: false,
+        })
+    }
+
+    pub fn quality() -> (Option<PingStats>, PingStats, String) {
+        std::thread::sleep(Duration::from_millis(1500));
+        let router: Vec<_> = (0..30).map(|i| Some(2.0 + (i % 7) as f64 * 1.6)).collect();
+        let internet: Vec<_> = (0..30)
+            .map(|i| if i % 13 == 5 { None } else { Some(14.0 + (i % 5) as f64 * 2.5) })
+            .collect();
+        let (r, n) = (PingStats::from_samples(&router), PingStats::from_samples(&internet));
+        let text = locate_loss(&r, &n).text;
+        (Some(r), n, text)
+    }
+
+    pub fn dns_bench() -> Vec<BenchRow> {
+        std::thread::sleep(Duration::from_millis(1200));
+        let row = |ip: [u8; 4], name: &str, yours: bool, median: f64, cached: f64, hijacks: bool| BenchRow {
+            server: IpAddr::from(ip),
+            name: name.into(),
+            yours,
+            median_ms: Some(median),
+            cached_ms: Some(cached),
+            failures: 0,
+            queries: 10,
+            hijacks_typos: Some(hijacks),
+        };
+        vec![
+            row([1, 1, 1, 1], "Cloudflare", false, 11.8, 9.6, false),
+            row([9, 9, 9, 9], "Quad9", false, 14.2, 12.1, false),
+            row([8, 8, 8, 8], "Google", false, 17.5, 15.0, false),
+            row([94, 140, 14, 14], "AdGuard", false, 21.3, 19.4, false),
+            row([192, 168, 0, 1], "Your router", true, 38.4, 4.1, true),
+            row([208, 67, 222, 222], "OpenDNS", false, 41.0, 22.8, false),
+        ]
+    }
+
+    pub fn trace() -> Vec<Hop> {
+        std::thread::sleep(Duration::from_millis(700));
+        let hop = |ttl, a: [u8; 4], name: Option<&str>, ms| Hop {
+            ttl,
+            address: Some(Ipv4Addr::from(a)),
+            name: name.map(Into::into),
+            rtt_ms: Some(ms),
+            reached: false,
+        };
+        let mut hops = vec![
+            hop(1, [192, 168, 0, 1], Some("router.home"), 2.8),
+            hop(2, [10, 52, 0, 1], None, 9.4),
+            Hop {
+                ttl: 3,
+                address: None,
+                name: None,
+                rtt_ms: None,
+                reached: false,
+            },
+            hop(4, [80, 110, 32, 17], Some("at-vie01a-ra1-ae-12.aorta.net"), 12.6),
+            hop(5, [172, 71, 156, 3], None, 13.1),
+            hop(6, [1, 1, 1, 1], Some("one.one.one.one"), 13.4),
+        ];
+        hops[5].reached = true;
+        hops
+    }
+
+    pub fn mtu() -> MtuResult {
+        MtuResult {
+            target: Ipv4Addr::new(1, 1, 1, 1),
+            mtu: Some(1492),
+            detail: "1492 bytes: typical of PPPoE (DSL or fibre with a login). Normal.".into(),
+        }
+    }
+
+    /// Plays a believable test into `progress` over about three seconds.
+    pub fn speed(progress: &SpeedProgress) -> SpeedResult {
+        let mut t = 0.0;
+        for (phase, top, ping) in [(Phase::Download, 312.0, 64.0), (Phase::Upload, 48.0, 140.0)] {
+            progress.set_phase(phase);
+            for i in 1..=12 {
+                if progress.cancel.load(Ordering::Relaxed) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(120));
+                let x = i as f64 * 0.5;
+                let ramp = 1.0 - (-x / 1.2f64).exp();
+                progress
+                    .throughput
+                    .lock()
+                    .unwrap()
+                    .push((x, top * ramp + (i % 3) as f64 * top * 0.02, phase));
+                t += 0.5;
+                progress
+                    .latency
+                    .lock()
+                    .unwrap()
+                    .push((t, Some(13.0 + ping * ramp + (i % 4) as f64 * 6.0), phase));
+            }
+        }
+        progress.set_phase(Phase::Done);
+        SpeedResult {
+            download_mbps: 308.4,
+            upload_mbps: 47.1,
+            idle_ms: Some(13.2),
+            download_loaded_ms: Some(74.0),
+            upload_loaded_ms: Some(151.0),
+            added_ms: Some(137.8),
+            grade: Some(BloatGrade::C),
+            bytes_used: 431_000_000,
+            notes: vec![],
+            cancelled: false,
+        }
+    }
+}

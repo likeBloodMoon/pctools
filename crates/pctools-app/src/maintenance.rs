@@ -26,6 +26,8 @@ pub struct RunOutput {
     /// Set once the page has reacted to this run finishing.
     pub reported: bool,
     pub mode: Mode,
+    /// Stopped before every action ran; a stopped preview unlocks nothing.
+    pub cancelled: bool,
     pub ids: BTreeSet<&'static str>,
     pub results: Vec<ActionResult>,
 }
@@ -69,7 +71,7 @@ impl Maintenance {
 
     /// The finished preview, if it covers exactly the current selection.
     fn valid_preview(&self) -> Option<&RunOutput> {
-        self.job.done().filter(|o| o.mode == Mode::Preview && o.ids == self.selected)
+        self.job.done().filter(|o| covers(o, &self.selected))
     }
 
     fn start(&mut self, mode: Mode, is_admin: bool, logger: &Arc<Logger>, ctx: &egui::Context) {
@@ -95,11 +97,17 @@ impl Maintenance {
             RunOutput {
                 reported: false,
                 mode,
+                cancelled: run_ctx.cancelled(),
                 ids,
                 results,
             }
         });
     }
+}
+
+/// A finished, complete preview of exactly `selected`.
+fn covers(o: &RunOutput, selected: &BTreeSet<&'static str>) -> bool {
+    o.mode == Mode::Preview && !o.cancelled && &o.ids == selected
 }
 
 /// 0: in the Quick profile, 1: everything else that is safe, 2: by name only.
@@ -277,7 +285,14 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                 ui.add_space(6.0);
                 ui.checkbox(
                     &mut m.accept_irreversible,
-                    RichText::new(format!("I understand that {} cannot be undone", by_name.join(", "))).color(pal.caution),
+                    RichText::new(format!(
+                        "I understand that cleaning {} cannot be undone",
+                        match by_name.as_slice() {
+                            [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+                            _ => by_name.join(""),
+                        }
+                    ))
+                    .color(pal.caution),
                 );
             }
             ui.add_space(8.0);
@@ -338,4 +353,31 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         finished_cleanup = true;
     }
     finished_cleanup
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_complete_preview_of_the_selection_unlocks_cleaning() {
+        let selected: BTreeSet<&'static str> = ["temp", "windows-old"].into();
+        let out = |mode, cancelled, ids: &[&'static str]| RunOutput {
+            reported: false,
+            mode,
+            cancelled,
+            ids: ids.iter().copied().collect(),
+            results: vec![],
+        };
+        assert!(covers(&out(Mode::Preview, false, &["temp", "windows-old"]), &selected));
+        assert!(
+            !covers(&out(Mode::Preview, true, &["temp", "windows-old"]), &selected),
+            "stopped halfway"
+        );
+        assert!(!covers(&out(Mode::Preview, false, &["temp"]), &selected), "selection changed");
+        assert!(
+            !covers(&out(Mode::Apply, false, &["temp", "windows-old"]), &selected),
+            "a run is not a preview"
+        );
+    }
 }

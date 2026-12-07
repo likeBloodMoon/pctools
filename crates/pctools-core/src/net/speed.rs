@@ -148,7 +148,7 @@ impl SpeedProgress {
         self.phase.lock().map(|p| p.unwrap_or(Phase::Idle)).unwrap_or(Phase::Idle)
     }
 
-    fn set_phase(&self, p: Phase) {
+    pub fn set_phase(&self, p: Phase) {
         if let Ok(mut g) = self.phase.lock() {
             *g = Some(p);
         }
@@ -188,6 +188,7 @@ fn curl_command(targets: &SpeedTargets, args: &[&str]) -> Command {
     cmd.args([
         "--silent",
         "--show-error",
+        "--fail",
         "--noproxy",
         "localhost,127.0.0.1",
         "--connect-timeout",
@@ -331,9 +332,14 @@ fn run_phase(probe: &dyn NetProbe, targets: &SpeedTargets, phase: Phase, test_st
         loaded,
         bytes,
         error: if bytes == 0 {
-            errors.into_iter().next().or(Some("no data transferred".into()))
+            Some(format!("failed: {}", errors.first().map_or("no data transferred", String::as_str)))
         } else {
-            None
+            errors.first().map(|first| {
+                format!(
+                    "{} failed ({first}); the result may be low",
+                    crate::format::count(errors.len() as u64, "request")
+                )
+            })
         },
     }
 }
@@ -384,6 +390,12 @@ fn download_once(targets: &SpeedTargets, host: &str, deadline: Instant, left: f6
 fn upload_once(targets: &SpeedTargets, host: &str, deadline: Instant, left: f64, progress: &SpeedProgress) -> Result<(), String> {
     let url = format!("{}://{host}/__up", targets.scheme);
     let max = format!("{:.0}", left.ceil() + 1.0);
+    // Each request carries a fixed size, a whole number of chunks, as a plain
+    // Content-Length body: some servers refuse chunked uploads. Smaller than
+    // a download request so a stalled connection is replaced, not waited on.
+    let chunk = vec![0u8; 64 * 1024];
+    let budget = (targets.request_bytes / 4 / chunk.len() as u64).max(1) * chunk.len() as u64;
+    let length = format!("Content-Length: {budget}");
     let child = curl_command(
         targets,
         // `-T -` streams stdin as it is written (`--data-binary @-` would read
@@ -399,6 +411,10 @@ fn upload_once(targets: &SpeedTargets, host: &str, deadline: Instant, left: f64,
             "-H",
             "Expect:",
             "-H",
+            "Transfer-Encoding:",
+            "-H",
+            &length,
+            "-H",
             "Content-Type: application/octet-stream",
             "-T",
             "-",
@@ -412,10 +428,6 @@ fn upload_once(targets: &SpeedTargets, host: &str, deadline: Instant, left: f64,
     .map_err(|e| format!("could not start curl: {e}"))?;
     let mut child = KillOnDrop(child);
     let mut input = child.0.stdin.take().ok_or("no stdin")?;
-    // Upload in slices; each request carries `request_bytes / 4` at most so
-    // a stalled connection is replaced rather than waited on.
-    let chunk = vec![0u8; 64 * 1024];
-    let budget = (targets.request_bytes / 4).max(chunk.len() as u64);
     let mut sent = 0u64;
     while sent < budget && Instant::now() < deadline && !progress.cancelled() {
         match input.write_all(&chunk) {
@@ -489,7 +501,7 @@ pub fn run(probe: &dyn NetProbe, targets: &SpeedTargets, progress: &SpeedProgres
 
     for (what, o) in [("Download", &down), ("Upload", &up)] {
         if let Some(e) = &o.error {
-            notes.push(format!("{what} failed: {e}"));
+            notes.push(format!("{what} {e}"));
         }
     }
 

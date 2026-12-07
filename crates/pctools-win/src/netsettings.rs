@@ -207,7 +207,7 @@ impl Action for SetDns {
         }
         let change = Change {
             target: adapter.name.clone(),
-            what: format!("DNS: {} → {}", current.describe(), want.describe()),
+            what: format!("DNS from {} to {}", current.describe(), want.describe()),
             bytes: None,
         };
         let mut result = finish(Status::Success, String::new());

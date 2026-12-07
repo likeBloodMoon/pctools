@@ -632,7 +632,17 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
         }
 
         if !report.unavailable.iter().any(|u| u.section == "Startup") {
-            ui::section(ui, &format!("Startup · {} programs start with Windows", report.startup_count));
+            ui::section(
+                ui,
+                &format!(
+                    "Startup · {} with Windows",
+                    if report.startup_count == 1 {
+                        "1 program starts".to_string()
+                    } else {
+                        format!("{} programs start", report.startup_count)
+                    }
+                ),
+            );
             ui::card(ui, |ui| {
                 startup_table(ui, report);
                 ui.add_space(6.0);

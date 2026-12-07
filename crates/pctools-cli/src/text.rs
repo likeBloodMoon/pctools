@@ -326,3 +326,118 @@ pub fn clean(run: &CleanRun) -> String {
     );
     out
 }
+
+fn ms(v: Option<f64>) -> String {
+    v.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "-".into())
+}
+
+pub fn diagnosis(d: &pctools_core::net::Diagnosis) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{}\n{}", d.verdict.title, d.verdict.advice);
+    for n in &d.verdict.notes {
+        let _ = writeln!(out, "  note: {n}");
+    }
+    let _ = writeln!(out);
+    for c in &d.checks {
+        let _ = writeln!(out, "  [{}] {:<22} {}", if c.ok { "ok" } else { "!!" }, c.label, c.detail);
+    }
+    let _ = writeln!(out, "\nChecked in {:.1} s.", d.duration_ms as f64 / 1000.0);
+    out
+}
+
+pub fn speed(r: &pctools_core::net::speed::SpeedResult) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "Download        {:.1} Mbit/s", r.download_mbps);
+    let _ = writeln!(out, "Upload          {:.1} Mbit/s", r.upload_mbps);
+    let _ = writeln!(out, "Ping (idle)     {}", ms(r.idle_ms));
+    let _ = writeln!(
+        out,
+        "Ping (loaded)   {} down, {} up",
+        ms(r.download_loaded_ms),
+        ms(r.upload_loaded_ms)
+    );
+    if let Some(g) = r.grade {
+        let _ = writeln!(
+            out,
+            "Lag under load  {} (+{:.0} ms)\n\n{}",
+            g.label(),
+            r.added_ms.unwrap_or(0.0),
+            g.advice()
+        );
+    }
+    for n in &r.notes {
+        let _ = writeln!(out, "note: {n}");
+    }
+    let _ = writeln!(out, "\nUsed {}.", format_bytes(r.bytes_used));
+    out
+}
+
+pub fn dns(rows: &[pctools_core::net::dns::BenchRow]) -> String {
+    let mut out = String::from("Server                        Lookup   Cached   Failed   Typos\n");
+    for r in rows {
+        let name = format!("{}{} ({})", r.name, if r.yours { " *" } else { "" }, r.server);
+        let typos = match r.hijacks_typos {
+            Some(true) => "sent to an ad page",
+            Some(false) => "not found",
+            None => "-",
+        };
+        let _ = writeln!(
+            out,
+            "{name:<29} {:>7}  {:>7}  {:>3}/{:<3}  {typos}",
+            ms(r.median_ms),
+            ms(r.cached_ms),
+            r.failures,
+            r.queries
+        );
+    }
+    out
+}
+
+pub fn trace(hops: &[pctools_core::net::Hop]) -> String {
+    let mut out = String::new();
+    for h in hops {
+        let addr = h.address.map(|a| a.to_string()).unwrap_or_else(|| "*".into());
+        let _ = writeln!(
+            out,
+            "{:>3}  {:<16} {:>7}  {}",
+            h.ttl,
+            addr,
+            ms(h.rtt_ms),
+            h.name.as_deref().unwrap_or("")
+        );
+    }
+    out
+}
+
+pub fn wifi(s: &pctools_core::net::wifi::WifiStatus, a: &pctools_core::net::wifi::WifiAdvice) -> String {
+    let mut out = String::new();
+    match &s.connection {
+        Some(c) => {
+            let _ = writeln!(
+                out,
+                "{}: {} dBm ({}), {}",
+                c.ssid,
+                c.rssi_dbm,
+                a.signal.map(|g| g.label()).unwrap_or("?"),
+                c.standard
+            );
+            let band = c.band.map(|b| b.label()).unwrap_or("?");
+            let _ = writeln!(
+                out,
+                "Band {band}, channel {}, {} / {} Mbit/s, {}",
+                c.channel.map(|c| c.to_string()).unwrap_or("?".into()),
+                c.rx_mbps,
+                c.tx_mbps,
+                c.security
+            );
+        }
+        None => {
+            let _ = writeln!(out, "Not connected.");
+        }
+    }
+    let _ = writeln!(out, "{} networks heard.", s.networks.len());
+    for t in &a.tips {
+        let _ = writeln!(out, "- {t}");
+    }
+    out
+}

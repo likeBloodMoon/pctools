@@ -51,7 +51,7 @@ pub fn reveal_in_explorer(path: &std::path::Path) {
         use std::os::windows::process::CommandExt;
         // Explorer parses its own command line; /select needs the path quoted
         // exactly once, which Command::arg would not guarantee.
-        let _ = std::process::Command::new("explorer")
+        let _ = std::process::Command::new(pctools_win::process::windows_tool("explorer.exe"))
             .raw_arg(format!("/select,\"{}\"", path.display()))
             .spawn();
     }
@@ -62,7 +62,9 @@ pub fn reveal_in_explorer(path: &std::path::Path) {
 /// Opens a folder in Explorer.
 pub fn open_folder(path: &std::path::Path) {
     #[cfg(windows)]
-    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    let _ = std::process::Command::new(pctools_win::process::windows_tool("explorer.exe"))
+        .arg(path)
+        .spawn();
     #[cfg(not(windows))]
     let _ = path;
 }
@@ -72,7 +74,9 @@ pub fn open_settings(uri: &str) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer").raw_arg(uri).spawn();
+        let _ = std::process::Command::new(pctools_win::process::windows_tool("explorer.exe"))
+            .raw_arg(uri)
+            .spawn();
     }
     #[cfg(not(windows))]
     let _ = uri;

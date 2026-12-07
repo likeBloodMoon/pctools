@@ -3,7 +3,6 @@
 //! restarting Explorer) and a note about what was left behind.
 
 use std::any::Any;
-use std::time::Instant;
 
 use crate::action::{Action, ActionContext, ActionResult, Change, Mode, Risk, Status};
 use crate::clean::{CleanReport, CleanTarget, LocationState, clean};
@@ -63,15 +62,17 @@ impl CleanupAction {
     }
 }
 
+pub const NEEDS_ADMIN: &str = "Needs administrator rights. Restart PC Tools as admin to run this.";
+
 fn files(n: u64) -> String {
-    if n == 1 { "1 file".into() } else { format!("{n} files") }
+    crate::format::count(n, "file")
 }
 
 /// Turns a clean report into the result every caller sees.
 pub fn summarize(id: &str, mode: Mode, report: &CleanReport, extra: Option<String>) -> ActionResult {
     let mut changes = Vec::new();
     for l in &report.locations {
-        let what = match (&l.state, mode) {
+        let mut what = match (&l.state, mode) {
             (LocationState::Done, Mode::Preview) => format!("delete {}", files(l.files)),
             (LocationState::Done, Mode::Apply) => format!("deleted {}", files(l.files)),
             (LocationState::Missing, _) => continue,
@@ -79,7 +80,6 @@ pub fn summarize(id: &str, mode: Mode, report: &CleanReport, extra: Option<Strin
             (LocationState::Unreadable, _) => "skipped: could not be opened".into(),
             (LocationState::Refused(reason), _) => format!("refused: {reason}"),
         };
-        let mut what = what;
         if l.locked > 0 {
             what.push_str(&format!(", {} in use", l.locked));
         }
@@ -169,14 +169,8 @@ impl Action for CleanupAction {
     }
 
     fn execute(&self, mode: Mode, ctx: &ActionContext) -> ActionResult {
-        let started = Instant::now();
         if self.needs_admin && !ctx.is_admin {
-            return ActionResult::simple(
-                self.id,
-                mode,
-                Status::Warning,
-                "Needs administrator rights. Restart PC Tools as admin to run this.",
-            );
+            return ActionResult::simple(self.id, mode, Status::Warning, NEEDS_ADMIN);
         }
         let targets = (self.targets)();
 
@@ -194,7 +188,10 @@ impl Action for CleanupAction {
 
         let extra = self.note.as_ref().and_then(|note| note(mode, &report));
         let mut result = summarize(self.id, mode, &report, extra);
-        result.duration_ms = started.elapsed().as_millis() as u64;
+        if ctx.cancelled() {
+            result.status = Status::Warning;
+            result.detail = format!("Stopped early. {}", result.detail);
+        }
         result
     }
 }

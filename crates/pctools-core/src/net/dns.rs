@@ -190,6 +190,27 @@ pub const PUBLIC_RESOLVERS: &[Resolver] = &[
     },
 ];
 
+/// Popular names, so a resolver answers some from its cache as it would for you.
+pub const BENCH_NAMES: [&str; 5] = [
+    "www.google.com",
+    "www.wikipedia.org",
+    "www.amazon.com",
+    "www.microsoft.com",
+    "www.reddit.com",
+];
+
+/// The servers to compare: up to two of yours (IPv4) and every public one.
+pub fn bench_servers(yours: &[IpAddr]) -> Vec<(IpAddr, String, bool)> {
+    let mut servers: Vec<_> = yours
+        .iter()
+        .filter(|ip| ip.is_ipv4())
+        .take(2)
+        .map(|ip| (*ip, "Your DNS".to_string(), true))
+        .collect();
+    servers.extend(PUBLIC_RESOLVERS.iter().map(|r| (IpAddr::V4(r.ipv4[0]), r.name.to_string(), false)));
+    servers
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BenchRow {
     pub server: IpAddr,

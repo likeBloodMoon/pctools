@@ -50,6 +50,14 @@ jobs:
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           .\target\release\pctools-cli.exe clean shader-cache dev-caches component-store --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          $sw.Restart()
+          .\target\release\pctools-cli.exe --diagnose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "diagnose took $($sw.ElapsedMilliseconds) ms"
+          .\target\release\pctools-cli.exe net dns
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe net set dns-cloudflare --preview
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           exit 0
 
       - uses: actions/upload-artifact@v5

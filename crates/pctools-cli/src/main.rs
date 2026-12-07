@@ -3,6 +3,7 @@
 
 mod text;
 
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -14,10 +15,11 @@ use pctools_core::action::{ActionContext, ActionResult, Mode, Risk};
 use pctools_core::exit;
 use pctools_core::health::{ReportOptions, build_report};
 use pctools_core::log::Logger;
+use pctools_core::net::{self, NetProbe};
 use pctools_core::probe::SystemProbe;
 use pctools_core::runner;
 use pctools_core::usage::{ScanOptions, ScanProgress, scan};
-use pctools_win::WindowsProbe;
+use pctools_win::{WindowsNet, WindowsProbe};
 
 #[derive(Parser)]
 #[command(
@@ -43,9 +45,14 @@ struct Cli {
     #[arg(long, global = true)]
     preview: bool,
 
-    /// Network verdict (arrives in v0.3).
+    /// Network verdict: which layer fails, in plain words. Same as `net diagnose`.
     #[arg(long, conflicts_with = "profile")]
     diagnose: bool,
+
+    /// Confirm an action that cannot be undone (Prefetch, Windows.old,
+    /// upgrade leftovers, network reset). Without it they only preview.
+    #[arg(long, global = true)]
+    yes: bool,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -89,6 +96,31 @@ enum Command {
         #[arg(long)]
         list: bool,
     },
+    /// Network diagnosis, speed test, DNS and settings.
+    Net {
+        #[command(subcommand)]
+        what: NetCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum NetCommand {
+    /// Which layer fails, in plain words.
+    Diagnose,
+    /// Download, upload and lag under load (moves a few hundred MB).
+    Speed,
+    /// Your DNS against five public resolvers.
+    Dns,
+    /// Every hop to an address.
+    Trace {
+        #[arg(default_value = "1.1.1.1")]
+        target: Ipv4Addr,
+    },
+    /// Signal, channel and congestion of the Wi-Fi connection.
+    Wifi,
+    /// Change a network setting: dns-cloudflare, dns-google, dns-quad9,
+    /// dns-adguard, dns-opendns, dns-automatic, dns-restore, network-reset.
+    Set { id: String },
 }
 
 fn main() -> ExitCode {
@@ -116,7 +148,7 @@ fn to_exit(code: i32) -> ExitCode {
 
 fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
     if cli.diagnose {
-        anyhow::bail!("network diagnostics arrive in v0.3");
+        return network(cli, logger, &NetCommand::Diagnose);
     }
     if let Some(name) = &cli.profile
         && !name.eq_ignore_ascii_case("health")
@@ -206,7 +238,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
         }
         Command::Clean { ids, list } => {
             if *list {
-                emit(cli, &action_list(), |l| text::action_list(l))?;
+                emit(cli, &action_list(), |l: &Vec<_>| text::action_list(l))?;
                 return Ok(exit::SUCCESS);
             }
             if ids.is_empty() {
@@ -216,8 +248,58 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             clean(cli, logger, &ids, false)
         }
         Command::Startup => {
-            emit(cli, &probe.startup_items()?, |items| text::startup(items))?;
+            emit(cli, &probe.startup_items()?, |items: &Vec<_>| text::startup(items))?;
             Ok(exit::SUCCESS)
+        }
+        Command::Net { what } => network(cli, logger, what),
+    }
+}
+
+fn network(cli: &Cli, logger: &Logger, what: &NetCommand) -> Result<i32> {
+    match what {
+        NetCommand::Diagnose => {
+            let d = net::diagnose(&WindowsNet, &net::Targets::default());
+            logger.info(format!("Network: {} ({} ms)", d.verdict.title, d.duration_ms));
+            emit(cli, &d, text::diagnosis)?;
+            Ok(if d.verdict.healthy { exit::SUCCESS } else { exit::FAILED })
+        }
+        NetCommand::Speed => {
+            let r = net::speed::run(&WindowsNet, &net::speed::SpeedTargets::default(), &Default::default());
+            emit(cli, &r, text::speed)?;
+            Ok(if r.download_mbps > 0.0 && r.upload_mbps > 0.0 {
+                exit::SUCCESS
+            } else {
+                exit::FAILED
+            })
+        }
+        NetCommand::Dns => {
+            let adapters = WindowsNet.adapters().unwrap_or_default();
+            let yours = net::primary_adapter(&adapters).map(|a| a.dns_servers.clone()).unwrap_or_default();
+            let mut rows = net::dns::benchmark(
+                &net::dns::bench_servers(&yours),
+                &net::dns::BENCH_NAMES,
+                std::time::Duration::from_millis(1500),
+            );
+            net::dns::rank(&mut rows);
+            emit(cli, &rows, |r: &Vec<_>| text::dns(r))?;
+            Ok(exit::SUCCESS)
+        }
+        NetCommand::Trace { target } => {
+            emit(cli, &net::traceroute(&WindowsNet, *target, 30), |h: &Vec<_>| text::trace(h))?;
+            Ok(exit::SUCCESS)
+        }
+        NetCommand::Wifi => match pctools_win::wifi_status()? {
+            Some(status) => {
+                let advice = net::wifi::advise(&status);
+                emit(cli, &(status, advice), |(s, a): &(_, _)| text::wifi(s, a))?;
+                Ok(exit::SUCCESS)
+            }
+            None => anyhow::bail!("this PC has no Wi-Fi adapter, or Wi-Fi is turned off"),
+        },
+        NetCommand::Set { id } => {
+            let registry = pctools_win::netsettings::registry();
+            let chosen = runner::select(&registry, &[id.as_str()], false)?;
+            run_actions(cli, logger, chosen)
         }
     }
 }
@@ -261,6 +343,17 @@ pub struct CleanRun {
 fn clean(cli: &Cli, logger: &Logger, ids: &[&str], from_profile: bool) -> Result<i32> {
     let registry = pctools_win::actions::registry();
     let chosen = runner::select(&registry, ids, from_profile)?;
+    run_actions(cli, logger, chosen)
+}
+
+fn run_actions(cli: &Cli, logger: &Logger, chosen: Vec<&dyn pctools_core::action::Action>) -> Result<i32> {
+    let irreversible: Vec<&str> = chosen.iter().filter(|a| a.risk() == Risk::ByNameOnly).map(|a| a.id()).collect();
+    if !cli.preview && !cli.yes && !irreversible.is_empty() {
+        anyhow::bail!(
+            "{} cannot be undone; look at --preview first, then add --yes",
+            irreversible.join(", ")
+        );
+    }
     let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
     let ctx = ActionContext::new(pctools_win::is_elevated());
     let chatty = !cli.quiet && !cli.json;

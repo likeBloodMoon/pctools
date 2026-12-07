@@ -1,12 +1,9 @@
-//! The contract every mutating action will implement, from v0.2 on.
+//! The contract every action that changes something implements.
 //!
 //! The safety model is in the shape of the trait: an action has exactly one
 //! `execute` function, and `preview` and `run` are that function called with
 //! a different [`Mode`]. The plan the GUI shows under "Preview" is produced by
 //! the same code that does the work, so the two cannot drift apart.
-//!
-//! v0.1 is read-only and ships no actions; this module fixes the contract so
-//! the cleanup actions in v0.2 have a stable shape to land in.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -28,10 +25,8 @@ pub enum Mode {
 pub enum Risk {
     /// Safe to include in a profile.
     Low,
-    /// Needs a restore point first.
-    Repair,
-    /// Never part of a profile; must be chosen by name (Prefetch, Winsock
-    /// reset, Windows.old, event logs, app removal).
+    /// Never part of a profile; must be chosen by name (Prefetch,
+    /// Windows.old, a network reset).
     ByNameOnly,
 }
 

@@ -7,6 +7,7 @@ mod app;
 mod demo;
 mod job;
 mod maintenance;
+mod network;
 mod pages;
 mod theme;
 mod ui;
