@@ -16,6 +16,8 @@ pub mod model;
 pub mod net;
 pub mod probe;
 pub mod runner;
+pub mod services;
+pub mod tweaks;
 pub mod usage;
 
 pub use format::format_bytes;

@@ -330,12 +330,35 @@ pub struct StartupItem {
     pub enabled: bool,
     pub command: String,
     pub location: String,
+    /// Where Task Manager's on/off switch for this item lives. `None` for
+    /// RunOnce entries, which Windows cannot switch off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub toggle: Option<StartupToggle>,
 }
+
+/// A value under `...\Explorer\StartupApproved\Run`, `Run32` or
+/// `StartupFolder`, in the same hive as the item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StartupToggle {
+    pub hive: crate::tweaks::Hive,
+    pub key: String,
+    pub name: String,
+}
+
+pub const STARTUP_APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 
 /// Task Manager records what it has switched off in a `StartupApproved` value.
 /// The first byte carries the flag: even is enabled, odd is disabled.
 pub fn startup_approved_enabled(value: &[u8]) -> Option<bool> {
     value.first().map(|b| b % 2 == 0)
+}
+
+/// The 12 bytes Task Manager writes: 2 (on) or 3 (off), three zero bytes,
+/// then the time it was switched off as a FILETIME (zero when on).
+pub fn startup_approved_value(enabled: bool, filetime: u64) -> Vec<u8> {
+    let mut v = vec![if enabled { 2 } else { 3 }, 0, 0, 0];
+    v.extend_from_slice(&if enabled { 0 } else { filetime }.to_le_bytes());
+    v
 }
 
 // ---------------------------------------------------------------- events ---

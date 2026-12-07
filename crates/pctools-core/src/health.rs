@@ -408,6 +408,7 @@ mod tests {
                 enabled,
                 command: String::new(),
                 location: String::new(),
+                toggle: None,
             })
             .collect()
     }

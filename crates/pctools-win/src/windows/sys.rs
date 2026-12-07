@@ -11,8 +11,11 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Services::{
-    CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT,
-    SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOP_PENDING,
+    ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService, ENUM_SERVICE_TYPE, OpenSCManagerW, OpenServiceW,
+    QUERY_SERVICE_CONFIGW, QueryServiceConfig2W, QueryServiceConfigW, QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT,
+    SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, SERVICE_CONTROL_STOP,
+    SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DEMAND_START, SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG,
+    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_TYPE, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOP_PENDING,
     SERVICE_STOPPED, StartServiceW,
 };
 use windows::Win32::UI::Shell::{
@@ -171,4 +174,97 @@ pub fn stop_explorer(elevated: bool) -> Option<StoppedExplorer> {
     }
     std::thread::sleep(Duration::from_millis(800));
     Some(StoppedExplorer)
+}
+
+// ------------------------------------------------------ service start ---
+
+use pctools_core::services::StartType;
+
+/// The start type and whether it runs; `None` if the service isn't installed.
+pub fn service_state(name: &str) -> Option<(StartType, bool)> {
+    let (_m, service) = open_service(name, SERVICE_QUERY_CONFIG | SERVICE_QUERY_STATUS).ok()?;
+    let mut needed = 0u32;
+    // SAFETY: first call only asks for the size; the buffer is u64-aligned
+    // and large enough for the struct the second call writes.
+    let start = unsafe {
+        let _ = QueryServiceConfigW(service.0, None, 0, &mut needed);
+        let mut buf = vec![0u64; (needed as usize).div_ceil(8).max(8)];
+        let config = buf.as_mut_ptr() as *mut QUERY_SERVICE_CONFIGW;
+        QueryServiceConfigW(service.0, Some(config), (buf.len() * 8) as u32, &mut needed).ok()?;
+        (*config).dwStartType
+    };
+    let delayed = {
+        let mut buf = [0u8; 16];
+        // SAFETY: the info struct is a single BOOL; the buffer is larger.
+        unsafe { QueryServiceConfig2W(service.0, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some(&mut buf), &mut needed) }.is_ok()
+            && i32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) != 0
+    };
+    let start = match start {
+        SERVICE_AUTO_START if delayed => StartType::AutomaticDelayed,
+        SERVICE_AUTO_START => StartType::Automatic,
+        SERVICE_DISABLED => StartType::Disabled,
+        _ => StartType::Manual,
+    };
+    Some((start, state(&service) == Some(SERVICE_RUNNING.0)))
+}
+
+pub fn set_service_start(name: &str, start: StartType) -> Result<(), String> {
+    let (_m, service) = open_service(name, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG)?;
+    let kind: SERVICE_START_TYPE = match start {
+        StartType::Automatic | StartType::AutomaticDelayed => SERVICE_AUTO_START,
+        StartType::Manual => SERVICE_DEMAND_START,
+        StartType::Disabled => SERVICE_DISABLED,
+    };
+    // SAFETY: valid handle; every other field is "no change".
+    unsafe {
+        ChangeServiceConfigW(
+            service.0,
+            ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
+            kind,
+            SERVICE_ERROR(SERVICE_NO_CHANGE),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            None,
+            PCWSTR::null(),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            PCWSTR::null(),
+        )
+    }
+    .map_err(|e| format!("{name}: {e}"))?;
+    if kind == SERVICE_AUTO_START {
+        let info = SERVICE_DELAYED_AUTO_START_INFO {
+            fDelayedAutostart: (start == StartType::AutomaticDelayed).into(),
+        };
+        // SAFETY: valid handle and a struct that lives for the call.
+        unsafe {
+            ChangeServiceConfig2W(
+                service.0,
+                SERVICE_CONFIG_DELAYED_AUTO_START_INFO,
+                Some(&info as *const _ as *const _),
+            )
+        }
+        .map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Stops a running service and waits up to 20 s. Errors are not fatal to
+/// callers: the new start type still applies from the next restart.
+pub fn stop_service(name: &str) -> Result<(), String> {
+    let (_m, service) = open_service(name, SERVICE_STOP | SERVICE_QUERY_STATUS)?;
+    let mut status = SERVICE_STATUS::default();
+    // SAFETY: valid handle, out-parameter owned by this frame.
+    unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) }.map_err(|e| format!("{name}: {e}"))?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while state(&service) != Some(SERVICE_STOPPED.0) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
+pub fn start_service(name: &str) -> Result<(), String> {
+    let (_m, service) = open_service(name, SERVICE_START)?;
+    // SAFETY: valid handle; no arguments.
+    unsafe { StartServiceW(service.0, None) }.map_err(|e| format!("{name}: {e}"))
 }

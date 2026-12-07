@@ -1,0 +1,123 @@
+//! Tweaks, services and startup switches against the real registry and
+//! service manager. Reads always; changes only with
+//! PCTOOLS_DESTRUCTIVE_TESTS=1, which CI sets on its throwaway runner.
+
+#![cfg(windows)]
+
+use pctools_core::action::{Mode, Status};
+use pctools_core::services::{ServiceBackups, StartType};
+use pctools_core::tweaks::{self, Backups, Registry, State, Want, catalogue::TWEAKS};
+use pctools_win::servicectl::{self, Target};
+use pctools_win::{WinRegistry, WindowsProbe, is_elevated};
+
+const REG: WinRegistry = WinRegistry;
+
+fn destructive() -> bool {
+    std::env::var("PCTOOLS_DESTRUCTIVE_TESTS").as_deref() == Ok("1")
+}
+
+#[test]
+fn every_tweak_reads_and_previews() {
+    for t in TWEAKS {
+        let s = tweaks::state(&REG, t).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+        let p = tweaks::set(&REG, t, s != State::On, Mode::Preview, false, &mut Backups::default());
+        println!("{:<24} {:?}: {}", t.id, s, p.detail);
+        assert_ne!(p.status, Status::Failed, "{}: {}", t.id, p.detail);
+    }
+}
+
+/// Every value and key a tweak could touch, as it is now.
+fn snapshot(t: &tweaks::Tweak) -> Vec<String> {
+    t.settings
+        .iter()
+        .map(|s| {
+            let key = match s.off {
+                Want::NoKey(k) => format!(" key {}", REG.key_exists(s.hive, k)),
+                _ => String::new(),
+            };
+            format!("{} = {:?}{key}", s.path(), REG.get(s.hive, s.key, s.name).unwrap())
+        })
+        .collect()
+}
+
+#[test]
+fn every_tweak_turns_on_and_back_off_exactly() {
+    if !destructive() {
+        println!("skipped: set PCTOOLS_DESTRUCTIVE_TESTS=1 to run");
+        return;
+    }
+    let admin = is_elevated();
+    let mut backups = Backups::default();
+    for t in TWEAKS.iter().filter(|t| admin || !t.needs_admin()) {
+        let before = snapshot(t);
+        let was = tweaks::state(&REG, t).unwrap();
+        if was == State::On {
+            continue;
+        }
+        let on = tweaks::set(&REG, t, true, Mode::Apply, admin, &mut backups);
+        assert_eq!(on.status, Status::Success, "{}: {}", t.id, on.detail);
+        assert_eq!(tweaks::state(&REG, t).unwrap(), State::On, "{}", t.id);
+        let off = tweaks::set(&REG, t, false, Mode::Apply, admin, &mut backups);
+        assert_eq!(off.status, Status::Success, "{}: {}", t.id, off.detail);
+        assert_eq!(snapshot(t), before, "{} did not restore exactly", t.id);
+        println!("{:<24} on and off, restored", t.id);
+    }
+    assert!(backups.0.is_empty());
+}
+
+#[test]
+fn a_service_is_disabled_and_restored() {
+    let svc = pctools_core::services::find("telemetry").unwrap();
+    let before = servicectl::states(svc);
+    println!("{before:?}");
+    let preview = servicectl::change(svc, Target::Disabled, Mode::Preview, false, &mut ServiceBackups::default());
+    assert_ne!(preview.status, Status::Failed, "{}", preview.detail);
+    if !destructive() || !is_elevated() || before[0].1.is_none() {
+        return;
+    }
+    let mut b = ServiceBackups::default();
+    let r = servicectl::change(svc, Target::Disabled, Mode::Apply, true, &mut b);
+    println!("{r:#?}");
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    let (start, running) = servicectl::states(svc)[0].1.unwrap();
+    assert_eq!(start, StartType::Disabled);
+    assert!(!running, "a disabled service is stopped too");
+    let r = servicectl::change(svc, Target::Restore, Mode::Apply, true, &mut b);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert_eq!(
+        servicectl::states(svc)[0].1.map(|s| s.0),
+        before[0].1.map(|s| s.0),
+        "start type restored"
+    );
+    assert!(b.0.is_empty());
+}
+
+#[test]
+fn a_startup_entry_switches_off_and_on_like_task_manager() {
+    use pctools_core::probe::SystemProbe;
+    if !destructive() {
+        return;
+    }
+    let run = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run")
+        .unwrap()
+        .0;
+    let name = format!("PCToolsTest{}", std::process::id());
+    run.set_value(&name, &r"C:\Windows\notepad.exe").unwrap();
+    let find = || WindowsProbe.startup_items().unwrap().into_iter().find(|i| i.name == name).unwrap();
+
+    let item = find();
+    assert!(item.enabled);
+    let toggle = item.toggle.clone().expect("Run entries can be switched");
+    pctools_win::set_startup_enabled(&toggle, false).unwrap();
+    assert!(!find().enabled);
+    pctools_win::set_startup_enabled(&toggle, true).unwrap();
+    assert!(find().enabled);
+    assert!(find().command.contains("notepad"), "the entry itself is never touched");
+
+    run.delete_value(&name).unwrap();
+    let approved = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey_with_flags(&toggle.key, winreg::enums::KEY_WRITE)
+        .unwrap();
+    approved.delete_value(&toggle.name).unwrap();
+}

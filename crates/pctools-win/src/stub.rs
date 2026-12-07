@@ -95,4 +95,41 @@ pub(crate) mod sys {
     pub fn stop_explorer(_elevated: bool) -> Option<StoppedExplorer> {
         None
     }
+    pub fn service_state(_name: &str) -> Option<(pctools_core::services::StartType, bool)> {
+        None
+    }
+    pub fn set_service_start(_name: &str, _start: pctools_core::services::StartType) -> Result<(), String> {
+        Err("only available on Windows".into())
+    }
+    pub fn stop_service(_name: &str) -> Result<(), String> {
+        Err("only available on Windows".into())
+    }
+    pub fn start_service(_name: &str) -> Result<(), String> {
+        Err("only available on Windows".into())
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WinRegistry;
+
+impl pctools_core::tweaks::Registry for WinRegistry {
+    fn get(&self, _: pctools_core::tweaks::Hive, _: &str, _: &str) -> Result<Option<pctools_core::tweaks::Value>, String> {
+        Err(MESSAGE.into())
+    }
+    fn key_exists(&self, _: pctools_core::tweaks::Hive, _: &str) -> bool {
+        false
+    }
+    fn set(&self, _: pctools_core::tweaks::Hive, _: &str, _: &str, _: &pctools_core::tweaks::Value) -> Result<(), String> {
+        Err(MESSAGE.into())
+    }
+    fn delete_value(&self, _: pctools_core::tweaks::Hive, _: &str, _: &str) -> Result<(), String> {
+        Err(MESSAGE.into())
+    }
+    fn delete_key(&self, _: pctools_core::tweaks::Hive, _: &str) -> Result<(), String> {
+        Err(MESSAGE.into())
+    }
+}
+
+pub fn set_startup_enabled(_toggle: &pctools_core::model::StartupToggle, _enabled: bool) -> Result<()> {
+    bail!(MESSAGE)
 }

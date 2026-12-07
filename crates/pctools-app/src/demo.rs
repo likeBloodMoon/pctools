@@ -104,6 +104,11 @@ impl SystemProbe for DemoProbe {
             enabled,
             command: cmd.into(),
             location: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run".into(),
+            toggle: Some(pctools_core::model::StartupToggle {
+                hive: pctools_core::tweaks::Hive::User,
+                key: format!("{}\\Run", pctools_core::model::STARTUP_APPROVED),
+                name: name.into(),
+            }),
         };
         Ok(vec![
             item(

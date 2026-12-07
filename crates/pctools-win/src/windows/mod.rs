@@ -8,6 +8,7 @@ mod elevation;
 mod events;
 mod hardware;
 mod net;
+mod registry;
 mod security;
 mod startup;
 pub(crate) mod sys;
@@ -22,6 +23,8 @@ use pctools_core::probe::SystemProbe;
 
 pub use elevation::{is_elevated, relaunch_as_admin};
 pub use net::{WindowsNet, dns_config, wifi_status};
+pub use registry::WinRegistry;
+pub use startup::set_startup_enabled;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WindowsProbe;
