@@ -1,0 +1,18 @@
+[package]
+name = "pctools-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "pctools"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0.105"
+eframe = "0.38.0"
+pctools-core = { path = "../pctools-core" }
+pctools-win = { path = "../pctools-win" }

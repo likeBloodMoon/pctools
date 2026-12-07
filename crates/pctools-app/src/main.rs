@@ -1,0 +1,30 @@
+//! PC Tools window. All slow work runs on background threads; the window
+//! never waits on WMI or a disk scan.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod job;
+mod pages;
+mod widgets;
+
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let options = app::LaunchOptions::from_args(&args);
+
+    let native = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(format!("PC Tools {}", pctools_core::VERSION))
+            .with_inner_size([1120.0, 740.0])
+            .with_min_inner_size([820.0, 540.0]),
+        ..Default::default()
+    };
+
+    eframe::run_native(
+        "PC Tools",
+        native,
+        Box::new(move |cc| Ok(Box::new(app::PcToolsApp::new(cc, options)))),
+    )
+}

@@ -1,0 +1,4 @@
+# Link the C runtime statically so pctools.exe runs on a fresh Windows
+# install with nothing else to download.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

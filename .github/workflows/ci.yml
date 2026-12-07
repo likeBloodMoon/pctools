@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Windows (build, lint, live tests)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # --nocapture prints each probe's timing and what it read, so a slow
+      # or wrong WMI query is visible in the log.
+      - name: Tests (including live Windows probes)
+        run: cargo test --workspace -- --nocapture
+
+      - name: Release build
+        run: cargo build --release --workspace
+
+      - name: Smoke test the CLI
+        shell: pwsh
+        run: |
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          .\target\release\pctools-cli.exe health
+          $code = $LASTEXITCODE
+          "health exited $code after $($sw.ElapsedMilliseconds) ms"
+          if ($code -gt 1) { exit $code }
+          .\target\release\pctools-cli.exe storage --path $env:USERPROFILE --top 5
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          exit 0
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pctools-${{ github.sha }}
+          path: |
+            target/release/pctools.exe
+            target/release/pctools-cli.exe
+
+  linux:
+    name: Linux (core logic)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p pctools-core -p pctools-win -p pctools-cli
