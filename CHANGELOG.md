@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.3.0
+
+Network diagnostics, and a Windows 11 style interface.
+
+- Network page. A verdict in one sentence that names the failing part of the connection: adapter, router, internet, DNS, a sign-in page, or a filter. Every part is tested at the same time, so the check takes about two seconds.
+- Speed test with live graphs over four parallel connections, plus a lag-under-load (bufferbloat) grade from A+ to F, with advice on the router setting that fixes a bad one.
+- Wi-Fi: signal in dBm with a grade, band, channel, standard and link rate, a chart of channel congestion, a quieter-channel suggestion, and a hint when the same network is available on 5 GHz. On Windows 11 24H2 it explains when location access hides nearby networks.
+- "Is it my Wi-Fi or my internet?": the router and the internet pinged side by side, with loss and jitter placed before or after the router.
+- DNS comparison of your server against Cloudflare, Google, Quad9, AdGuard and OpenDNS, including whether a made-up name gets sent to an ad page.
+- DNS settings: switch to any of those five, back to the router's, or back to what you had, with a preview and a saved backup. Network reset (Winsock and TCP/IP), by name only.
+- Traceroute with every hop probed at once, and path MTU by binary search.
+- `pctools-cli --diagnose` and `pctools-cli net diagnose|speed|dns|trace|wifi|set`.
+- The whole window follows Windows 11: Segoe UI, your accent colour, light and dark from your Windows setting, Settings-style rows, cards and a navigation rail with icons.
+- The GUI exe is about 20% smaller.
+
+Fixes from an independent review of the code:
+
+- A preview you stopped halfway no longer unlocks "Clean now".
+- "Recent" files are judged by the newer of their modified and created times, and folders created recently are kept, so an installer that unpacks into Temp is safe.
+- Protected folders are compared by real path, and any folder above one is refused too.
+- Each folder is held open and its real path checked while it is cleaned, so it cannot be swapped for a junction partway through.
+- Removing Windows.old removes the links inside it, so no empty skeleton is left behind.
+- Windows.old's 10-day rule now blocks removal when its age cannot be read.
+- A paused Windows service is started again only after it has fully stopped, and "Restart as admin" waits for running work.
+- Windows tools run from System32 by full path.
+- Thumbnail cache left the Storage profile, because it restarts Explorer and closes its windows.
+- By-name-only actions need `--yes` on the command line.
+- Counts read "1 file" and "3 files" everywhere instead of "file(s)", and Defender signatures from today read "updated today".
+
 ## 0.2.0
 
 Cleanup, with a preview of exactly what goes.

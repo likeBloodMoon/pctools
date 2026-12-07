@@ -86,10 +86,8 @@ fn a_missing_folder_fails_with_exit_2() {
 }
 
 #[test]
-fn unknown_profiles_and_diagnose_fail_with_exit_2() {
+fn unknown_profiles_fail_with_exit_2() {
     let out = cli().args(["--profile", "NoSuchProfile", "--preview"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    let out = cli().arg("--diagnose").output().unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
 

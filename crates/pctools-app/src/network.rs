@@ -110,6 +110,8 @@ impl Network {
             self.dns = Job::spawn(ctx, demo::net::dns_bench);
             self.trace = Job::spawn(ctx, demo::net::trace);
             self.mtu = Job::spawn(ctx, demo::net::mtu);
+            self.setting = Some("dns-cloudflare");
+            self.setting_job = Job::spawn(ctx, demo::net::dns_preview);
         }
     }
 }

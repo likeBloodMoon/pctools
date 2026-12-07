@@ -183,7 +183,7 @@ pub mod net {
             adapter: Some(adapter()),
             adapters: vec![adapter()],
             checks: vec![
-                check(Layer::Adapter, "Network adapter", "Wi-Fi (Wi-Fi), 192.168.0.23", None),
+                check(Layer::Adapter, "Network adapter", "Wi-Fi, 192.168.0.23", None),
                 check(Layer::Router, "Router", "192.168.0.1 answered in 3 ms", Some(3.2)),
                 check(Layer::Internet, "Internet (ping)", "1.1.1.1 answered in 14 ms", Some(14.1)),
                 check(
@@ -315,6 +315,22 @@ pub mod net {
             mtu: Some(1492),
             detail: "1492 bytes: typical of PPPoE (DSL or fibre with a login). Normal.".into(),
         }
+    }
+
+    pub fn dns_preview() -> pctools_core::action::ActionResult {
+        use pctools_core::action::{ActionResult, Change, Mode, Status};
+        let mut r = ActionResult::simple(
+            "dns-cloudflare",
+            Mode::Preview,
+            Status::Success,
+            "Would switch Wi-Fi to 1.1.1.1, 1.0.0.1 (IPv6: automatic).",
+        );
+        r.changes.push(Change {
+            target: "Wi-Fi".into(),
+            what: "DNS from automatic (from the router) to 1.1.1.1, 1.0.0.1 (IPv6: automatic)".into(),
+            bytes: None,
+        });
+        r
     }
 
     /// Plays a believable test into `progress` over about three seconds.

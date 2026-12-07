@@ -324,12 +324,14 @@ pub fn diagnose(probe: &dyn NetProbe, targets: &Targets) -> Diagnosis {
     let mut checks = Vec::new();
     let adapter_up = primary.is_some();
     let detail = match &primary {
-        Some(a) => format!(
-            "{} ({}), {}",
-            a.name,
-            a.kind.label(),
-            a.ipv4.first().map(|i| i.to_string()).unwrap_or_default()
-        ),
+        Some(a) => {
+            let ip = a.ipv4.first().map(|i| i.to_string()).unwrap_or_default();
+            if a.name == a.kind.label() {
+                format!("{}, {ip}", a.name)
+            } else {
+                format!("{} ({}), {ip}", a.name, a.kind.label())
+            }
+        }
         None if adapters.iter().any(Adapter::has_apipa_only) => "Connected, but no address from the router (169.254.x.x)".into(),
         None => "No connected network adapter".into(),
     };

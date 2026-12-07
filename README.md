@@ -4,7 +4,7 @@
 
 **Windows maintenance and diagnostics in one small native app.**
 
-A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, and a security check that reads and never changes anything.
+A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, and a security check that reads and never changes anything.
 
 [![CI](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml/badge.svg)](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/likeBloodMoon/pctools?include_prereleases&label=release)](https://github.com/likeBloodMoon/pctools/releases)
@@ -12,7 +12,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Download](#download) · [What it checks](#what-it-checks) · [Cleanup](#cleanup) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
+[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Cleanup](#cleanup) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
 
 </div>
 
@@ -21,7 +21,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 PC Tools is a rewrite in Rust of [pc-powershelltools](https://github.com/likeBloodMoon/pc-powershelltools). You download one `.exe` and run it. There is no installer, no execution policy to change and no PowerShell version to worry about. The window stays responsive while it works, because every check runs on a background thread.
 
 > [!NOTE]
-> Every page except Maintenance only reads. Maintenance deletes caches and leftovers, and only after you have previewed exactly what will go.
+> Most of PC Tools only reads. Two places change things: Maintenance deletes caches and leftovers, and the DNS settings on the Network page switch your DNS server. Both show you a preview first.
 
 ## Download
 
@@ -47,9 +47,10 @@ The two hashes should match. If they don't, delete the file.
 | **Storage** | Free space per drive with a plain grade (Comfortable, Tight, Low, Critical) and a fast scan for the largest folders and files. Click any result to show it in Explorer. |
 | **Health** | Your PC's model, Windows build, CPU, memory, firmware and Secure Boot; disk health from Windows' own verdict plus wear and temperature; battery wear; crashes and disk errors from the last 7 days; and every program that starts with Windows. |
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
+| **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More below.](#network) |
 | **Log** | Everything the session did, also saved to `%LOCALAPPDATA%\PCTools\logs`. |
 
-Network, Software and Preferences are in the sidebar with the version they arrive in.
+Software and Preferences are in the sidebar with the version they arrive in.
 
 Some details need administrator rights to read: BitLocker status, SSD wear and the battery's design capacity. So do the system cleanup locations. PC Tools starts without admin, marks what needs it, and offers **Restart as admin**.
 
@@ -73,6 +74,32 @@ The score starts at 100 and loses points for each finding. The penalties are the
 
 90 and up is Excellent, 75 Good, 55 Fair, 35 Poor, and anything lower is Critical. If a check can't be read (BitLocker on Windows Home, a battery on a desktop), it costs nothing, and the dashboard tells you how many of the seven checks the score is based on.
 
+## Network
+
+The Network page opens with a verdict in one sentence, such as "Your router isn't answering" or "This network wants you to sign in". It gets there by testing each part of the connection at the same time, so the whole check takes about two seconds:
+
+| Step | How it is tested |
+|---|---|
+| Adapter | Is a network adapter connected, and did the router hand out an address? A 169.254.x.x address means it didn't. |
+| Router | A ping to the default gateway. Many routers ignore pings, so a silent router only counts when nothing beyond it answers either. |
+| Internet | Pings to 1.1.1.1 and 8.8.8.8, and a TCP connection on port 443 for networks that block pings. |
+| DNS | Your own DNS server, Cloudflare's, and Windows' own test name. If only yours fails, switching DNS fixes it, and the page says so. |
+| Sign-in page | The same web check Windows uses (`msftconnecttest.com`). A hotel or train sign-in page shows up here as a redirect. |
+| Filter | Addresses resolve and pings work, but connections don't: a firewall, proxy or security product is in the way. |
+
+Below the verdict:
+
+- **Speed test.** Download and upload over four parallel connections to Cloudflare's speed test servers, with live graphs. While it runs, it keeps pinging, so you also get a grade for lag under load (bufferbloat), on the A+ to F scale Waveform's test made popular. A bad grade is the reason calls stutter when someone else is downloading, and the page tells you which router setting fixes it. A test moves a few hundred MB, so skip it on a metered connection.
+- **Wi-Fi.** Signal strength in dBm with a plain grade, band and channel, Wi-Fi standard and link rate, and a chart of how crowded each channel is around you. It suggests a quieter channel, and notices when you are on 2.4 GHz while the same network is available on 5 GHz.
+- **Is it my Wi-Fi or my internet?** Pings the router and the internet side by side for 15 seconds, then says where loss and jitter start: before the router (Wi-Fi, cable, router) or after it (the line or the provider).
+- **DNS comparison.** Your DNS server against Cloudflare, Google, Quad9, AdGuard and OpenDNS: lookup time, cached lookup time, failures, and whether a made-up name gets sent to an ad page instead of "not found".
+- **DNS settings.** Switch the active adapter to any of those five, back to the router's DNS, or back to whatever it had before PC Tools first changed it. Each change shows a preview of the exact before and after. The old settings are saved to `%LOCALAPPDATA%\PCTools\dns-backup.json`, and the result is read back from Windows to confirm it took.
+- **Network reset.** Resets Winsock and TCP/IP to Windows defaults, the fix of last resort after a VPN or security product breaks the network stack. It needs a restart, and static addresses have to be set again, so it only runs when you ask for it by name.
+- **Tools.** Traceroute, with every hop probed at the same time, so 30 hops take about as long as one. Path MTU, the largest packet that gets through unsplit, found by binary search; 1492 bytes means PPPoE and is normal.
+
+> [!NOTE]
+> On Windows 11 24H2 and later, Windows hides nearby Wi-Fi networks from apps unless location access is turned on, because they can reveal where you are. If it is off, the Wi-Fi section says so and has a button that opens the right Settings page.
+
 ## Cleanup
 
 The Maintenance page lists 16 cleanup actions. Pick some, or start from the Quick or Storage profile, and press **Preview**. Each action then shows what it would delete and how much space that frees. **Clean now** appears only for a preview of exactly what is ticked: change a checkbox and you preview again.
@@ -88,7 +115,7 @@ The Maintenance page lists 16 cleanup actions. Pick some, or start from the Quic
 | Delivery Optimization | Update pieces Windows keeps to share with other PCs | Storage |
 | Crash dumps | `MEMORY.DMP`, live kernel reports and queued error reports. Minidumps stay. | Storage |
 | Old Windows logs | CBS, DISM, setup and update logs older than a week, and CHKDSK fragments | Storage |
-| Thumbnail cache | Explorer's thumbnail and icon caches | Storage |
+| Thumbnail cache | Explorer's thumbnail and icon caches. Explorer restarts, so open Explorer windows close. | |
 | Graphics shader caches | DirectX, NVIDIA, AMD and Intel shader caches, often several GB | |
 | Developer caches | npm, Yarn, pip, NuGet, Go, Cargo and Gradle download caches | |
 | Component store | Superseded update components, cleaned by DISM. Takes 5 to 30 minutes. | |
@@ -103,8 +130,9 @@ A few things are left out on purpose. Minidumps are small and are the only evide
 Every location goes through the same engine, with these rules:
 
 - The preview and the real run are the same walk, so the preview can't promise what the cleanup won't do.
-- A filesystem root or a protected folder (Windows, System32, Program Files, your profile, AppData itself) is refused outright. The check ignores letter case and trailing slashes.
-- Links and junctions are never followed, so a cleanup can't wander out of the folder it was given.
+- A filesystem root, a protected folder (Windows, System32, Program Files, your profile, AppData) or any folder above one is refused outright. The check compares real paths, so letter case, trailing slashes and short 8.3 names don't slip past it.
+- Links and junctions are never followed, so a cleanup can't wander out of the folder it was given. Each folder is held open while it is cleaned and its real path is checked, so nothing can swap it for a junction halfway. When a whole folder goes, such as `Windows.old`, the links inside it are removed without following them.
+- "Recent" means the newer of a file's modified and created times. An installer that copies or unpacks files keeps their old modified time, so checking that alone would delete files an install is still using.
 - Files in use are left in place and counted. The result tells you, for example, to close Chrome to clear the rest.
 - Services that are paused for a cleanup are started again afterwards, even if the cleanup fails.
 - Taking ownership of `Windows.old` uses the Administrators group's SID, so it works on German, Hungarian or any other language of Windows.
@@ -132,6 +160,15 @@ pctools-cli --profile Quick --preview        # what Quick would delete
 pctools-cli --profile Storage                # run it
 pctools-cli clean shader-cache dev-caches    # pick actions by name
 pctools-cli clean windows-old --preview      # by-name-only actions work here
+pctools-cli clean windows-old --yes          # and need --yes to run
+
+pctools-cli --diagnose                       # which part of the connection fails
+pctools-cli net speed                        # speed test with a bufferbloat grade
+pctools-cli net dns                          # compare DNS servers
+pctools-cli net trace 1.1.1.1
+pctools-cli net wifi
+pctools-cli net set dns-quad9 --preview      # then without --preview to switch
+pctools-cli net set dns-restore              # back to what you had
 ```
 
 The exit codes are the same as in the PowerShell CLI, so existing scripts keep working:
@@ -153,12 +190,14 @@ The storage scan reads directories on several threads from one shared queue. A u
 
 ## Safety
 
-- Nothing is deleted without a preview. In the window, **Clean now** only exists for a preview of exactly what is ticked.
-- Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers) are never part of a profile. In the window you also have to tick "I understand this cannot be undone".
+- Nothing is deleted without a preview. In the window, **Clean now** only exists for a finished preview of exactly what is ticked; a preview you stopped halfway doesn't count.
+- Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers, a network reset) are never part of a profile. In the window you also have to tick "I understand this cannot be undone", and on the command line you have to add `--yes`.
+- DNS changes save the previous settings first and can be undone from the same page.
 - Repairs and resets (from v0.5) take a restore point first and stop if one can't be created.
 - Service changes and app removal (from v0.4 and v0.6) work from allowlists, with a hard refusal list for services that break Windows.
 - Security settings are reported and never changed. A maintenance tool that turns off your antivirus looks exactly like malware.
-- No telemetry. The only network traffic will be what a network test sends and what an update downloads.
+- No telemetry. PC Tools only goes online when you use the Network page: the check contacts the same addresses Windows' own connection test does, plus 1.1.1.1 and 8.8.8.8, and the speed test talks to Cloudflare's speed test servers.
+- Windows tools such as DISM, netsh and ipconfig are started from `System32` by full path, never by bare name, so a file with the same name sitting next to `pctools.exe` can't run in their place.
 - Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB.
 
 ## Roadmap
@@ -168,8 +207,8 @@ Riskier features come later, and each version stops for testing before the next 
 | Version | Adds |
 |---|---|
 | v0.1 | Read-only dashboard, health score, storage analysis, security checks ✅ |
-| **v0.2** | Cleanup: 16 actions with a preview of exactly what goes, Quick and Storage profiles ✅ |
-| v0.3 | Network diagnostics that name the failing layer, then DNS and adapter settings. A redesigned interface. |
+| v0.2 | Cleanup: 16 actions with a preview of exactly what goes, Quick and Storage profiles ✅ |
+| **v0.3** | Network diagnostics that name the failing layer, a speed test with a bufferbloat grade, Wi-Fi advice, DNS comparison and settings, and a Windows 11 style interface ✅ |
 | v0.4 | Startup programs, services and Windows preferences, plus a Tweaks page: privacy, telemetry, ads and suggestions, Copilot and Recall, gaming and visual settings. Every tweak shows what it changes first and has its own undo |
 | v0.5 | Repair: DISM, SFC and CHKDSK, behind a restore point |
 | v0.6 | Windows Update, winget, bloatware from an allowlist, your own profiles, scheduling, HTML/JSON/CSV reports |
@@ -189,8 +228,8 @@ cargo build --release
 
 ```
 crates/
-  pctools-core   models, health score, disk scan, the action contract, logging (no Windows code)
-  pctools-win    WMI, registry and Win32 reads
+  pctools-core   models, health score, disk scan, cleanup engine, network diagnosis, logging (no Windows code)
+  pctools-win    WMI, registry, IP Helper, WLAN and Win32 calls; cleanup and network actions
   pctools-app    the window (egui)
   pctools-cli    the command line
 ```
