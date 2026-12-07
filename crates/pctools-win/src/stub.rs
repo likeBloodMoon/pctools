@@ -40,3 +40,28 @@ pub fn is_elevated() -> bool {
 pub fn relaunch_as_admin(_args: &str) -> Result<()> {
     bail!(MESSAGE)
 }
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WindowsNet;
+
+impl pctools_core::net::NetProbe for WindowsNet {
+    fn adapters(&self) -> Result<Vec<pctools_core::net::Adapter>> {
+        bail!(MESSAGE)
+    }
+    fn ping(&self, _: std::net::Ipv4Addr, _: std::time::Duration) -> Option<f64> {
+        None
+    }
+    fn ping_ttl(&self, _: std::net::Ipv4Addr, _: u8, _: std::time::Duration) -> pctools_core::net::HopReply {
+        pctools_core::net::HopReply::NoReply
+    }
+    fn ping_df(&self, _: std::net::Ipv4Addr, _: u16, _: std::time::Duration) -> Option<bool> {
+        None
+    }
+    fn reverse_name(&self, _: std::net::Ipv4Addr) -> Option<String> {
+        None
+    }
+}
+
+pub fn wifi_status() -> Result<Option<pctools_core::net::wifi::WifiStatus>> {
+    Ok(None)
+}
