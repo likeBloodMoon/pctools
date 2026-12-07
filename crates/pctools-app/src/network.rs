@@ -448,14 +448,23 @@ fn wifi_section(n: &mut Network, ui: &mut Ui) {
             ui.add_space(8.0);
             ui.label(RichText::new(format!("Channel use around you ({} networks heard)", status.networks.len())).color(pal.text2));
             let own = status.connection.as_ref().and_then(|c| c.channel);
-            let bars = |band: Band| {
+            let own_band = status.connection.as_ref().and_then(|c| c.band);
+            // 2.4 GHz: the three clean channels. 5 GHz: only channels in use, or yours.
+            let shown = |band: Band| {
                 advice
                     .loads
                     .iter()
-                    .filter(|l| l.band == band)
+                    .filter(move |l| {
+                        l.band == band && (band == Band::Ghz2_4 || l.networks > 0 || (Some(l.channel) == own && own_band == Some(band)))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let bars = |band: Band| {
+                shown(band)
+                    .iter()
                     .enumerate()
                     .map(|(i, l)| {
-                        let color = if Some(l.channel) == own && status.connection.as_ref().and_then(|c| c.band) == Some(band) {
+                        let color = if Some(l.channel) == own && own_band == Some(band) {
                             pal.accent
                         } else {
                             pal.text3
@@ -467,14 +476,7 @@ fn wifi_section(n: &mut Network, ui: &mut Ui) {
                     })
                     .collect::<Vec<_>>()
             };
-            let labels = |band: Band| {
-                advice
-                    .loads
-                    .iter()
-                    .filter(|l| l.band == band)
-                    .map(|l| l.channel)
-                    .collect::<Vec<_>>()
-            };
+            let labels = |band: Band| shown(band).iter().map(|l| l.channel).collect::<Vec<_>>();
             ui.columns(2, |cols| {
                 for (col, band) in cols.iter_mut().zip([Band::Ghz2_4, Band::Ghz5]) {
                     let names = labels(band);
@@ -484,7 +486,6 @@ fn wifi_section(n: &mut Network, ui: &mut Ui) {
                         .allow_zoom(false)
                         .allow_scroll(false)
                         .show_grid(false)
-                        .x_grid_spacer(egui_plot::uniform_grid_spacer(|_| [1.0, 1.0, 1.0]))
                         .include_y(0.0)
                         .y_axis_label(band.label())
                         .x_axis_formatter(move |m, _| {
