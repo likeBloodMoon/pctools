@@ -9,9 +9,9 @@
 //!   (Windows, Program Files, the user profile and so on), is refused.
 //! - A target that is itself a link or junction is refused, and links inside
 //!   a target are never followed: the walk never leaves the folder it was
-//!   given. On Windows each folder is held open while it is worked on, and
-//!   its real path is checked, so it cannot be swapped for a junction
-//!   halfway. Removing a whole folder removes the link entries inside it.
+//!   given. Each folder's real path is checked before it is entered, and
+//!   when deleting as admin on Windows it is held open while it is worked
+//!   on, so it cannot be swapped for a junction halfway. Removing a whole folder removes the link entries inside it.
 //! - Files newer than a target's minimum age are kept. On Windows that is
 //!   the newer of the modified and created times, because a copied or
 //!   unpacked file keeps its old modified time.
@@ -264,9 +264,19 @@ impl Walk<'_> {
         matches!((self.keep_after, newest(meta)), (Some(cutoff), Some(t)) if t > cutoff)
     }
 
-    /// Holds `dir` and confirms it is still where the target is.
+    /// Confirms `dir` is not a link and is still inside the target. When
+    /// deleting as admin it is also held open, which is when a swap would
+    /// matter: a standard user could aim an elevated cleanup at System32.
+    /// A preview holds nothing, so other programs are never blocked by one.
     fn enter(&self, dir: &Path) -> Option<impl Sized> {
-        let held = hold(dir)?;
+        let held = if self.mode == Mode::Apply && self.ctx.is_admin {
+            Some(hold(dir)?)
+        } else {
+            None
+        };
+        if held.is_none() && fs::symlink_metadata(dir).ok()?.file_type().is_symlink() {
+            return None;
+        }
         fs::canonicalize(dir).ok().filter(|real| real.starts_with(&self.root))?;
         Some(held)
     }

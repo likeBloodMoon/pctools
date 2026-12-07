@@ -20,7 +20,7 @@ Fixes from an independent review of the code:
 - A preview you stopped halfway no longer unlocks "Clean now".
 - "Recent" files are judged by the newer of their modified and created times, and folders created recently are kept, so an installer that unpacks into Temp is safe.
 - Protected folders are compared by real path, and any folder above one is refused too.
-- Each folder is held open and its real path checked while it is cleaned, so it cannot be swapped for a junction partway through.
+- Each folder's real path is checked before it is cleaned, and an admin cleanup holds the folder open while it works, so it cannot be swapped for a junction partway through.
 - Removing Windows.old removes the links inside it, so no empty skeleton is left behind.
 - Windows.old's 10-day rule now blocks removal when its age cannot be read.
 - A paused Windows service is started again only after it has fully stopped, and "Restart as admin" waits for running work.

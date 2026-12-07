@@ -31,7 +31,7 @@ jobs:
       - name: Tests (including live Windows probes and cleanups)
         env:
           PCTOOLS_DESTRUCTIVE_TESTS: "1"
-        run: cargo test --workspace -- --nocapture
+        run: cargo test --workspace --no-fail-fast -- --nocapture
 
       - name: Release build
         run: cargo build --release --workspace

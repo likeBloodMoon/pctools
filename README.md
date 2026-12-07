@@ -131,7 +131,7 @@ Every location goes through the same engine, with these rules:
 
 - The preview and the real run are the same walk, so the preview can't promise what the cleanup won't do.
 - A filesystem root, a protected folder (Windows, System32, Program Files, your profile, AppData) or any folder above one is refused outright. The check compares real paths, so letter case, trailing slashes and short 8.3 names don't slip past it.
-- Links and junctions are never followed, so a cleanup can't wander out of the folder it was given. Each folder is held open while it is cleaned and its real path is checked, so nothing can swap it for a junction halfway. When a whole folder goes, such as `Windows.old`, the links inside it are removed without following them.
+- Links and junctions are never followed, so a cleanup can't wander out of the folder it was given. Each folder's real path is checked before it is cleaned, and a cleanup running as admin holds the folder open while it works, so nothing can swap it for a junction halfway. When a whole folder goes, such as `Windows.old`, the links inside it are removed without following them.
 - "Recent" means the newer of a file's modified and created times. An installer that copies or unpacks files keeps their old modified time, so checking that alone would delete files an install is still using.
 - Files in use are left in place and counted. The result tells you, for example, to close Chrome to clear the rest.
 - Services that are paused for a cleanup are started again afterwards, even if the cleanup fails.
