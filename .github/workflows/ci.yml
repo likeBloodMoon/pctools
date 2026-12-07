@@ -58,6 +58,11 @@ jobs:
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           .\target\release\pctools-cli.exe net set dns-cloudflare --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe tweaks list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe tweaks on recall file-extensions --preview
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe services list
           exit 0
 
       - uses: actions/upload-artifact@v5

@@ -18,6 +18,8 @@ use pctools_core::log::Logger;
 use pctools_core::net::{self, NetProbe};
 use pctools_core::probe::SystemProbe;
 use pctools_core::runner;
+use pctools_core::services;
+use pctools_core::tweaks::{self, catalogue::TWEAKS};
 use pctools_core::usage::{ScanOptions, ScanProgress, scan};
 use pctools_win::{WindowsNet, WindowsProbe};
 
@@ -85,8 +87,22 @@ enum Command {
     Security,
     /// Computer, Windows version, processor, memory, firmware.
     System,
-    /// Programs that start with Windows.
-    Startup,
+    /// Programs that start with Windows; `startup off <name>` switches one
+    /// off the way Task Manager does, `startup on <name>` back on.
+    Startup {
+        #[command(subcommand)]
+        what: Option<StartupCommand>,
+    },
+    /// Windows settings with a preview and an undo. See `tweaks list`.
+    Tweaks {
+        #[command(subcommand)]
+        what: TweakCommand,
+    },
+    /// Optional Windows services from an allowlist. See `services list`.
+    Services {
+        #[command(subcommand)]
+        what: ServiceCommand,
+    },
     /// Delete caches and leftovers. Use --preview first to see what would go.
     Clean {
         /// Actions to run, by id (see --list). Prefetch, windows-old and
@@ -101,6 +117,54 @@ enum Command {
         #[command(subcommand)]
         what: NetCommand,
     },
+}
+
+#[derive(Subcommand)]
+enum StartupCommand {
+    On { name: String },
+    Off { name: String },
+}
+
+#[derive(Subcommand)]
+enum TweakCommand {
+    /// Every tweak and whether it is on.
+    List,
+    /// Turn tweaks on, by id.
+    On { ids: Vec<String> },
+    /// Turn tweaks off: back to what was there before PC Tools turned them on.
+    Off { ids: Vec<String> },
+}
+
+#[derive(Subcommand)]
+enum ServiceCommand {
+    List,
+    Disable {
+        id: String,
+    },
+    Manual {
+        id: String,
+    },
+    /// Back to the start type it had before PC Tools first changed it.
+    Restore {
+        id: String,
+    },
+}
+
+#[derive(Serialize)]
+pub struct TweakRow {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub category: &'static str,
+    pub state: String,
+    pub needs_admin: bool,
+}
+
+#[derive(Serialize)]
+pub struct ServiceRow {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub now: String,
+    pub cost: &'static str,
 }
 
 #[derive(Subcommand)]
@@ -247,12 +311,149 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
             clean(cli, logger, &ids, false)
         }
-        Command::Startup => {
+        Command::Startup { what: None } => {
             emit(cli, &probe.startup_items()?, |items: &Vec<_>| text::startup(items))?;
             Ok(exit::SUCCESS)
         }
+        Command::Startup { what: Some(what) } => {
+            let (name, on) = match what {
+                StartupCommand::On { name } => (name, true),
+                StartupCommand::Off { name } => (name, false),
+            };
+            let items = probe.startup_items()?;
+            let item = items
+                .iter()
+                .find(|i| i.name.eq_ignore_ascii_case(name))
+                .with_context(|| format!("no startup app named '{name}'; see 'pctools-cli startup'"))?;
+            let toggle = item
+                .toggle
+                .as_ref()
+                .with_context(|| format!("'{}' is a RunOnce entry and cannot be switched", item.name))?;
+            let mut r = ActionResult::simple(
+                "startup",
+                if cli.preview { Mode::Preview } else { Mode::Apply },
+                pctools_core::action::Status::Success,
+                "",
+            );
+            r.detail = format!(
+                "{} {} start with Windows.",
+                item.name,
+                match (cli.preview, on) {
+                    (true, true) => "would",
+                    (true, false) => "would no longer",
+                    (false, true) => "will",
+                    (false, false) => "will no longer",
+                }
+            );
+            if !cli.preview {
+                if let Err(e) = pctools_win::set_startup_enabled(toggle, on) {
+                    r.status = pctools_core::action::Status::Failed;
+                    r.detail = format!("Could not switch {}: {e:#}", item.name);
+                } else {
+                    logger.info(format!("startup {}: {}", if on { "on" } else { "off" }, item.name));
+                }
+            }
+            report(cli, vec![r])
+        }
+        Command::Tweaks { what: TweakCommand::List } => {
+            let rows: Vec<TweakRow> = TWEAKS
+                .iter()
+                .map(|t| TweakRow {
+                    id: t.id,
+                    title: t.title,
+                    category: t.category.label(),
+                    state: match tweaks::state(&pctools_win::WinRegistry, t) {
+                        Ok(s) => format!("{s:?}").to_lowercase(),
+                        Err(_) => "?".into(),
+                    },
+                    needs_admin: t.needs_admin(),
+                })
+                .collect();
+            emit(cli, &rows, |r: &Vec<_>| text::tweak_list(r))?;
+            Ok(exit::SUCCESS)
+        }
+        Command::Tweaks {
+            what: TweakCommand::On { ids } | TweakCommand::Off { ids },
+        } => {
+            let on = matches!(
+                command,
+                Command::Tweaks {
+                    what: TweakCommand::On { .. }
+                }
+            );
+            if ids.is_empty() {
+                anyhow::bail!("name at least one tweak (see 'pctools-cli tweaks list')");
+            }
+            let chosen = ids
+                .iter()
+                .map(|id| tweaks::catalogue::find(id).with_context(|| format!("unknown tweak '{id}'; see 'pctools-cli tweaks list'")))
+                .collect::<Result<Vec<_>>>()?;
+            let path = tweaks::Backups::default_path();
+            let mut backups = tweaks::Backups::load(&path);
+            let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
+            let admin = pctools_win::is_elevated();
+            let results: Vec<_> = chosen
+                .iter()
+                .map(|t| tweaks::set(&pctools_win::WinRegistry, t, on, mode, admin, &mut backups))
+                .collect();
+            if mode == Mode::Apply {
+                backups.save(&path).context("could not save tweaks-backup.json")?;
+                for r in &results {
+                    logger.info(format!("tweak {}: {:?}, {}", r.action, r.status, r.detail));
+                }
+            }
+            report(cli, results)
+        }
+        Command::Services { what } => services_command(cli, logger, what),
         Command::Net { what } => network(cli, logger, what),
     }
+}
+
+fn report(cli: &Cli, results: Vec<ActionResult>) -> Result<i32> {
+    let run = CleanRun {
+        mode: if cli.preview { Mode::Preview } else { Mode::Apply },
+        elevated: pctools_win::is_elevated(),
+        total_bytes: 0,
+        results,
+    };
+    emit(cli, &run, text::clean)?;
+    Ok(exit::from_results(&run.results))
+}
+
+fn services_command(cli: &Cli, logger: &Logger, what: &ServiceCommand) -> Result<i32> {
+    use pctools_win::servicectl::{self, Target};
+    let (id, target) = match what {
+        ServiceCommand::List => {
+            let rows: Vec<ServiceRow> = services::OPTIONAL
+                .iter()
+                .map(|s| ServiceRow {
+                    id: s.id,
+                    title: s.title,
+                    now: match servicectl::states(s).iter().find_map(|(_, st)| *st) {
+                        Some((start, running)) => format!("{}{}", start.label(), if running { ", running" } else { "" }),
+                        None => "not installed".into(),
+                    },
+                    cost: s.cost,
+                })
+                .collect();
+            emit(cli, &rows, |r: &Vec<_>| text::service_list(r))?;
+            return Ok(exit::SUCCESS);
+        }
+        ServiceCommand::Disable { id } => (id, Target::Disabled),
+        ServiceCommand::Manual { id } => (id, Target::Manual),
+        ServiceCommand::Restore { id } => (id, Target::Restore),
+    };
+    let svc =
+        services::find(id).with_context(|| format!("'{id}' is not on the list of optional services; see 'pctools-cli services list'"))?;
+    let path = services::ServiceBackups::default_path();
+    let mut backups = services::ServiceBackups::load(&path);
+    let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
+    let r = servicectl::change(svc, target, mode, pctools_win::is_elevated(), &mut backups);
+    if mode == Mode::Apply {
+        backups.save(&path).context("could not save services-backup.json")?;
+        logger.info(format!("service {}: {:?}, {}", r.action, r.status, r.detail));
+    }
+    report(cli, vec![r])
 }
 
 fn network(cli: &Cli, logger: &Logger, what: &NetCommand) -> Result<i32> {

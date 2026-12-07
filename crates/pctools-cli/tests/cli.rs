@@ -225,3 +225,29 @@ fn diagnose_always_gives_a_verdict() {
     assert!(json["verdict"]["title"].as_str().is_some_and(|t| !t.is_empty()));
     assert_eq!(out.status.code(), Some(if json["verdict"]["healthy"] == true { 0 } else { 2 }));
 }
+
+#[test]
+fn tweaks_and_services_by_id_only() {
+    let out = cli().args(["tweaks", "list", "--json"]).output().unwrap();
+    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert!(rows.as_array().unwrap().len() >= 30);
+    assert!(rows.as_array().unwrap().iter().any(|r| r["id"] == "file-extensions"));
+
+    let out = cli().args(["tweaks", "on", "no-such-tweak"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("tweaks list"));
+
+    // Security services are not on the list, so they cannot even be named.
+    let out = cli().args(["services", "disable", "WinDefend"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not on the list"));
+    let out = cli().args(["services", "list", "--json"]).output().unwrap();
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&out.stdout)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == "telemetry")
+    );
+}

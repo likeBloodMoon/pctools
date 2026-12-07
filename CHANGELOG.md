@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+Tweaks, startup apps and services.
+
+- A Tweaks page replaces the Preferences placeholder, with three tabs: Settings, Startup apps and Services.
+- 44 Windows settings as switches in eight groups: privacy, ads and suggestions, AI features (Recall, Click to Do, Notepad, Paint, Widgets), File Explorer, taskbar and Start, gaming and input, look and feel, and system. Each shows whether it is on, off or partly on, and previews every registry value it would change before anything is written.
+- Switching a tweak off restores exactly what was there before PC Tools switched it on, deleting the values and keys it added. Without a saved copy it writes Windows' defaults, and the preview says so. Every write is read back.
+- No tweak touches Defender, SmartScreen, the firewall, UAC, BitLocker or Windows Update; a test enforces it. "Hide Recommended in Start" is marked Pro and up and disabled on Windows Home, which ignores the policy.
+- Startup apps switch on and off the way Task Manager does, in the right place for each entry (your own or all users', 32-bit or 64-bit, Run key or Startup folder), so nothing is deleted.
+- 12 optional services from an allowlist, each with what stops working without it. Disable or set to manual after a preview; the original start type is saved and Restore puts it back. A refusal list of essential services is checked as well.
+- `pctools-cli tweaks list|on|off`, `startup on|off <name>`, and `services list|disable|manual|restore`.
+- The Health page's startup list points to the new switches.
+
 ## 0.3.0
 
 Network diagnostics, and a Windows 11 style interface.

@@ -67,9 +67,22 @@ fn every_tweak_turns_on_and_back_off_exactly() {
 
 #[test]
 fn a_service_is_disabled_and_restored() {
-    let svc = pctools_core::services::find("telemetry").unwrap();
+    for s in pctools_core::services::OPTIONAL {
+        println!("{:<18} {:?}", s.id, servicectl::states(s));
+    }
+    // The first optional service that is installed and not already disabled
+    // (the CI image ships with telemetry off).
+    let Some(svc) = pctools_core::services::OPTIONAL.iter().find(|s| {
+        servicectl::states(s)
+            .first()
+            .and_then(|(_, st)| *st)
+            .is_some_and(|(start, _)| start != StartType::Disabled)
+    }) else {
+        println!("no optional service to test with");
+        return;
+    };
     let before = servicectl::states(svc);
-    println!("{before:?}");
+    println!("testing with {}: {before:?}", svc.id);
     let preview = servicectl::change(svc, Target::Disabled, Mode::Preview, false, &mut ServiceBackups::default());
     assert_ne!(preview.status, Status::Failed, "{}", preview.detail);
     if !destructive() || !is_elevated() || before[0].1.is_none() {

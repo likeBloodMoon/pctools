@@ -4,7 +4,7 @@
 
 **Windows maintenance and diagnostics in one small native app.**
 
-A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, and a security check that reads and never changes anything.
+A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, Windows tweaks you can switch back off, and a security check that reads and never changes anything.
 
 [![CI](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml/badge.svg)](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/likeBloodMoon/pctools?include_prereleases&label=release)](https://github.com/likeBloodMoon/pctools/releases)
@@ -12,7 +12,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Cleanup](#cleanup) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
+[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Cleanup](#cleanup) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
 
 </div>
 
@@ -21,7 +21,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 PC Tools is a rewrite in Rust of [pc-powershelltools](https://github.com/likeBloodMoon/pc-powershelltools). You download one `.exe` and run it. There is no installer, no execution policy to change and no PowerShell version to worry about. The window stays responsive while it works, because every check runs on a background thread.
 
 > [!NOTE]
-> Most of PC Tools only reads. Two places change things: Maintenance deletes caches and leftovers, and the DNS settings on the Network page switch your DNS server. Both show you a preview first.
+> Most of PC Tools only reads. Three places change things: Maintenance deletes caches and leftovers, the DNS settings on the Network page switch your DNS server, and the Tweaks page changes Windows settings, startup apps and services. All of them show you a preview first, and everything on the Network and Tweaks pages can be switched back.
 
 ## Download
 
@@ -48,9 +48,10 @@ The two hashes should match. If they don't, delete the file.
 | **Health** | Your PC's model, Windows build, CPU, memory, firmware and Secure Boot; disk health from Windows' own verdict plus wear and temperature; battery wear; crashes and disk errors from the last 7 days; and every program that starts with Windows. |
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More below.](#network) |
+| **Tweaks** | 44 Windows settings as switches, startup apps, and optional services. [More below.](#tweaks) |
 | **Log** | Everything the session did, also saved to `%LOCALAPPDATA%\PCTools\logs`. |
 
-Software and Preferences are in the sidebar with the version they arrive in.
+Software is in the sidebar with the version it arrives in.
 
 Some details need administrator rights to read: BitLocker status, SSD wear and the battery's design capacity. So do the system cleanup locations. PC Tools starts without admin, marks what needs it, and offers **Restart as admin**.
 
@@ -99,6 +100,37 @@ Below the verdict:
 
 > [!NOTE]
 > On Windows 11 24H2 and later, Windows hides nearby Wi-Fi networks from apps unless location access is turned on, because they can reveal where you are. If it is off, the Wi-Fi section says so and has a button that opens the right Settings page.
+
+## Tweaks
+
+The Tweaks page has three tabs.
+
+**Settings** lists 44 Windows settings as switches, in eight groups: privacy, ads and suggestions, AI features, File Explorer, taskbar and Start, gaming and input, look and feel, and system. Each switch shows what is set on this PC right now: on, off, or partly (some of its values are set and some aren't). Flipping one opens a preview of every registry value it would change, from what it is now to what it would be, and nothing is written until you press Apply.
+
+A few examples:
+
+| Group | Tweaks |
+|---|---|
+| Privacy | Advertising ID, tailored experiences, only required diagnostic data, activity history, typing and handwriting data, online speech, location |
+| Ads and suggestions | Suggested apps and tips in Start, tips and tricks, suggestions in Settings, "finish setting up" screens, lock screen tips, OneDrive ads in Explorer, Bing results in Windows search |
+| AI features | Recall, Click to Do, AI in Notepad and Paint, Widgets |
+| File Explorer | File extensions, hidden files, the full right-click menu, open to This PC, hide Gallery and Home |
+| Taskbar and Start | Icons on the left, Task View button, search as an icon, "End task" on right-click, hide Recommended (Pro and up), battery percentage |
+| Gaming and input | Background game recording, mouse acceleration, the Sticky Keys pop-up |
+| System | Fast Startup, long file paths, detailed blue screens, verbose startup messages |
+
+Switching a tweak off puts back exactly what was there before PC Tools first switched it on. That includes deleting values and keys that didn't exist before, so an undo leaves no trace. The earlier values are saved in `%LOCALAPPDATA%\PCTools\tweaks-backup.json`. If a tweak was switched on some other way, there is nothing saved to go back to, and switching it off writes Windows' defaults instead; the preview says which of the two will happen. Every value is read back after it is written, because Windows sometimes ignores a write without reporting an error.
+
+Some things are left out on purpose:
+
+- Anything that weakens security: Defender, SmartScreen, the firewall, UAC, BitLocker and Windows Update. A test fails the build if a tweak ever touches them.
+- Settings Windows now protects, such as the Widgets taskbar button, which the UserChoice Protection Driver blocks. Widgets are switched off through Microsoft's supported policy instead.
+- Microsoft's old "Turn off Windows Copilot" policy, which Microsoft has deprecated and newer builds ignore. Removing the Copilot app belongs with app removal in v0.6.
+- Edge policies, which make Edge say it is "managed by your organization".
+
+**Startup apps** switches apps on and off the way Task Manager does: the entry and the app stay in place, so Task Manager shows the same state and either tool can switch it back. RunOnce entries can't be switched, because Windows runs them once and removes them itself.
+
+**Services** lists 12 optional services, such as telemetry, error reporting, search indexing, SysMain, the print spooler, Xbox services and Fax. Each one says what it does and what stops working without it. You can disable one or set it to start only when needed, after a preview. The first change saves the original setting in `services-backup.json`, and **Restore** puts it back. Nothing outside this list can be changed, and a second list of services that are never touched (security, updates, networking, sign-in, audio and the core of Windows) is checked as well.
 
 ## Cleanup
 
@@ -169,6 +201,14 @@ pctools-cli net trace 1.1.1.1
 pctools-cli net wifi
 pctools-cli net set dns-quad9 --preview      # then without --preview to switch
 pctools-cli net set dns-restore              # back to what you had
+
+pctools-cli tweaks list                      # every tweak, on or off
+pctools-cli tweaks on recall file-extensions --preview
+pctools-cli tweaks off recall                # back to what was there before
+pctools-cli startup off Spotify              # like Task Manager
+pctools-cli services list
+pctools-cli services disable telemetry --preview
+pctools-cli services restore telemetry
 ```
 
 The exit codes are the same as in the PowerShell CLI, so existing scripts keep working:
@@ -192,9 +232,9 @@ The storage scan reads directories on several threads from one shared queue. A u
 
 - Nothing is deleted without a preview. In the window, **Clean now** only exists for a finished preview of exactly what is ticked; a preview you stopped halfway doesn't count.
 - Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers, a network reset) are never part of a profile. In the window you also have to tick "I understand this cannot be undone", and on the command line you have to add `--yes`.
-- DNS changes save the previous settings first and can be undone from the same page.
+- DNS changes, tweaks and service changes save the previous settings first and can be undone from the same page.
 - Repairs and resets (from v0.5) take a restore point first and stop if one can't be created.
-- Service changes and app removal (from v0.4 and v0.6) work from allowlists, with a hard refusal list for services that break Windows.
+- Service changes work from an allowlist, with a hard refusal list for services that break Windows. App removal (v0.6) will work the same way.
 - Security settings are reported and never changed. A maintenance tool that turns off your antivirus looks exactly like malware.
 - No telemetry. PC Tools only goes online when you use the Network page: the check contacts the same addresses Windows' own connection test does, plus 1.1.1.1 and 8.8.8.8, and the speed test talks to Cloudflare's speed test servers.
 - Windows tools such as DISM, netsh and ipconfig are started from `System32` by full path, never by bare name, so a file with the same name sitting next to `pctools.exe` can't run in their place.
@@ -208,8 +248,8 @@ Riskier features come later, and each version stops for testing before the next 
 |---|---|
 | v0.1 | Read-only dashboard, health score, storage analysis, security checks ✅ |
 | v0.2 | Cleanup: 16 actions with a preview of exactly what goes, Quick and Storage profiles ✅ |
-| **v0.3** | Network diagnostics that name the failing layer, a speed test with a bufferbloat grade, Wi-Fi advice, DNS comparison and settings, and a Windows 11 style interface ✅ |
-| v0.4 | Startup programs, services and Windows preferences, plus a Tweaks page: privacy, telemetry, ads and suggestions, Copilot and Recall, gaming and visual settings. Every tweak shows what it changes first and has its own undo |
+| v0.3 | Network diagnostics that name the failing layer, a speed test with a bufferbloat grade, Wi-Fi advice, DNS comparison and settings, and a Windows 11 style interface ✅ |
+| **v0.4** | A Tweaks page: 44 Windows settings with a preview and an exact undo, startup apps, and optional services from an allowlist ✅ |
 | v0.5 | Repair: DISM, SFC and CHKDSK, behind a restore point |
 | v0.6 | Windows Update, winget, bloatware from an allowlist, your own profiles, scheduling, HTML/JSON/CSV reports |
 

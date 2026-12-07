@@ -253,6 +253,39 @@ pub fn startup(items: &[StartupItem]) -> String {
     out
 }
 
+pub fn tweak_list(rows: &[crate::TweakRow]) -> String {
+    let mut out = String::new();
+    let mut category = None;
+    for r in rows {
+        if category != Some(r.category) {
+            let _ = writeln!(out, "\n{}", r.category);
+            category = Some(r.category);
+        }
+        let _ = writeln!(
+            out,
+            "  [{:<6}] {:<24} {}{}",
+            r.state,
+            r.id,
+            r.title,
+            if r.needs_admin { " (admin)" } else { "" }
+        );
+    }
+    let _ = writeln!(
+        out,
+        "\nTurn on with 'pctools-cli tweaks on <id>', off with 'tweaks off <id>'; add --preview first to see every value."
+    );
+    out
+}
+
+pub fn service_list(rows: &[crate::ServiceRow]) -> String {
+    let mut out = String::new();
+    for r in rows {
+        let _ = writeln!(out, "{:<18} {:<26} {}", r.id, r.now, r.title);
+        let _ = writeln!(out, "{:<18} without it: {}", "", r.cost);
+    }
+    out
+}
+
 pub fn action_list(actions: &[ActionInfo]) -> String {
     let mut out = String::new();
     for a in actions {
@@ -289,17 +322,9 @@ fn status_label(status: Status) -> &'static str {
 pub fn clean(run: &CleanRun) -> String {
     let mut out = String::new();
     let preview = run.mode == Mode::Preview;
-    let _ = writeln!(
-        out,
-        "{}",
-        if preview {
-            "Preview: nothing has been deleted."
-        } else {
-            "Cleanup finished."
-        }
-    );
+    let _ = writeln!(out, "{}", if preview { "Preview: nothing has been changed." } else { "Done." });
     if !run.elevated {
-        let _ = writeln!(out, "Not running as administrator: system locations are skipped.");
+        let _ = writeln!(out, "Not running as administrator: system-wide changes are skipped.");
     }
     let _ = writeln!(out);
     for r in &run.results {
