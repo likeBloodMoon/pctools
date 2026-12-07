@@ -571,7 +571,7 @@ mod tests {
         for (path, why) in [
             (t.0.join("cache"), "protected"),
             (t.0.join("cache/"), "protected"),
-            (PathBuf::from("/"), "root"),
+            (PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }), "root"),
             (PathBuf::from("relative/path"), "absolute"),
             (t.0.join("cache/../cache"), ".."),
         ] {
