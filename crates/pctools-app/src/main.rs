@@ -5,6 +5,7 @@
 
 mod app;
 mod job;
+mod maintenance;
 mod pages;
 mod widgets;
 

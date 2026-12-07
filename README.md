@@ -4,7 +4,7 @@
 
 **Windows maintenance and diagnostics in one small native app.**
 
-A health score with the reasons behind it, where your disk space went, and a security check that reads and never changes anything.
+A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, and a security check that reads and never changes anything.
 
 [![CI](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml/badge.svg)](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/likeBloodMoon/pctools?include_prereleases&label=release)](https://github.com/likeBloodMoon/pctools/releases)
@@ -12,7 +12,7 @@ A health score with the reasons behind it, where your disk space went, and a sec
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Download](#download) · [What it checks](#what-v01-checks) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
+[Download](#download) · [What it checks](#what-it-checks) · [Cleanup](#cleanup) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
 
 </div>
 
@@ -21,7 +21,7 @@ A health score with the reasons behind it, where your disk space went, and a sec
 PC Tools is a rewrite in Rust of [pc-powershelltools](https://github.com/likeBloodMoon/pc-powershelltools). You download one `.exe` and run it. There is no installer, no execution policy to change and no PowerShell version to worry about. The window stays responsive while it works, because every check runs on a background thread.
 
 > [!NOTE]
-> **v0.1 is read-only.** It looks at your PC and tells you what it found. Nothing in this version deletes, disables or changes anything, so it is safe to run on any machine, including a customer's.
+> Every page except Maintenance only reads. Maintenance deletes caches and leftovers, and only after you have previewed exactly what will go.
 
 ## Download
 
@@ -39,7 +39,7 @@ The two hashes should match. If they don't, delete the file.
 > [!TIP]
 > Windows SmartScreen may warn about the `.exe` until releases are code-signed. Click **More info**, then **Run anyway**. Signing is planned once the project qualifies for a free open-source certificate.
 
-## What v0.1 checks
+## What it checks
 
 | Page | What you get |
 |---|---|
@@ -49,9 +49,9 @@ The two hashes should match. If they don't, delete the file.
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Log** | Everything the session did, also saved to `%LOCALAPPDATA%\PCTools\logs`. |
 
-Maintenance, Network, Software and Preferences are in the sidebar with the version they arrive in.
+Network, Software and Preferences are in the sidebar with the version they arrive in.
 
-Some details need administrator rights to read: BitLocker status, SSD wear and the battery's design capacity. PC Tools starts without admin and offers **Restart as admin** when you want those.
+Some details need administrator rights to read: BitLocker status, SSD wear and the battery's design capacity. So do the system cleanup locations. PC Tools starts without admin, marks what needs it, and offers **Restart as admin**.
 
 ### How the score works
 
@@ -73,6 +73,44 @@ The score starts at 100 and loses points for each finding. The penalties are the
 
 90 and up is Excellent, 75 Good, 55 Fair, 35 Poor, and anything lower is Critical. If a check can't be read (BitLocker on Windows Home, a battery on a desktop), it costs nothing, and the dashboard tells you how many of the seven checks the score is based on.
 
+## Cleanup
+
+The Maintenance page lists 16 cleanup actions. Pick some, or start from the Quick or Storage profile, and press **Preview**. Each action then shows what it would delete and how much space that frees. **Clean now** appears only for a preview of exactly what is ticked: change a checkbox and you preview again.
+
+| Action | What goes | In profiles |
+|---|---|---|
+| Temporary files | Your temp folder and `C:\Windows\Temp`, except anything from the last 24 hours | Quick, Storage |
+| Recycle Bin | Everything in it, on every drive | Quick, Storage |
+| Browser caches | Chrome, Edge, Brave, Vivaldi, Opera and Firefox caches, every profile. Logins, history and bookmarks stay. | Quick, Storage |
+| DNS cache | Cached website addresses. Frees no space. | Quick |
+| App caches | Web caches of Discord, Slack, Teams (classic), VS Code and Steam | Storage |
+| Windows Update downloads | Updates that are already installed. The update service is paused and restarted. | Storage |
+| Delivery Optimization | Update pieces Windows keeps to share with other PCs | Storage |
+| Crash dumps | `MEMORY.DMP`, live kernel reports and queued error reports. Minidumps stay. | Storage |
+| Old Windows logs | CBS, DISM, setup and update logs older than a week, and CHKDSK fragments | Storage |
+| Thumbnail cache | Explorer's thumbnail and icon caches | Storage |
+| Graphics shader caches | DirectX, NVIDIA, AMD and Intel shader caches, often several GB | |
+| Developer caches | npm, Yarn, pip, NuGet, Go, Cargo and Gradle download caches | |
+| Component store | Superseded update components, cleaned by DISM. Takes 5 to 30 minutes. | |
+| Prefetch | Windows' record of how programs start | by name only |
+| Previous Windows installation | `Windows.old`, once it is at least 10 days old | by name only |
+| Windows upgrade leftovers | `$Windows.~BT`, `$Windows.~WS`, `ESD` and other setup folders | by name only |
+
+The list goes further than the old PowerShell version. It draws on the categories Windows' own Disk Cleanup registers, on Storage Sense, on BleachBit's cleaners and on the folders NVIDIA, AMD and Intel document for their shader caches.
+
+A few things are left out on purpose. Minidumps are small and are the only evidence after a blue screen. Event logs hold the crash history the Health page reads. Spotify's cache shares a folder with your offline downloads. Downloads and Documents hold your files, so they aren't junk.
+
+Every location goes through the same engine, with these rules:
+
+- The preview and the real run are the same walk, so the preview can't promise what the cleanup won't do.
+- A filesystem root or a protected folder (Windows, System32, Program Files, your profile, AppData itself) is refused outright. The check ignores letter case and trailing slashes.
+- Links and junctions are never followed, so a cleanup can't wander out of the folder it was given.
+- Files in use are left in place and counted. The result tells you, for example, to close Chrome to clear the rest.
+- Services that are paused for a cleanup are started again afterwards, even if the cleanup fails.
+- Taking ownership of `Windows.old` uses the Administrators group's SID, so it works on German, Hungarian or any other language of Windows.
+
+On a test tree of 194,000 files the preview took 0.3 seconds and deleting everything took 14 seconds, against 20 seconds for `rm -rf` on the same machine.
+
 ## Command line
 
 `pctools-cli` is built for scripts, remote sessions and scheduled tasks.
@@ -88,6 +126,12 @@ pctools-cli startup
 
 pctools-cli health --json            # JSON on stdout
 pctools-cli --profile Health --quiet # old-style flag; exit code only
+
+pctools-cli clean --list                     # every cleanup action
+pctools-cli --profile Quick --preview        # what Quick would delete
+pctools-cli --profile Storage                # run it
+pctools-cli clean shader-cache dev-caches    # pick actions by name
+pctools-cli clean windows-old --preview      # by-name-only actions work here
 ```
 
 The exit codes are the same as in the PowerShell CLI, so existing scripts keep working:
@@ -95,9 +139,9 @@ The exit codes are the same as in the PowerShell CLI, so existing scripts keep w
 | Code | Meaning |
 |---:|---|
 | `0` | Everything succeeded |
-| `1` | Finished with a warning (a check couldn't be read, a folder couldn't be opened) |
+| `1` | Finished with a warning (a check couldn't be read, an action needed admin rights) |
 | `2` | Failed |
-| `3010` | Succeeded, but a restart is required (from v0.5) |
+| `3010` | Succeeded, but a restart is required |
 
 The window takes two optional arguments: `pctools.exe --theme light --page storage`.
 
@@ -109,16 +153,13 @@ The storage scan reads directories on several threads from one shared queue. A u
 
 ## Safety
 
-The rules from the PowerShell version carry over, and later versions are built around them:
-
-- Every action that changes something will show a preview first. Preview and the real run are the same function with a different mode, so what you see is what runs.
-- Repairs and resets take a restore point first and stop if one can't be created.
-- Service changes and app removal work from allowlists. Some services are on a hard refusal list.
+- Nothing is deleted without a preview. In the window, **Clean now** only exists for a preview of exactly what is ticked.
+- Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers) are never part of a profile. In the window you also have to tick "I understand this cannot be undone".
+- Repairs and resets (from v0.5) take a restore point first and stop if one can't be created.
+- Service changes and app removal (from v0.4 and v0.6) work from allowlists, with a hard refusal list for services that break Windows.
 - Security settings are reported and never changed. A maintenance tool that turns off your antivirus looks exactly like malware.
-- Startup changes are reversible.
-- Risky items (Prefetch, the Winsock reset, `Windows.old`, event logs, app removal) are never part of a profile. You have to pick them by name.
 - No telemetry. The only network traffic will be what a network test sends and what an update downloads.
-- Local logs, rotated at 2 MB.
+- Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB.
 
 ## Roadmap
 
@@ -126,12 +167,12 @@ Riskier features come later, and each version stops for testing before the next 
 
 | Version | Adds |
 |---|---|
-| **v0.1** | Read-only dashboard, health score, storage analysis, security checks ✅ |
-| v0.2 | Cleanup (temp files, caches, Recycle Bin…) with a preview of exactly what would be deleted |
-| v0.3 | Network diagnostics that name the failing layer, then DNS and adapter settings |
-| v0.4 | Startup programs and services, reversible |
+| v0.1 | Read-only dashboard, health score, storage analysis, security checks ✅ |
+| **v0.2** | Cleanup: 16 actions with a preview of exactly what goes, Quick and Storage profiles ✅ |
+| v0.3 | Network diagnostics that name the failing layer, then DNS and adapter settings. A redesigned interface. |
+| v0.4 | Startup programs, services and Windows preferences, all reversible |
 | v0.5 | Repair: DISM, SFC and CHKDSK, behind a restore point |
-| v0.6 | Windows Update, winget, bloatware from an allowlist, profiles, scheduling, HTML/JSON/CSV reports |
+| v0.6 | Windows Update, winget, bloatware from an allowlist, your own profiles, scheduling, HTML/JSON/CSV reports |
 
 ## Building from source
 
@@ -144,7 +185,7 @@ cargo build --release
 .\target\release\pctools.exe
 ```
 
-`cargo test --workspace` runs the unit tests and, on Windows, live tests that call every check on your own machine. They only read, so they're safe to run anywhere. CI runs them on a GitHub Windows runner on every push and prints how long each check took.
+`cargo test --workspace` runs the unit tests and, on Windows, live tests that call every check and preview every cleanup on your own machine. Those only read. The tests that really delete run only when `PCTOOLS_DESTRUCTIVE_TESTS=1` is set, which CI does on its throwaway GitHub Windows runner, so running the tests on your own PC never cleans anything.
 
 ```
 crates/
@@ -154,7 +195,7 @@ crates/
   pctools-cli    the command line
 ```
 
-Mutating actions from v0.2 on are tested in Windows Sandbox or a VM, never on a main PC.
+Actions that change things are tested on CI runners, in Windows Sandbox or in a VM, never on a main PC.
 
 ## License
 

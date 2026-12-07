@@ -9,9 +9,11 @@
 //! the cleanup actions in v0.2 have a stable shape to land in.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 use serde::Serialize;
+
+use crate::usage::ScanProgress;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Mode {
@@ -67,12 +69,37 @@ pub struct ActionResult {
 #[derive(Debug, Clone, Default)]
 pub struct ActionContext {
     pub is_admin: bool,
-    pub cancel: Arc<AtomicBool>,
+    /// Files and bytes handled so far, and the cancel flag. Shared with
+    /// whoever is watching the run.
+    pub progress: Arc<ScanProgress>,
 }
 
 impl ActionContext {
+    pub fn new(is_admin: bool) -> Self {
+        Self {
+            is_admin,
+            progress: Arc::new(ScanProgress::default()),
+        }
+    }
+
     pub fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.progress.cancel.load(Ordering::Relaxed)
+    }
+}
+
+impl ActionResult {
+    /// A result with no changes, for the early returns every action has.
+    pub fn simple(action: &str, mode: Mode, status: Status, detail: impl Into<String>) -> Self {
+        Self {
+            action: action.into(),
+            mode,
+            status,
+            changes: Vec::new(),
+            freed_bytes: None,
+            detail: detail.into(),
+            restart_required: false,
+            duration_ms: 0,
+        }
     }
 }
 

@@ -10,10 +10,12 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 
+use pctools_core::action::{ActionContext, ActionResult, Mode, Risk};
 use pctools_core::exit;
 use pctools_core::health::{ReportOptions, build_report};
 use pctools_core::log::Logger;
 use pctools_core::probe::SystemProbe;
+use pctools_core::runner;
 use pctools_core::usage::{ScanOptions, ScanProgress, scan};
 use pctools_win::WindowsProbe;
 
@@ -21,7 +23,7 @@ use pctools_win::WindowsProbe;
 #[command(
     name = "pctools-cli",
     version,
-    about = "Windows health, storage and security checks. Read-only in v0.1.",
+    about = "Windows health, storage, security and cleanup from the command line.",
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
@@ -33,9 +35,13 @@ struct Cli {
     #[arg(long, short, global = true)]
     quiet: bool,
 
-    /// Run a maintenance profile by name. v0.1 has only "Health".
+    /// Run a profile: Health (read-only), Quick or Storage.
     #[arg(long, value_name = "NAME")]
     profile: Option<String>,
+
+    /// Show what a cleanup would delete, and delete nothing.
+    #[arg(long, global = true)]
+    preview: bool,
 
     /// Network verdict (arrives in v0.3).
     #[arg(long, conflicts_with = "profile")]
@@ -74,6 +80,15 @@ enum Command {
     System,
     /// Programs that start with Windows.
     Startup,
+    /// Delete caches and leftovers. Use --preview first to see what would go.
+    Clean {
+        /// Actions to run, by id (see --list). Prefetch, windows-old and
+        /// upgrade-leftovers run only when named here.
+        ids: Vec<String>,
+        /// List every cleanup action and exit.
+        #[arg(long)]
+        list: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -103,10 +118,14 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
     if cli.diagnose {
         anyhow::bail!("network diagnostics arrive in v0.3");
     }
-    if let Some(profile) = &cli.profile
-        && !profile.eq_ignore_ascii_case("health")
+    if let Some(name) = &cli.profile
+        && !name.eq_ignore_ascii_case("health")
     {
-        anyhow::bail!("profile '{profile}' is not available yet: v0.1 is read-only and has only the Health profile");
+        let Some(profile) = runner::profile(name) else {
+            let names: Vec<_> = runner::PROFILES.iter().map(|p| p.name).collect();
+            anyhow::bail!("unknown profile '{name}'. Profiles: Health, {}", names.join(", "));
+        };
+        return clean(cli, logger, profile.actions, true);
     }
 
     let probe = WindowsProbe;
@@ -185,11 +204,79 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             emit(cli, &probe.system_info()?, text::system)?;
             Ok(exit::SUCCESS)
         }
+        Command::Clean { ids, list } => {
+            if *list {
+                emit(cli, &action_list(), |l| text::action_list(l))?;
+                return Ok(exit::SUCCESS);
+            }
+            if ids.is_empty() {
+                anyhow::bail!("name at least one action (see 'pctools-cli clean --list'), or use --profile Quick");
+            }
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            clean(cli, logger, &ids, false)
+        }
         Command::Startup => {
             emit(cli, &probe.startup_items()?, |items| text::startup(items))?;
             Ok(exit::SUCCESS)
         }
     }
+}
+
+#[derive(Serialize)]
+pub struct ActionInfo {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub needs_admin: bool,
+    pub by_name_only: bool,
+    pub in_profiles: Vec<&'static str>,
+}
+
+fn action_list() -> Vec<ActionInfo> {
+    pctools_win::actions::registry()
+        .iter()
+        .map(|a| ActionInfo {
+            id: a.id(),
+            title: a.title(),
+            description: a.description(),
+            needs_admin: a.needs_admin(),
+            by_name_only: a.risk() == Risk::ByNameOnly,
+            in_profiles: runner::PROFILES
+                .iter()
+                .filter(|p| p.actions.contains(&a.id()))
+                .map(|p| p.name)
+                .collect(),
+        })
+        .collect()
+}
+
+#[derive(Serialize)]
+pub struct CleanRun {
+    pub mode: Mode,
+    pub elevated: bool,
+    pub total_bytes: u64,
+    pub results: Vec<ActionResult>,
+}
+
+fn clean(cli: &Cli, logger: &Logger, ids: &[&str], from_profile: bool) -> Result<i32> {
+    let registry = pctools_win::actions::registry();
+    let chosen = runner::select(&registry, ids, from_profile)?;
+    let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
+    let ctx = ActionContext::new(pctools_win::is_elevated());
+    let chatty = !cli.quiet && !cli.json;
+    let results = runner::run(&chosen, mode, &ctx, logger, |i, action| {
+        if chatty {
+            eprintln!("[{}/{}] {}…", i + 1, chosen.len(), action.title());
+        }
+    });
+    let run = CleanRun {
+        mode,
+        elevated: ctx.is_admin,
+        total_bytes: runner::total_freed(&results),
+        results,
+    };
+    emit(cli, &run, text::clean)?;
+    Ok(exit::from_results(&run.results))
 }
 
 #[derive(Serialize)]

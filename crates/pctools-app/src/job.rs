@@ -49,6 +49,13 @@ impl<T: Send + 'static> Job<T> {
         }
     }
 
+    pub fn done_mut(&mut self) -> Option<&mut T> {
+        match self {
+            Job::Done(value) => Some(value),
+            _ => None,
+        }
+    }
+
     pub fn elapsed_secs(&self) -> Option<f32> {
         match self {
             Job::Running { started, .. } => Some(started.elapsed().as_secs_f32()),

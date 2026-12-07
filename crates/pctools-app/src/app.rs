@@ -54,7 +54,6 @@ impl Page {
     /// The version a page arrives in, if it is not here yet.
     pub fn arrives_in(self) -> Option<&'static str> {
         match self {
-            Page::Maintenance => Some("v0.2"),
             Page::Network => Some("v0.3"),
             Page::Preferences => Some("v0.4"),
             Page::Software => Some("v0.6"),
@@ -109,6 +108,7 @@ pub struct PcToolsApp {
     pub logger: Arc<Logger>,
     pub health: Job<HealthReport>,
     pub scan: ScanState,
+    pub maintenance: crate::maintenance::Maintenance,
     pub status: Option<String>,
 }
 
@@ -140,6 +140,7 @@ impl PcToolsApp {
                 progress: Arc::new(ScanProgress::default()),
                 job: Job::Idle,
             },
+            maintenance: crate::maintenance::Maintenance::new(),
             status: None,
         };
         // The dashboard opens with a fresh report: it is read-only and safe.
@@ -189,11 +190,7 @@ impl PcToolsApp {
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(14.0);
         ui.label(RichText::new("PC Tools").size(22.0).strong());
-        ui.label(
-            RichText::new(format!("v{}  ·  read-only preview", pctools_core::VERSION))
-                .small()
-                .weak(),
-        );
+        ui.label(RichText::new(format!("v{}", pctools_core::VERSION)).small().weak());
         ui.add_space(18.0);
 
         for page in Page::ALL {
@@ -232,7 +229,8 @@ impl eframe::App for PcToolsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.health.poll();
         self.scan.job.poll();
-        if self.health.is_running() || self.scan.job.is_running() {
+        self.maintenance.job.poll();
+        if self.health.is_running() || self.scan.job.is_running() || self.maintenance.job.is_running() {
             // Keep spinners and scan counters moving.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -261,6 +259,13 @@ impl eframe::App for PcToolsApp {
                     Page::Storage => pages::storage(self, ui),
                     Page::Health => pages::health(self, ui),
                     Page::Log => pages::log(self, ui),
+                    Page::Maintenance => {
+                        let logger = Arc::clone(&self.logger);
+                        if crate::maintenance::page(&mut self.maintenance, ui, self.is_admin, &logger) {
+                            // Disk space changed; refresh the numbers everywhere.
+                            self.refresh_health(ui.ctx());
+                        }
+                    }
                     other => pages::coming_soon(ui, other),
                 }
             });

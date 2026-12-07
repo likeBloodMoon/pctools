@@ -12,7 +12,7 @@ jobs:
     name: Windows (build, lint, live tests)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -26,7 +26,11 @@ jobs:
 
       # --nocapture prints each probe's timing and what it read, so a slow
       # or wrong WMI query is visible in the log.
-      - name: Tests (including live Windows probes)
+      # The runner is thrown away afterwards, so the tests that really
+      # delete (temp files, the Recycle Bin, pausing Windows Update) run here.
+      - name: Tests (including live Windows probes and cleanups)
+        env:
+          PCTOOLS_DESTRUCTIVE_TESTS: "1"
         run: cargo test --workspace -- --nocapture
 
       - name: Release build
@@ -42,9 +46,13 @@ jobs:
           if ($code -gt 1) { exit $code }
           .\target\release\pctools-cli.exe storage --path $env:USERPROFILE --top 5
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe --profile Storage --preview
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe clean shader-cache dev-caches component-store --preview
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           exit 0
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: pctools-${{ github.sha }}
           path: |
@@ -55,7 +63,7 @@ jobs:
     name: Linux (core logic)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p pctools-core -p pctools-win -p pctools-cli

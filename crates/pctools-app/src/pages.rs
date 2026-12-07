@@ -118,8 +118,21 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
             for disk in &report.disk_space {
                 widgets::drive_bar(ui, disk);
             }
-            if ui.link("Find what is using the space →").clicked() {
-                app.page = Page::Storage;
+            ui.horizontal(|ui| {
+                if ui.link("Find what is using the space →").clicked() {
+                    app.page = Page::Storage;
+                }
+                ui.add_space(16.0);
+                if ui.link("Clean up →").clicked() {
+                    app.page = Page::Maintenance;
+                }
+            });
+            if let Some(freed) = app.maintenance.last_freed {
+                ui.label(
+                    RichText::new(format!("Your last cleanup freed {}.", format_bytes(freed)))
+                        .small()
+                        .weak(),
+                );
             }
         });
     });
@@ -511,7 +524,6 @@ pub fn log(app: &mut PcToolsApp, ui: &mut Ui) {
 pub fn coming_soon(ui: &mut Ui, page: Page) {
     page_title(ui, page.title(), "");
     let what = match page {
-        Page::Maintenance => "Cleanup with a preview of exactly what would be deleted and how much space it frees, then profiles.",
         Page::Network => "A connectivity verdict that names the failing layer, then DNS and adapter settings.",
         Page::Software => "Windows Update, winget upgrades, problem devices, and preinstalled-app removal from an allowlist.",
         Page::Preferences => "Windows settings as checkboxes that show what is set now. Clearing one restores the default.",

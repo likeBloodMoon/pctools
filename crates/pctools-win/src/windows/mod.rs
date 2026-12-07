@@ -9,6 +9,7 @@ mod events;
 mod hardware;
 mod security;
 mod startup;
+pub(crate) mod sys;
 mod system;
 
 use anyhow::{Context, Result};

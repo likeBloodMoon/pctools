@@ -6,12 +6,15 @@
 //! [`probe::SystemProbe`]. The GUI and the CLI are two faces on this crate.
 
 pub mod action;
+pub mod clean;
+pub mod cleanup;
 pub mod exit;
 pub mod format;
 pub mod health;
 pub mod log;
 pub mod model;
 pub mod probe;
+pub mod runner;
 pub mod usage;
 
 pub use format::format_bytes;

@@ -6,7 +6,9 @@ use pctools_core::format::{format_bytes, format_duration_secs};
 use pctools_core::health::HealthReport;
 use pctools_core::model::{SecurityStatus, StartupItem, SystemInfo};
 
-use crate::StorageReport;
+use pctools_core::action::{Mode, Status};
+
+use crate::{ActionInfo, CleanRun, StorageReport};
 
 fn yes_no(value: Option<bool>) -> &'static str {
     match value {
@@ -229,5 +231,79 @@ pub fn startup(items: &[StartupItem]) -> String {
     }
     let enabled = items.iter().filter(|i| i.enabled).count();
     let _ = writeln!(out, "\n{enabled} of {} enabled", items.len());
+    out
+}
+
+pub fn action_list(actions: &[ActionInfo]) -> String {
+    let mut out = String::new();
+    for a in actions {
+        let mut tags = Vec::new();
+        if a.needs_admin {
+            tags.push("admin".to_string());
+        }
+        if a.by_name_only {
+            tags.push("by name only".to_string());
+        }
+        if !a.in_profiles.is_empty() {
+            tags.push(format!("in {}", a.in_profiles.join(", ")));
+        }
+        let tags = if tags.is_empty() {
+            String::new()
+        } else {
+            format!("  [{}]", tags.join("; "))
+        };
+        let _ = writeln!(out, "{:<22} {}{tags}", a.id, a.title);
+        let _ = writeln!(out, "{:<22} {}\n", "", a.description);
+    }
+    out
+}
+
+fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Success => "ok",
+        Status::Warning => "warning",
+        Status::Failed => "FAILED",
+        Status::Skipped => "skipped",
+    }
+}
+
+pub fn clean(run: &CleanRun) -> String {
+    let mut out = String::new();
+    let preview = run.mode == Mode::Preview;
+    let _ = writeln!(
+        out,
+        "{}",
+        if preview {
+            "Preview: nothing has been deleted."
+        } else {
+            "Cleanup finished."
+        }
+    );
+    if !run.elevated {
+        let _ = writeln!(out, "Not running as administrator: system locations are skipped.");
+    }
+    let _ = writeln!(out);
+    for r in &run.results {
+        let _ = writeln!(out, "[{:<7}] {:<22} {}", status_label(r.status), r.action, r.detail);
+        if preview {
+            for c in r
+                .changes
+                .iter()
+                .filter(|c| c.bytes.unwrap_or(0) > 0 || !c.what.starts_with("delete 0"))
+            {
+                let size = c.bytes.map(format_bytes).unwrap_or_default();
+                let _ = writeln!(out, "            {:>10}  {}  ({})", size, c.target, c.what);
+            }
+        }
+        if r.restart_required {
+            let _ = writeln!(out, "            restart Windows to finish this");
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\n{} {}",
+        if preview { "Would free" } else { "Freed" },
+        format_bytes(run.total_bytes)
+    );
     out
 }

@@ -102,3 +102,87 @@ fn health_elsewhere_fails_clearly() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("only available on Windows"));
 }
+
+/// A fake LOCALAPPDATA with an npm cache, for the child process only.
+fn fake_local(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("pctools-cli-local-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cache = dir.join("npm-cache").join("_cacache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join("a"), vec![1u8; 4096]).unwrap();
+    std::fs::write(cache.join("b"), vec![1u8; 4096]).unwrap();
+    dir
+}
+
+#[test]
+fn clean_preview_then_apply() {
+    let local = fake_local("apply");
+    let preview = cli()
+        .args(["clean", "dev-caches", "--preview", "--json"])
+        .env("LOCALAPPDATA", &local)
+        .output()
+        .unwrap();
+    assert_eq!(preview.status.code(), Some(0), "{}", String::from_utf8_lossy(&preview.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    assert_eq!(json["mode"], "Preview");
+    assert_eq!(json["total_bytes"], 8192);
+    assert!(local.join("npm-cache/_cacache/a").exists(), "preview deleted something");
+
+    let run = cli()
+        .args(["clean", "dev-caches", "--json"])
+        .env("LOCALAPPDATA", &local)
+        .output()
+        .unwrap();
+    assert_eq!(run.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(json["total_bytes"], 8192);
+    assert!(!local.join("npm-cache/_cacache/a").exists());
+    assert!(local.join("npm-cache").exists(), "the cache folder itself stays");
+
+    let again = cli()
+        .args(["clean", "dev-caches", "--json"])
+        .env("LOCALAPPDATA", &local)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(json["results"][0]["status"], "Skipped");
+    std::fs::remove_dir_all(local).unwrap();
+}
+
+#[test]
+fn clean_needs_names_and_rejects_unknown_ones() {
+    let out = cli().arg("clean").output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let out = cli().args(["clean", "tmep"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown action 'tmep'"));
+    let out = cli().args(["--profile", "Nope"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Quick"));
+}
+
+#[test]
+fn clean_list_shows_every_action() {
+    let out = cli().args(["clean", "--list", "--json"]).output().unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 16);
+    let prefetch = list.iter().find(|a| a["id"] == "prefetch").unwrap();
+    assert_eq!(prefetch["by_name_only"], true);
+    assert!(prefetch["in_profiles"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn profile_preview_runs_every_action_and_deletes_nothing() {
+    let local = fake_local("profile");
+    let out = cli()
+        .args(["--profile", "Storage", "--preview", "--json"])
+        .env("LOCALAPPDATA", &local)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json["results"].as_array().unwrap().len(), 9);
+    assert!(json["results"].as_array().unwrap().iter().all(|r| r["mode"] == "Preview"));
+    assert!(local.join("npm-cache/_cacache/a").exists());
+    std::fs::remove_dir_all(local).unwrap();
+}
