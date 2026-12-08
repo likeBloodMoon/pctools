@@ -342,3 +342,13 @@ fn schedule_preview_describes_and_checks() {
         assert_eq!(cli().args(&args).output().unwrap().status.code(), Some(2), "{bad:?}");
     }
 }
+
+#[test]
+fn apps_by_listed_id_only() {
+    let out = cli().args(["apps", "remove", "notepad", "--preview"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not on the list"));
+    let out = cli().args(["apps", "removed"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("has not removed any apps"));
+}

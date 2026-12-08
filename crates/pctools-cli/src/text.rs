@@ -507,3 +507,74 @@ pub fn schedules(tasks: &[pctools_core::profiles::ScheduledTask]) -> String {
     }
     out
 }
+
+pub fn updates(s: &pctools_core::software::updates::UpdateStatus) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", s.summary());
+    if let Some(t) = s.last_installed {
+        let _ = writeln!(out, "Last installed: {}", t.format("%Y-%m-%d %H:%M"));
+    }
+    if let Some(p) = &s.paused_until {
+        let _ = writeln!(out, "Paused in Settings until {p}.");
+    }
+    for u in &s.pending {
+        let mut tags = Vec::new();
+        if u.optional {
+            tags.push("optional".to_string());
+        }
+        if !u.severity.is_empty() {
+            tags.push(u.severity.clone());
+        }
+        if u.may_restart {
+            tags.push("may restart".into());
+        }
+        let _ = writeln!(
+            out,
+            "\n{}\n    {}  {}  {}",
+            u.title,
+            u.kb.join(" "),
+            format_bytes(u.size),
+            tags.join(", ")
+        );
+    }
+    out
+}
+
+pub fn app_updates(list: &[pctools_core::software::winget::AppUpgrade]) -> String {
+    if list.is_empty() {
+        return "Every app winget knows is up to date.\n".into();
+    }
+    let mut out = String::new();
+    for a in list {
+        let _ = writeln!(out, "{:<40} {:<38} {} -> {}", a.name, a.id, a.version, a.available);
+    }
+    out
+}
+
+pub fn removable_apps(list: &[pctools_core::software::apps::InstalledApp]) -> String {
+    if list.is_empty() {
+        return "None of the removable built-in apps is installed for you.\n".into();
+    }
+    let mut out = String::new();
+    for a in list {
+        let _ = writeln!(out, "{:<16} {}\n                 {}", a.id, a.title, a.what);
+    }
+    out
+}
+
+pub fn removed_apps(r: &pctools_core::software::apps::RemovedApps) -> String {
+    if r.0.is_empty() {
+        return "PC Tools has not removed any apps.\n".into();
+    }
+    let mut out = String::new();
+    for (id, a) in &r.0 {
+        let _ = writeln!(
+            out,
+            "{id:<16} {} (removed {})\n                 {}",
+            a.title,
+            a.removed,
+            pctools_core::software::apps::store_link(&a.family)
+        );
+    }
+    out
+}

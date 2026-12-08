@@ -86,6 +86,16 @@ enum Command {
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u32).range(1..=90))]
         days: u32,
     },
+    /// Windows Update: what is waiting, and installing it.
+    Updates {
+        #[command(subcommand)]
+        what: Option<UpdateCommand>,
+    },
+    /// App updates with winget, and removing built-in apps.
+    Apps {
+        #[command(subcommand)]
+        what: AppCommand,
+    },
     /// Your own profiles: list, save, delete.
     Profiles {
         #[command(subcommand)]
@@ -173,6 +183,32 @@ enum TweakCommand {
     On { ids: Vec<String> },
     /// Turn tweaks off: back to what was there before PC Tools turned them on.
     Off { ids: Vec<String> },
+}
+
+#[derive(Subcommand)]
+enum UpdateCommand {
+    /// Waiting and optional updates, the last install, a pending restart.
+    List,
+    /// Install waiting updates: all that aren't optional, or these KBs.
+    Install { kbs: Vec<String> },
+}
+
+#[derive(Subcommand)]
+enum AppCommand {
+    /// Apps with a newer version, from winget.
+    Updates,
+    /// Update apps by winget id, or all of them with --all.
+    Upgrade {
+        ids: Vec<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Built-in apps on the allowlist that are installed for you.
+    Removable,
+    /// Remove built-in apps by id (see `apps removable`), for your account.
+    Remove { ids: Vec<String> },
+    /// Apps PC Tools removed, with the Store page to get each back.
+    Removed,
 }
 
 #[derive(Subcommand)]
@@ -343,6 +379,8 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             }
             Ok(exit::SUCCESS)
         }
+        Command::Updates { what } => updates_command(cli, logger, what.as_ref().unwrap_or(&UpdateCommand::List)),
+        Command::Apps { what } => apps_command(cli, logger, what),
         Command::Profiles { what } => profiles_command(cli, what.as_ref().unwrap_or(&ProfileCommand::List)),
         Command::Schedule { what } => schedule_command(cli, logger, what.as_ref().unwrap_or(&ScheduleCommand::List)),
         Command::Storage {
@@ -708,6 +746,129 @@ fn progress_lines(ctx: &ActionContext, done: &std::sync::atomic::AtomicBool) {
             last = now;
         }
     }
+}
+
+fn updates_command(cli: &Cli, logger: &Logger, what: &UpdateCommand) -> Result<i32> {
+    eprintln!("Asking Windows Update… (this can take a minute)");
+    let status = pctools_win::updates::status().map_err(anyhow::Error::msg)?;
+    match what {
+        UpdateCommand::List => {
+            emit(cli, &status, text::updates)?;
+            Ok(exit::SUCCESS)
+        }
+        UpdateCommand::Install { kbs } => {
+            let chosen: Vec<_> = status
+                .pending
+                .iter()
+                .filter(|u| {
+                    if kbs.is_empty() {
+                        !u.optional
+                    } else {
+                        u.kb.iter().any(|k| {
+                            kbs.iter()
+                                .any(|x| x.eq_ignore_ascii_case(k) || format!("KB{x}").eq_ignore_ascii_case(k))
+                        })
+                    }
+                })
+                .cloned()
+                .collect();
+            let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
+            let r = pctools_win::updates::install(&chosen, mode, pctools_win::is_elevated(), &|s| {
+                if !cli.quiet {
+                    eprintln!("{s}…");
+                }
+            });
+            logger.info(format!("windows-update {:?}: {}", r.status, r.detail));
+            finish(cli, vec![r])
+        }
+    }
+}
+
+fn apps_command(cli: &Cli, logger: &Logger, what: &AppCommand) -> Result<i32> {
+    use pctools_core::software::apps::{self, RemovedApps};
+    let fail = anyhow::Error::msg;
+    let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
+    match what {
+        AppCommand::Updates => {
+            let list = pctools_win::winget::upgrades().map_err(fail)?;
+            emit(cli, &list, |l: &Vec<_>| text::app_updates(l))?;
+            Ok(exit::SUCCESS)
+        }
+        AppCommand::Upgrade { ids, all } => {
+            let list = pctools_win::winget::upgrades().map_err(fail)?;
+            if !all && ids.is_empty() {
+                anyhow::bail!("name apps by winget id (see 'pctools-cli apps updates'), or use --all");
+            }
+            for id in ids {
+                if !list.iter().any(|a| a.id.eq_ignore_ascii_case(id)) {
+                    anyhow::bail!("'{id}' has no update waiting (see 'pctools-cli apps updates')");
+                }
+            }
+            let chosen: Vec<_> = list
+                .iter()
+                .filter(|a| *all || ids.iter().any(|i| i.eq_ignore_ascii_case(&a.id)))
+                .collect();
+            let mut results = Vec::new();
+            for (i, a) in chosen.iter().enumerate() {
+                if !cli.quiet && !cli.json && mode == Mode::Apply {
+                    eprintln!("[{}/{}] {}…", i + 1, chosen.len(), a.name);
+                }
+                let r = pctools_win::winget::upgrade(a, mode, &|| false);
+                logger.info(format!("winget {} {:?}: {}", a.id, r.status, r.detail));
+                results.push(r);
+            }
+            finish(cli, results)
+        }
+        AppCommand::Removable => {
+            let list = pctools_win::apps::installed().map_err(fail)?;
+            emit(cli, &list, |l: &Vec<_>| text::removable_apps(l))?;
+            Ok(exit::SUCCESS)
+        }
+        AppCommand::Remove { ids } => {
+            if ids.is_empty() {
+                anyhow::bail!("name apps by id (see 'pctools-cli apps removable')");
+            }
+            for id in ids {
+                if apps::find(id).is_none() {
+                    let known: Vec<_> = apps::REMOVABLE.iter().map(|a| a.id).collect();
+                    anyhow::bail!("'{id}' is not on the list of removable apps: {}", known.join(", "));
+                }
+            }
+            let installed = pctools_win::apps::installed().map_err(fail)?;
+            let path = RemovedApps::default_path();
+            let mut removed = RemovedApps::load(&path);
+            let mut results = Vec::new();
+            for id in ids {
+                let r = match installed.iter().find(|a| a.id.eq_ignore_ascii_case(id)) {
+                    Some(app) => pctools_win::apps::remove(app, mode, &mut removed),
+                    None => ActionResult::simple(id, mode, pctools_core::action::Status::Skipped, "Not installed for you."),
+                };
+                logger.info(format!("app {} {:?}: {}", r.action, r.status, r.detail));
+                results.push(r);
+            }
+            if mode == Mode::Apply {
+                removed.save(&path)?;
+            }
+            finish(cli, results)
+        }
+        AppCommand::Removed => {
+            let removed = RemovedApps::load(&RemovedApps::default_path());
+            emit(cli, &removed, text::removed_apps)?;
+            Ok(exit::SUCCESS)
+        }
+    }
+}
+
+/// Prints results the way `clean` does and returns the exit code.
+fn finish(cli: &Cli, results: Vec<ActionResult>) -> Result<i32> {
+    let run = CleanRun {
+        mode: if cli.preview { Mode::Preview } else { Mode::Apply },
+        elevated: pctools_win::is_elevated(),
+        total_bytes: 0,
+        results,
+    };
+    emit(cli, &run, text::clean)?;
+    Ok(exit::from_results(&run.results))
 }
 
 /// A built-in profile's actions, or one of yours.

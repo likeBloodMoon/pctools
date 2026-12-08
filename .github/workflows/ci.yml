@@ -69,6 +69,18 @@ jobs:
           .\target\release\pctools-cli.exe --profile Repair --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           .\target\release\pctools-cli.exe repair --points
+          .\target\release\pctools-cli.exe report $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe schedule list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe apps removable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sw.Restart()
+          .\target\release\pctools-cli.exe apps updates
+          "apps updates exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
+          $sw.Restart()
+          .\target\release\pctools-cli.exe updates
+          "updates exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
           exit 0
 
       - uses: actions/upload-artifact@v5
