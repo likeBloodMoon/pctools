@@ -565,3 +565,23 @@ pub mod repair {
         }
     }
 }
+
+pub fn schedules() -> Vec<pctools_core::profiles::ScheduledTask> {
+    use pctools_core::profiles::ScheduledTask;
+    vec![
+        ScheduledTask {
+            profile: "Quick".into(),
+            next_run: "13/12/2026 10:00".into(),
+            last_run: "06/12/2026 10:00".into(),
+            last_result: Some(0),
+            command: String::new(),
+        },
+        ScheduledTask {
+            profile: "Health".into(),
+            next_run: "01/01/2027 09:00".into(),
+            last_run: "01/12/2026 09:00".into(),
+            last_result: Some(1),
+            command: String::new(),
+        },
+    ]
+}

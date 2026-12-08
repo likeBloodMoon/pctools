@@ -480,3 +480,30 @@ pub fn restore_points(points: &[pctools_core::model::RestorePoint]) -> String {
     }
     out
 }
+
+pub fn profiles(rows: &[crate::ProfileRow]) -> String {
+    let mut out = String::new();
+    for r in rows {
+        let kind = if r.built_in { "" } else { "  (yours)" };
+        let _ = writeln!(out, "{}{kind}\n    {}", r.name, r.actions.join(", "));
+    }
+    out
+}
+
+pub fn schedules(tasks: &[pctools_core::profiles::ScheduledTask]) -> String {
+    if tasks.is_empty() {
+        return "Nothing is scheduled. Add one with: pctools-cli schedule add Quick --every weekly --day sun --at 10:00\n".into();
+    }
+    let mut out = String::new();
+    for t in tasks {
+        let _ = writeln!(
+            out,
+            "{}\n    next run: {}\n    last run: {} {}",
+            t.profile,
+            t.next_run,
+            t.last_run,
+            t.last_outcome()
+        );
+    }
+    out
+}

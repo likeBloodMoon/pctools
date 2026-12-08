@@ -15,6 +15,7 @@ pub mod log;
 pub mod model;
 pub mod net;
 pub mod probe;
+pub mod profiles;
 pub mod report;
 pub mod runner;
 pub mod services;
@@ -22,6 +23,15 @@ pub mod tweaks;
 pub mod usage;
 
 pub use format::format_bytes;
+
+/// Where PC Tools keeps its backups, profiles and logs:
+/// `%LOCALAPPDATA%\PCTools`.
+pub fn data_dir() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("PCTools")
+}
 
 /// The version string shown in the window title, the CLI and reports.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

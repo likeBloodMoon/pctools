@@ -285,7 +285,12 @@ impl PcToolsApp {
                             .color(pal.good),
                     );
                 });
-            } else if self.maintenance.job.is_running() || self.network.busy() || self.tweaks.busy() || self.repair.busy() {
+            } else if self.maintenance.job.is_running()
+                || self.maintenance.schedules.busy()
+                || self.network.busy()
+                || self.tweaks.busy()
+                || self.repair.busy()
+            {
                 // Restarting now would leave a paused service or Explorer stopped.
                 ui.horizontal(|ui| {
                     ui.add_space(12.0);
@@ -316,6 +321,7 @@ impl eframe::App for PcToolsApp {
             || self.network.busy()
             || self.tweaks.busy()
             || self.repair.busy()
+            || self.maintenance.schedules.busy()
         {
             // Keep spinners and counters moving.
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));

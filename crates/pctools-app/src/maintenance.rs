@@ -14,6 +14,7 @@ use egui_phosphor::regular as icon;
 use pctools_core::action::{Action, ActionContext, ActionResult, Mode, Risk, Status};
 use pctools_core::format::format_bytes;
 use pctools_core::log::Logger;
+use pctools_core::profiles::OwnProfiles;
 use pctools_core::runner::{self, PROFILES};
 
 use crate::job::Job;
@@ -42,6 +43,11 @@ pub struct Maintenance {
     pub accept_irreversible: bool,
     /// What the last real run freed this session, for the dashboard.
     pub last_freed: Option<u64>,
+    pub own: OwnProfiles,
+    /// The name typed for "Save as profile", and what came of it.
+    new_name: String,
+    save_error: Option<String>,
+    pub schedules: crate::schedules::Schedules,
 }
 
 impl Maintenance {
@@ -54,6 +60,10 @@ impl Maintenance {
             current: Arc::new(Mutex::new(String::new())),
             accept_irreversible: false,
             last_freed: None,
+            own: OwnProfiles::load(&OwnProfiles::default_path()),
+            new_name: String::new(),
+            save_error: None,
+            schedules: crate::schedules::Schedules::new(),
         };
         m.select_profile("Quick");
         m
@@ -62,6 +72,27 @@ impl Maintenance {
     fn select_profile(&mut self, name: &str) {
         if let Some(p) = runner::profile(name) {
             self.selected = p.actions.iter().copied().collect();
+        } else if let Some(p) = self.own.find(name) {
+            let ids: Vec<&'static str> = self
+                .registry
+                .iter()
+                .map(|a| a.id())
+                .filter(|id| p.actions.iter().any(|x| x == id))
+                .collect();
+            self.selected = ids.into_iter().collect();
+        }
+    }
+
+    /// Saves the ticked actions under the typed name.
+    fn save_profile(&mut self) {
+        let ids: Vec<&str> = self.selected.iter().copied().collect();
+        let path = OwnProfiles::default_path();
+        let result = runner::select(&self.registry, &ids, true)
+            .and_then(|chosen| self.own.put(&self.new_name, chosen.iter().map(|a| a.id().to_string()).collect()))
+            .and_then(|_| self.own.save(&path));
+        self.save_error = result.err().map(|e| format!("{e}"));
+        if self.save_error.is_none() {
+            self.new_name.clear();
         }
     }
 
@@ -167,10 +198,8 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         ui.label(RichText::new("Start from a profile").color(pal.text2));
         // The Repair profile lives on the Repair page.
         let registry = Arc::clone(&m.registry);
-        for profile in PROFILES
-            .iter()
-            .filter(|p| p.actions.iter().all(|id| registry.iter().any(|a| a.id() == *id)))
-        {
+        let fits = |ids: &[&str]| ids.iter().all(|id| registry.iter().any(|a| a.id() == *id));
+        for profile in PROFILES.iter().filter(|p| fits(p.actions)) {
             if ui::button_enabled(ui, !running, "", profile.name)
                 .on_hover_text(profile.description)
                 .clicked()
@@ -178,8 +207,41 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                 m.select_profile(profile.name);
             }
         }
+        let mut delete = None;
+        for profile in m.own.profiles.clone() {
+            let ids: Vec<&str> = profile.actions.iter().map(String::as_str).collect();
+            if !fits(&ids) {
+                continue;
+            }
+            let r = ui::button_enabled(ui, !running, icon::USER, &profile.name)
+                .on_hover_text(format!("Yours: {}. Right-click to delete.", profile.actions.join(", ")));
+            if r.clicked() {
+                m.select_profile(&profile.name);
+            }
+            r.context_menu(|ui| {
+                if ui.button("Delete this profile").clicked() {
+                    delete = Some(profile.name.clone());
+                }
+            });
+        }
+        if let Some(name) = delete {
+            m.own.remove(&name);
+            if let Err(e) = m.own.save(&OwnProfiles::default_path()) {
+                m.save_error = Some(e.to_string());
+            }
+        }
         if ui::button_enabled(ui, !running, icon::X, "Clear").clicked() {
             m.selected.clear();
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut m.new_name).hint_text("Name").desired_width(160.0));
+        let ok = !m.new_name.trim().is_empty() && !m.selected.is_empty();
+        if ui::button_enabled(ui, ok && !running, icon::FLOPPY_DISK, "Save ticked as a profile").clicked() {
+            m.save_profile();
+        }
+        if let Some(e) = &m.save_error {
+            ui.label(RichText::new(e).color(p().bad));
         }
     });
 
@@ -350,6 +412,9 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             });
         }
     });
+
+    ui.add_space(16.0);
+    crate::schedules::section(&mut m.schedules, ui, is_admin, logger, &m.own);
 
     // React to a finished real run exactly once.
     if let Some(done) = m.job.done_mut().filter(|o| o.mode == Mode::Apply && !o.reported) {

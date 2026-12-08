@@ -204,11 +204,7 @@ pub struct ServiceBackups(pub BTreeMap<String, StartType>);
 
 impl ServiceBackups {
     pub fn default_path() -> PathBuf {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("PCTools")
-            .join("services-backup.json")
+        crate::data_dir().join("services-backup.json")
     }
 
     pub fn load(path: &Path) -> Self {

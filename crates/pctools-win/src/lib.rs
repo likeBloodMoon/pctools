@@ -11,6 +11,7 @@ pub mod dism;
 pub mod netsettings;
 pub mod process;
 pub mod repair;
+pub mod schedule;
 pub mod servicectl;
 
 #[cfg(windows)]

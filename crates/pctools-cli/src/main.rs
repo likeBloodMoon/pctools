@@ -17,6 +17,7 @@ use pctools_core::health::{ReportOptions, build_report};
 use pctools_core::log::Logger;
 use pctools_core::net::{self, NetProbe};
 use pctools_core::probe::SystemProbe;
+use pctools_core::profiles::{Every, OwnProfiles, Schedule};
 use pctools_core::runner;
 use pctools_core::services;
 use pctools_core::tweaks::{self, catalogue::TWEAKS};
@@ -39,7 +40,8 @@ struct Cli {
     #[arg(long, short, global = true)]
     quiet: bool,
 
-    /// Run a profile: Health (read-only), Quick, Storage or Repair.
+    /// Run a profile: Health (read-only), Quick, Storage, Repair or one of
+    /// your own (see `profiles`).
     #[arg(long, value_name = "NAME")]
     profile: Option<String>,
 
@@ -83,6 +85,16 @@ enum Command {
         format: Option<String>,
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u32).range(1..=90))]
         days: u32,
+    },
+    /// Your own profiles: list, save, delete.
+    Profiles {
+        #[command(subcommand)]
+        what: Option<ProfileCommand>,
+    },
+    /// Run profiles on a schedule with Windows Task Scheduler.
+    Schedule {
+        #[command(subcommand)]
+        what: Option<ScheduleCommand>,
     },
     /// Free space per drive, and where the space went.
     Storage {
@@ -161,6 +173,47 @@ enum TweakCommand {
     On { ids: Vec<String> },
     /// Turn tweaks off: back to what was there before PC Tools turned them on.
     Off { ids: Vec<String> },
+}
+
+#[derive(Subcommand)]
+enum ProfileCommand {
+    /// The built-in profiles and yours.
+    List,
+    /// Save a profile of your own from action ids (see `clean --list` and
+    /// `repair --list`). Saving under an existing name replaces it.
+    Save {
+        name: String,
+        ids: Vec<String>,
+    },
+    Delete {
+        name: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum ScheduleCommand {
+    /// PC Tools' scheduled tasks, with their next and last run.
+    List,
+    /// Run a profile on a schedule, or save a health report with `Health`.
+    Add {
+        profile: String,
+        /// daily, weekly or monthly.
+        #[arg(long, default_value = "weekly")]
+        every: String,
+        /// The weekday for weekly (sun, mon...), or 1 to 28 for monthly.
+        #[arg(long, default_value = "sun")]
+        day: String,
+        /// The time of day, 24-hour.
+        #[arg(long, default_value = "10:00")]
+        at: String,
+    },
+    Remove {
+        profile: String,
+    },
+    /// Start a scheduled task now.
+    Run {
+        profile: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -245,11 +298,9 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
     if let Some(name) = &cli.profile
         && !name.eq_ignore_ascii_case("health")
     {
-        let Some(profile) = runner::profile(name) else {
-            let names: Vec<_> = runner::PROFILES.iter().map(|p| p.name).collect();
-            anyhow::bail!("unknown profile '{name}'. Profiles: Health, {}", names.join(", "));
-        };
-        return clean(cli, logger, profile.actions, true);
+        let actions = profile_actions(name)?;
+        let ids: Vec<&str> = actions.iter().map(String::as_str).collect();
+        return clean(cli, logger, &ids, true);
     }
 
     let probe = WindowsProbe;
@@ -292,6 +343,8 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             }
             Ok(exit::SUCCESS)
         }
+        Command::Profiles { what } => profiles_command(cli, what.as_ref().unwrap_or(&ProfileCommand::List)),
+        Command::Schedule { what } => schedule_command(cli, logger, what.as_ref().unwrap_or(&ScheduleCommand::List)),
         Command::Storage {
             path,
             top,
@@ -655,6 +708,128 @@ fn progress_lines(ctx: &ActionContext, done: &std::sync::atomic::AtomicBool) {
             last = now;
         }
     }
+}
+
+/// A built-in profile's actions, or one of yours.
+fn profile_actions(name: &str) -> Result<Vec<String>> {
+    if let Some(p) = runner::profile(name) {
+        return Ok(p.actions.iter().map(|s| s.to_string()).collect());
+    }
+    let own = OwnProfiles::load(&OwnProfiles::default_path());
+    match own.find(name) {
+        Some(p) => Ok(p.actions.clone()),
+        None => {
+            let mut names: Vec<String> = runner::PROFILES.iter().map(|p| p.name.to_string()).collect();
+            names.extend(own.profiles.iter().map(|p| p.name.clone()));
+            anyhow::bail!("unknown profile '{name}'. Profiles: Health, {}", names.join(", "))
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct ProfileRow {
+    pub name: String,
+    pub built_in: bool,
+    pub actions: Vec<String>,
+}
+
+fn profiles_command(cli: &Cli, what: &ProfileCommand) -> Result<i32> {
+    let path = OwnProfiles::default_path();
+    let mut own = OwnProfiles::load(&path);
+    match what {
+        ProfileCommand::List => {
+            let mut rows: Vec<ProfileRow> = runner::PROFILES
+                .iter()
+                .map(|p| ProfileRow {
+                    name: p.name.into(),
+                    built_in: true,
+                    actions: p.actions.iter().map(|s| s.to_string()).collect(),
+                })
+                .collect();
+            rows.extend(own.profiles.iter().map(|p| ProfileRow {
+                name: p.name.clone(),
+                built_in: false,
+                actions: p.actions.clone(),
+            }));
+            emit(cli, &rows, |r: &Vec<_>| text::profiles(r))?;
+        }
+        ProfileCommand::Save { name, ids } => {
+            let registry = pctools_win::all_actions();
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            // Same check as running it: known ids, nothing by-name-only.
+            let chosen = runner::select(&registry, &ids, true)?;
+            own.put(name, chosen.iter().map(|a| a.id().to_string()).collect())?;
+            own.save(&path)?;
+            if !cli.quiet {
+                println!("Saved profile '{}' ({}).", name.trim(), ids.join(", "));
+            }
+        }
+        ProfileCommand::Delete { name } => {
+            if !own.remove(name) {
+                anyhow::bail!("no profile of yours is called '{name}'");
+            }
+            own.save(&path)?;
+            if !cli.quiet {
+                println!("Deleted profile '{name}'.");
+            }
+        }
+    }
+    Ok(exit::SUCCESS)
+}
+
+fn schedule_command(cli: &Cli, logger: &Logger, what: &ScheduleCommand) -> Result<i32> {
+    use pctools_win::schedule;
+    let fail = anyhow::Error::msg;
+    match what {
+        ScheduleCommand::List => {
+            let tasks = schedule::list().map_err(fail)?;
+            emit(cli, &tasks, |t: &Vec<_>| text::schedules(t))?;
+        }
+        ScheduleCommand::Add { profile, every, day, at } => {
+            let profile = if profile.eq_ignore_ascii_case("health") {
+                "Health".to_string()
+            } else {
+                // Checks it exists, and takes the name as it was saved.
+                profile_actions(profile)?;
+                runner::profile(profile)
+                    .map(|p| p.name.to_string())
+                    .or_else(|| {
+                        OwnProfiles::load(&OwnProfiles::default_path())
+                            .find(profile)
+                            .map(|p| p.name.clone())
+                    })
+                    .unwrap_or_else(|| profile.clone())
+            };
+            let at = pctools_core::profiles::parse_time(at)?;
+            let s = Schedule {
+                profile,
+                every: Every::parse(every, day)?,
+                at,
+                elevated: pctools_win::is_elevated(),
+            };
+            let rights = if s.elevated {
+                "with administrator rights"
+            } else {
+                "without administrator rights, so system-wide parts are skipped"
+            };
+            if cli.preview {
+                println!("Would schedule: {}, {rights}.", s.describe());
+                return Ok(exit::SUCCESS);
+            }
+            let reports = pctools_win::documents_dir().unwrap_or_default().join("PC Tools");
+            schedule::create(&s, &schedule::cli_path().map_err(fail)?, &reports).map_err(fail)?;
+            logger.info(format!("Scheduled: {}", s.describe()));
+            if !cli.quiet {
+                println!("Scheduled: {}, {rights}.", s.describe());
+            }
+        }
+        ScheduleCommand::Remove { profile } => {
+            schedule::remove(profile).map_err(fail)?;
+            logger.info(format!("Schedule removed: {profile}"));
+        }
+        ScheduleCommand::Run { profile } => schedule::run_now(profile).map_err(fail)?,
+    }
+    Ok(exit::SUCCESS)
 }
 
 /// `path` as given, or a dated file inside it (or in the current folder).

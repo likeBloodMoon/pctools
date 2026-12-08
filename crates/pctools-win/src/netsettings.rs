@@ -83,11 +83,7 @@ pub fn registry() -> Vec<Box<dyn Action>> {
 }
 
 fn backup_path() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("PCTools")
-        .join("dns-backup.json")
+    pctools_core::data_dir().join("dns-backup.json")
 }
 
 fn load_backups() -> BTreeMap<String, DnsConfig> {

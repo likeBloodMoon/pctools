@@ -10,6 +10,7 @@ mod maintenance;
 mod network;
 mod pages;
 mod repair;
+mod schedules;
 mod theme;
 mod tweaks;
 mod ui;

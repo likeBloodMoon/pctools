@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 pub struct ProcessOutput {
     /// `None` if it was killed for running past the timeout.
     pub code: Option<i32>,
+    /// Standard output, with anything written to standard error mixed in
+    /// where it arrived, so error messages are not lost.
     pub stdout: String,
     pub timed_out: bool,
 }
@@ -58,7 +60,11 @@ pub fn run_streaming(
     cancelled: &dyn Fn() -> bool,
 ) -> Result<ProcessOutput, String> {
     let mut command = Command::new(windows_tool(program));
-    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -67,20 +73,20 @@ pub fn run_streaming(
     }
     let mut child = command.spawn().map_err(|e| format!("could not start {program}: {e}"))?;
 
-    // Read stdout on a thread so a chatty tool cannot fill the pipe and stall.
+    // Read both pipes on threads so a chatty tool cannot fill one and stall.
     let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
-    let mut stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut buf = [0u8; 4096];
-        while let Some(out) = stdout.as_mut() {
-            match out.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    let _ = tx.send(buf[..n].to_vec());
-                }
+    let pipe = |mut from: Box<dyn Read + Send>, tx: std::sync::mpsc::Sender<Vec<u8>>| {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                let _ = tx.send(buf[..n].to_vec());
             }
-        }
-    });
+        })
+    };
+    let readers = [
+        child.stdout.take().map(|o| pipe(Box::new(o), tx.clone())),
+        child.stderr.take().map(|e| pipe(Box::new(e), tx)),
+    ];
 
     let started = Instant::now();
     let mut bytes = Vec::new();
@@ -110,7 +116,7 @@ pub fn run_streaming(
     while let Ok(chunk) = rx.recv_timeout(drain_until.saturating_duration_since(Instant::now())) {
         bytes.extend_from_slice(&chunk);
     }
-    drop(reader);
+    drop(readers);
     let stdout = decode(&bytes);
     on_output(&stdout);
     Ok(ProcessOutput { code, stdout, timed_out })

@@ -228,11 +228,7 @@ pub struct Backups(pub BTreeMap<String, Vec<Saved>>);
 
 impl Backups {
     pub fn default_path() -> PathBuf {
-        std::env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("PCTools")
-            .join("tweaks-backup.json")
+        crate::data_dir().join("tweaks-backup.json")
     }
 
     pub fn load(path: &Path) -> Self {

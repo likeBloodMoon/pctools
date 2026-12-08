@@ -286,3 +286,59 @@ fn report_writes_each_format() {
     let out = cli().args(["report", dir.join("x.pdf").to_str().unwrap()]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn own_profiles_save_run_and_delete() {
+    let local = fake_local("own");
+    let run = |args: &[&str]| cli_in(&local).args(args).output().unwrap();
+    let out = run(&["profiles", "save", "My clean", "temp", "dev-caches"]);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    // By-name-only actions never go in a profile, and built-in names are taken.
+    assert_eq!(run(&["profiles", "save", "Bad", "temp", "prefetch"]).status.code(), Some(2));
+    assert_eq!(run(&["profiles", "save", "quick", "temp"]).status.code(), Some(2));
+    assert_eq!(run(&["profiles", "save", "Typo", "tmep"]).status.code(), Some(2));
+
+    let list: serde_json::Value = serde_json::from_slice(&run(&["profiles", "--json"]).stdout).unwrap();
+    let mine = list.as_array().unwrap().iter().find(|p| p["name"] == "My clean").unwrap();
+    assert_eq!(mine["built_in"], false);
+    assert_eq!(mine["actions"], serde_json::json!(["temp", "dev-caches"]));
+
+    let out = run(&["--profile", "my clean", "--preview", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json["results"].as_array().unwrap().len(), 2);
+    assert!(local.join("Local/npm-cache/_cacache/a").exists(), "a preview deletes nothing");
+
+    assert_eq!(run(&["profiles", "delete", "My clean"]).status.code(), Some(0));
+    assert_eq!(run(&["--profile", "My clean", "--preview"]).status.code(), Some(2));
+}
+
+#[test]
+fn schedule_preview_describes_and_checks() {
+    let out = cli()
+        .args([
+            "schedule",
+            "add",
+            "Quick",
+            "--every",
+            "monthly",
+            "--day",
+            "3",
+            "--at",
+            "21:15",
+            "--preview",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Run Quick on day 3 of every month at 21:15"));
+    for bad in [
+        &["Nope"][..],
+        &["Quick", "--at", "25:00"],
+        &["Quick", "--every", "weekly", "--day", "x"],
+    ] {
+        let mut args = vec!["schedule", "add"];
+        args.extend_from_slice(bad);
+        args.push("--preview");
+        assert_eq!(cli().args(&args).output().unwrap().status.code(), Some(2), "{bad:?}");
+    }
+}
