@@ -263,7 +263,7 @@ pub fn registry() -> Vec<Box<dyn Action>> {
         r(
             "disk-check",
             "Check the system drive",
-            "CHKDSK /scan: looks for file system errors while Windows keeps running. A few minutes.",
+            "CHKDSK /scan: looks for file system errors while Windows keeps running. Usually 2 to 10 minutes.",
             Kind::DiskCheck,
             Risk::Low,
             min(60),

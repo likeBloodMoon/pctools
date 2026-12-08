@@ -272,9 +272,19 @@ pub fn start_service(name: &str) -> Result<(), String> {
 // ----------------------------------------------------- restore points ---
 
 pub fn restore_points() -> Result<Vec<pctools_core::model::RestorePoint>, String> {
-    super::restore::restore_points().map_err(|e| format!("{e:#}"))
+    super::restore::restore_points().map_err(restore_error)
 }
 
 pub fn create_restore_point(description: &str) -> Result<pctools_core::model::RestorePoint, String> {
-    super::restore::create_restore_point(description).map_err(|e| format!("{e:#}"))
+    super::restore::create_restore_point(description).map_err(restore_error)
+}
+
+/// WMI's "invalid class" means this Windows has no System Restore at all.
+fn restore_error(e: anyhow::Error) -> String {
+    let text = format!("{e:#}");
+    if text.contains("0x80041010") {
+        "This edition of Windows has no System Restore (Windows Server, for one)".into()
+    } else {
+        text
+    }
 }
