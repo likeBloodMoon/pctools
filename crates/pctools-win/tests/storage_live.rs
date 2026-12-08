@@ -54,9 +54,16 @@ fn file_table_agrees_with_the_walk() {
             "sizes differ under {}",
             root.display()
         );
-        // The biggest folder is the same folder, with the same path.
-        if let (Some(a), Some(b)) = (table.largest_folders.first(), walk.largest_folders.first()) {
-            assert_eq!(a.path.to_string_lossy().to_lowercase(), b.path.to_string_lossy().to_lowercase());
+        // The walk's biggest folder is among the table's biggest, with the
+        // same path. Not always first: the table also counts folders the
+        // walk can't open, such as System32\config with the registry.
+        if let Some(b) = walk.largest_folders.first() {
+            let name = b.path.to_string_lossy().to_lowercase();
+            assert!(
+                table.largest_folders.iter().take(3).any(|a| a.path.to_string_lossy().to_lowercase() == name),
+                "{name} isn't among the file table's three biggest under {}",
+                root.display()
+            );
         }
         // Every path it names is real (some sit in folders even an admin
         // can't open, which is fine).
