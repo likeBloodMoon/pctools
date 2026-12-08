@@ -479,7 +479,14 @@ pub fn leads(crashes: &[Crash], dumps: &[DumpInfo], third_party: &dyn Fn(&str) -
     if frozen > 0 {
         out.push(Lead {
             confidence: Confidence::Low,
-            title: format!("The PC froze and had to be turned off ({})", crate::format::count(frozen as u64, "time")),
+            title: format!(
+                "The PC froze {} and had to be turned off",
+                match frozen {
+                    1 => "once".to_string(),
+                    2 => "twice".to_string(),
+                    n => format!("{n} times"),
+                }
+            ),
             detail: "A freeze leaves no crash record. Look at the hardware errors and disk health; a graphics or storage driver is the other usual cause.".into(),
         });
     }

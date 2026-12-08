@@ -6,6 +6,7 @@
 mod app;
 mod changes;
 mod demo;
+mod diagnose;
 mod history;
 mod job;
 mod maintenance;

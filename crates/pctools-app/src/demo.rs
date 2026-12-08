@@ -872,3 +872,96 @@ pub fn snapshot_now() -> pctools_core::snapshot::Snapshot {
     s.taken = chrono::Local::now();
     s
 }
+
+/// Crashes and starts for screenshots.
+pub mod diagnose {
+    use chrono::{Duration, Local};
+    use pctools_core::boot::{Boot, BootReport, Slow, SlowKind};
+    use pctools_core::crashes::{self, Confidence, Crash, CrashReport, Kind, Lead};
+
+    pub fn crashes() -> CrashReport {
+        let ago = |h: i64| Some(Local::now() - Duration::hours(h));
+        let blue = |h, code: u32, module: &str| Crash {
+            time: ago(h),
+            kind: Kind::BlueScreen,
+            code: Some(code),
+            subject: String::new(),
+            module: Some(module.into()),
+            detail: crashes::bugcheck(code).1.into(),
+            dump: Some("120526-9171-01.dmp".into()),
+        };
+        let other = |h, kind, subject: &str, module: Option<&str>| Crash {
+            time: ago(h),
+            kind,
+            code: None,
+            subject: subject.into(),
+            module: module.map(Into::into),
+            detail: String::new(),
+            dump: None,
+        };
+        CrashReport {
+            days: 30,
+            crashes: vec![
+                blue(20, 0xD1, "rtwlane.sys"),
+                other(26, Kind::Hardware, "PCI Express Root Port", None),
+                other(50, Kind::AppCrash, "game.exe", Some("nvwgf2umx.dll")),
+                blue(75, 0xD1, "rtwlane.sys"),
+                other(120, Kind::Frozen, "", None),
+                other(150, Kind::AppCrash, "game.exe", Some("nvwgf2umx.dll")),
+                other(160, Kind::AppHang, "explorer.exe", None),
+                blue(300, 0x3B, "rtwlane.sys"),
+            ],
+            dumps: vec![],
+            leads: vec![
+                Lead {
+                    confidence: Confidence::High,
+                    title: "rtwlane.sys appears in 3 of 3 crash dumps".into(),
+                    detail: "rtwlane.sys is not part of Windows. Update it from its maker (or the PC maker's support page); if crashes started after installing it, roll it back.".into(),
+                },
+                Lead {
+                    confidence: Confidence::Low,
+                    title: "The PC froze once and had to be turned off".into(),
+                    detail: "A freeze leaves no crash record. Look at the hardware errors and disk health; a graphics or storage driver is the other usual cause.".into(),
+                },
+            ],
+            stability: Some(4.7),
+            notes: vec![],
+        }
+    }
+
+    pub fn boot() -> BootReport {
+        let start = |d: i64, main: u64, post: u64, degraded| Boot {
+            time: Some(Local::now() - Duration::days(d)),
+            total_ms: main + post,
+            main_path_ms: main,
+            post_boot_ms: post,
+            degraded,
+        };
+        let slow = |kind, name: &str, extra| Slow {
+            time: None,
+            kind,
+            name: name.into(),
+            total_ms: extra + 2000,
+            extra_ms: extra,
+        };
+        BootReport {
+            boots: vec![
+                start(0, 14_200, 38_900, true),
+                start(1, 13_800, 35_100, true),
+                start(2, 14_900, 12_300, false),
+                start(4, 13_100, 33_800, true),
+                start(6, 15_400, 11_200, false),
+                start(8, 14_000, 10_900, false),
+                start(11, 13_600, 9_800, false),
+            ],
+            slow: vec![
+                slow(SlowKind::App, "Vendor Updater", 9_400),
+                slow(SlowKind::App, "Vendor Updater", 8_800),
+                slow(SlowKind::App, "Vendor Updater", 7_900),
+                slow(SlowKind::App, "Cloud Sync", 4_100),
+                slow(SlowKind::Driver, "Realtek Wireless LAN Driver", 1_900),
+            ],
+            notes: vec![],
+        }
+    }
+}

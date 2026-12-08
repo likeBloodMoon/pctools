@@ -23,6 +23,7 @@ pub enum Page {
     Health,
     Maintenance,
     Network,
+    Diagnose,
     Repair,
     Software,
     Tweaks,
@@ -31,11 +32,12 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 10] = [
+    pub const ALL: [Page; 11] = [
         Page::Dashboard,
         Page::Storage,
         Page::Health,
         Page::Maintenance,
+        Page::Diagnose,
         Page::Repair,
         Page::Network,
         Page::Tweaks,
@@ -51,6 +53,7 @@ impl Page {
             Page::Health => "Health",
             Page::Maintenance => "Maintenance",
             Page::Network => "Network",
+            Page::Diagnose => "Diagnose",
             Page::Repair => "Repair",
             Page::Software => "Software",
             Page::Tweaks => "Tweaks",
@@ -66,6 +69,7 @@ impl Page {
             Page::Health => icon::HEARTBEAT,
             Page::Maintenance => icon::BROOM,
             Page::Network => icon::WIFI_HIGH,
+            Page::Diagnose => icon::STETHOSCOPE,
             Page::Repair => icon::WRENCH,
             Page::Software => icon::PACKAGE,
             Page::Tweaks => icon::SLIDERS_HORIZONTAL,
@@ -133,6 +137,7 @@ pub struct PcToolsApp {
     pub repair: crate::repair::RepairPage,
     pub software: crate::software::SoftwarePage,
     pub history: crate::history::HistoryPage,
+    pub diagnose: crate::diagnose::DiagnosePage,
     /// Where the last exported report went, or why it could not be saved.
     pub saved_report: Option<Result<PathBuf, String>>,
     pub status: Option<String>,
@@ -177,6 +182,7 @@ impl PcToolsApp {
             repair: crate::repair::RepairPage::new(),
             software: crate::software::SoftwarePage::new(),
             history: crate::history::HistoryPage::default(),
+            diagnose: crate::diagnose::DiagnosePage::default(),
             saved_report: None,
             status: None,
         };
@@ -386,6 +392,7 @@ impl eframe::App for PcToolsApp {
                                 Page::Dashboard => pages::dashboard(self, ui),
                                 Page::Storage => pages::storage(self, ui),
                                 Page::Health => pages::health(self, ui),
+                                Page::Diagnose => crate::diagnose::page(&mut self.diagnose, ui, self.is_admin),
                                 Page::History => {
                                     let logger = Arc::clone(&self.logger);
                                     crate::history::page(&mut self.history, ui, self.is_admin, &logger);

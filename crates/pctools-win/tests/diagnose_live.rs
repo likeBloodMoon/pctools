@@ -29,7 +29,13 @@ fn crash_report_reads() {
 fn boot_report_reads() {
     let t = Instant::now();
     let r = pctools_win::boot::report(10);
-    println!("boot in {:.1} s: {} starts, {} slow items, notes {:?}", t.elapsed().as_secs_f32(), r.boots.len(), r.slow.len(), r.notes);
+    println!(
+        "boot in {:.1} s: {} starts, {} slow items, notes {:?}",
+        t.elapsed().as_secs_f32(),
+        r.boots.len(),
+        r.slow.len(),
+        r.notes
+    );
     println!("  {}", pctools_core::boot::verdict(&r));
     for b in &r.boots {
         println!("  {:?} {} {} {} {}", b.time, b.total_ms, b.main_path_ms, b.post_boot_ms, b.degraded);

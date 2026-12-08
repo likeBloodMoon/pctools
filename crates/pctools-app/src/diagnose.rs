@@ -1,0 +1,340 @@
+//! The Diagnose page: crashes and starts, from what Windows records.
+
+use eframe::egui::{RichText, Ui};
+use egui_phosphor::regular as icon;
+use egui_plot::{Bar, BarChart, Legend, Plot};
+
+use pctools_core::boot::{BootReport, top_slow, verdict};
+use pctools_core::crashes::{Confidence, CrashReport, Kind, bugcheck, worst_apps};
+
+use crate::demo;
+use crate::job::Job;
+use crate::theme::{self, p};
+use crate::ui::{self, Level};
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Crashes,
+    Boot,
+}
+
+#[derive(Default)]
+pub struct DiagnosePage {
+    tab: Tab,
+    crashes: Job<CrashReport>,
+    boot: Job<BootReport>,
+}
+
+impl DiagnosePage {
+    pub fn busy(&self) -> bool {
+        self.crashes.is_running() || self.boot.is_running()
+    }
+}
+
+pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
+    d.crashes.poll();
+    d.boot.poll();
+    if matches!(d.crashes, Job::Idle) {
+        d.crashes = Job::spawn(ui.ctx(), || {
+            if demo::enabled() {
+                demo::diagnose::crashes()
+            } else {
+                pctools_win::crashes::report(30)
+            }
+        });
+    }
+    if matches!(d.boot, Job::Idle) {
+        d.boot = Job::spawn(ui.ctx(), || {
+            if demo::enabled() {
+                demo::diagnose::boot()
+            } else {
+                pctools_win::boot::report(12)
+            }
+        });
+    }
+    ui::page_header(
+        ui,
+        "Diagnose",
+        "Why this PC crashed, froze or started slowly, from what Windows itself recorded. Read only.",
+    );
+    ui::tabs(ui, &mut d.tab, &[(Tab::Crashes, "Crashes"), (Tab::Boot, "Start-up")]);
+    if !is_admin && !demo::enabled() {
+        ui::info_bar(
+            ui,
+            Level::Info,
+            "",
+            "Crash dumps and boot measurements need administrator rights. Restart as admin to see everything.",
+        );
+        ui.add_space(12.0);
+    }
+    match d.tab {
+        Tab::Crashes => match d.crashes.done() {
+            Some(r) => crashes_tab(ui, r),
+            None => ui::card(ui, |ui| ui::working(ui, "Reading the event logs and crash dumps…")),
+        },
+        Tab::Boot => match d.boot.done() {
+            Some(r) => boot_tab(ui, r),
+            None => ui::card(ui, |ui| ui::working(ui, "Reading Windows' boot measurements…")),
+        },
+    }
+    ui.add_space(12.0);
+    if ui::button_enabled(ui, !d.busy(), icon::ARROWS_CLOCKWISE, "Read again").clicked() {
+        d.crashes = Job::Idle;
+        d.boot = Job::Idle;
+    }
+}
+
+fn kind_style(kind: Kind) -> (&'static str, Level) {
+    match kind {
+        Kind::BlueScreen => (icon::WARNING_OCTAGON, Level::Bad),
+        Kind::Unexpected => (icon::POWER, Level::Caution),
+        Kind::Frozen => (icon::SNOWFLAKE, Level::Caution),
+        Kind::Hardware => (icon::CPU, Level::Caution),
+        Kind::AppCrash => (icon::APP_WINDOW, Level::Neutral),
+        Kind::AppHang => (icon::HOURGLASS_MEDIUM, Level::Neutral),
+    }
+}
+
+fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
+    let pal = p();
+    let system: Vec<_> = r
+        .crashes
+        .iter()
+        .filter(|c| !matches!(c.kind, Kind::AppCrash | Kind::AppHang))
+        .collect();
+    let count = |k: Kind| system.iter().filter(|c| c.kind == k).count();
+
+    // The headline: what happened, at a glance.
+    ui.columns(4, |cols| {
+        let tiles = [
+            (icon::WARNING_OCTAGON, "Blue screens", count(Kind::BlueScreen), Level::Bad),
+            (
+                icon::POWER,
+                "Sudden restarts",
+                count(Kind::Unexpected) + count(Kind::Frozen),
+                Level::Caution,
+            ),
+            (icon::CPU, "Hardware errors", count(Kind::Hardware), Level::Caution),
+            (icon::APP_WINDOW, "App crashes", r.crashes.len() - system.len(), Level::Neutral),
+        ];
+        for (col, (glyph, label, n, level)) in cols.iter_mut().zip(tiles) {
+            let level = if n == 0 { Level::Good } else { level };
+            ui::stat_tile(col, glyph, label, &n.to_string(), &format!("last {} days", r.days), level);
+        }
+    });
+    ui.add_space(12.0);
+    if let Some(s) = r.stability {
+        ui::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Windows' stability index").color(pal.text2));
+                ui.label(RichText::new(format!("{s:.1}")).font(theme::semibold(16.0)).color(pal.text));
+                ui.label(RichText::new("of 10").color(pal.text3));
+                let color = if s >= 8.0 {
+                    pal.good
+                } else if s >= 5.0 {
+                    pal.caution
+                } else {
+                    pal.bad
+                };
+                ui::meter(ui, (s / 10.0) as f32, ui.available_width(), color);
+            });
+        });
+        ui.add_space(12.0);
+    }
+
+    if system.is_empty() && r.crashes.is_empty() {
+        ui::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::CHECK_CIRCLE).size(26.0).color(pal.good));
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("No crashes").font(theme::semibold(16.0)).color(pal.text));
+                    ui::caption(
+                        ui,
+                        &format!("Nothing crashed, froze or restarted unexpectedly in the last {} days.", r.days),
+                    );
+                });
+            });
+        });
+    }
+
+    if !r.leads.is_empty() {
+        ui::section(ui, "What it points at");
+        for l in &r.leads {
+            let (label, color) = match l.confidence {
+                Confidence::High => ("likely", pal.bad),
+                Confidence::Medium => ("possible", pal.caution),
+                Confidence::Low => ("a lead", pal.text3),
+            };
+            ui::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icon::LIGHTBULB).size(20.0).color(color));
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&l.title).font(theme::semibold(15.0)).color(pal.text));
+                            ui::badge(ui, label, color);
+                        });
+                        ui.label(RichText::new(&l.detail).color(pal.text2));
+                    });
+                });
+            });
+            ui.add_space(6.0);
+        }
+        ui::caption(
+            ui,
+            "A crash shows where things went wrong, which is usually but not always where they were made wrong.",
+        );
+    }
+
+    if !system.is_empty() {
+        ui::section(ui, "Timeline");
+        let mut day = String::new();
+        for c in system.iter().take(40) {
+            let this = c.time.map(|t| t.format("%A, %-d %B").to_string()).unwrap_or_default();
+            if this != day {
+                ui.add_space(4.0);
+                ui.label(RichText::new(&this).small().color(pal.text3));
+                day = this;
+            }
+            let (glyph, level) = kind_style(c.kind);
+            let mut title = c.kind.label().to_string();
+            if let Some(code) = c.code {
+                let name = bugcheck(code).0;
+                title = format!("{title}: {}", if name.is_empty() { format!("{code:#x}") } else { name.to_string() });
+            }
+            if !c.subject.is_empty() {
+                title = format!("{title} ({})", c.subject);
+            }
+            let mut sub = c.time.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
+            if let Some(m) = &c.module {
+                sub.push_str(&format!(" · points at {m}"));
+            }
+            if !c.detail.is_empty() {
+                sub.push_str(&format!(" · {}", c.detail));
+            }
+            ui::settings_row(ui, glyph, &title, &sub, |ui| {
+                ui.label(RichText::new(level.icon()).color(level.color()));
+            });
+        }
+    }
+
+    let apps = worst_apps(&r.crashes);
+    if !apps.is_empty() {
+        ui::section(ui, "Apps that crashed or stopped responding");
+        for (app, crashed, hung, module) in apps.iter().take(8) {
+            let mut sub = Vec::new();
+            if *crashed > 0 {
+                sub.push(format!("crashed {}", pctools_core::format::count(u64::from(*crashed), "time")));
+            }
+            if *hung > 0 {
+                sub.push(format!(
+                    "stopped responding {}",
+                    pctools_core::format::count(u64::from(*hung), "time")
+                ));
+            }
+            if let Some(m) = module {
+                sub.push(format!("usually in {m}"));
+            }
+            ui::settings_row(ui, icon::APP_WINDOW, app, &sub.join(" · "), |_| {});
+        }
+    }
+    for n in &r.notes {
+        ui.add_space(6.0);
+        ui::caption(ui, n);
+    }
+}
+
+fn boot_tab(ui: &mut Ui, r: &BootReport) {
+    let pal = p();
+    ui::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(icon::ROCKET_LAUNCH).size(26.0).color(pal.accent_text));
+            ui.vertical(|ui| {
+                ui.label(RichText::new(verdict(r)).font(theme::semibold(15.0)).color(pal.text));
+                let slower = r.boots.iter().filter(|b| b.degraded).count();
+                if slower > 0 {
+                    ui::caption(
+                        ui,
+                        &format!("Windows marked {} of the last {} as slower than usual.", slower, r.boots.len()),
+                    );
+                }
+            });
+        });
+    });
+    ui.add_space(12.0);
+
+    if !r.boots.is_empty() {
+        ui::section(ui, "Each start, oldest to newest");
+        ui::card(ui, |ui| {
+            let boots: Vec<_> = r.boots.iter().rev().collect();
+            let top = boots.iter().map(|b| b.total_ms).max().unwrap_or(0) as f64 / 1000.0;
+            let labels: Vec<String> = boots
+                .iter()
+                .map(|b| b.time.map(|t| t.format("%-d %b").to_string()).unwrap_or_default())
+                .collect();
+            let main: Vec<Bar> = boots
+                .iter()
+                .enumerate()
+                .map(|(i, b)| Bar::new(i as f64, b.main_path_ms as f64 / 1000.0).width(0.55).fill(pal.accent))
+                .collect();
+            let main_chart = BarChart::new("To the desktop", main).color(pal.accent);
+            let post: Vec<Bar> = boots
+                .iter()
+                .enumerate()
+                .map(|(i, b)| Bar::new(i as f64, b.post_boot_ms as f64 / 1000.0).width(0.55).fill(pal.caution.gamma_multiply(0.8)))
+                .collect();
+            let post_chart = BarChart::new("Until usable", post).color(pal.caution).stack_on(&[&main_chart]);
+            Plot::new("boots")
+                .height(180.0)
+                .allow_drag(false)
+                .allow_zoom(false)
+                .allow_scroll(false)
+                .show_grid([false, true])
+                .include_y(0.0)
+                .include_y(top * 1.3)
+                .y_axis_label("seconds")
+                .legend(Legend::default().position(egui_plot::Corner::LeftTop))
+                .x_axis_formatter(move |m, _| {
+                    labels
+                        .get(m.value as usize)
+                        .filter(|_| m.value.fract() == 0.0)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .show(ui, |plot| {
+                    plot.bar_chart(main_chart);
+                    plot.bar_chart(post_chart);
+                });
+        });
+    }
+
+    let top = top_slow(r);
+    if !top.is_empty() {
+        ui::section(ui, "What slowed starts down");
+        for (kind, name, times, extra) in top.iter().take(10) {
+            let glyph = match kind.label() {
+                "App" => icon::APP_WINDOW,
+                "Driver" => icon::CPU,
+                "Service" => icon::GEAR_SIX,
+                "Device" => icon::PLUG,
+                _ => icon::WINDOWS_LOGO,
+            };
+            let sub = format!(
+                "{} · {} · up to {:.1} s longer than usual",
+                kind.label(),
+                if *times == 1 {
+                    "once".to_string()
+                } else {
+                    format!("{times} times")
+                },
+                *extra as f64 / 1000.0
+            );
+            ui::settings_row(ui, glyph, name, &sub, |_| {});
+        }
+        ui::caption(ui, "Apps here can be switched off on Tweaks, under Startup apps.");
+    }
+    for n in &r.notes {
+        ui.add_space(6.0);
+        ui::caption(ui, n);
+    }
+}
