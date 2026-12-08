@@ -329,6 +329,7 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
                 pctools_win::updates::install(&chosen, Mode::Apply, is_admin, step)
             };
             logger.info(format!("windows-update {:?}: {}", r.status, r.detail));
+            logger.record(&r, "Installed Windows updates", None);
             vec![r]
         });
     }
@@ -427,6 +428,7 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                         pctools_win::winget::upgrade(a, Mode::Apply, &|| false)
                     };
                     logger.info(format!("winget {} {:?}: {}", a.id, r.status, r.detail));
+                    logger.record(&r, &format!("Updated {} to {}", a.name, a.available), None);
                     ActionResult {
                         detail: format!("{}: {}", a.name, r.detail),
                         ..r
@@ -553,6 +555,8 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                         pctools_win::apps::remove(a, Mode::Apply, &mut removed)
                     };
                     logger.info(format!("app {} {:?}: {}", a.id, r.status, r.detail));
+                    let (title, undo) = pctools_core::journal::app_removed(a);
+                    logger.record(&r, &title, undo);
                     r
                 })
                 .collect();

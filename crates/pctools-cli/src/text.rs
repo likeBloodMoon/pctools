@@ -578,3 +578,26 @@ pub fn removed_apps(r: &pctools_core::software::apps::RemovedApps) -> String {
     }
     out
 }
+
+pub fn history(entries: &[pctools_core::journal::Entry]) -> String {
+    if entries.is_empty() {
+        return "PC Tools hasn't changed anything on this PC yet.\n".into();
+    }
+    let mut out = String::new();
+    for e in entries {
+        let what = match (&e.undo, e.undoes) {
+            (_, Some(n)) => format!("undid #{n}"),
+            (Some(u), None) => format!("undo: {}", u.describe()),
+            (None, None) => "permanent".into(),
+        };
+        let _ = writeln!(
+            out,
+            "#{:<4} {}  {}\n      {}",
+            e.seq,
+            e.time.format("%Y-%m-%d %H:%M"),
+            e.title,
+            what
+        );
+    }
+    out
+}

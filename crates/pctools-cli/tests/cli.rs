@@ -157,6 +157,22 @@ fn clean_preview_then_apply() {
     let again = cli_in(&local).args(["clean", "dev-caches", "--json"]).output().unwrap();
     let json: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
     assert_eq!(json["results"][0]["status"], "Skipped");
+
+    // The journal has the one real change (not the preview, not the skip),
+    // marked permanent.
+    let history = cli_in(&local).args(["history", "--json"]).output().unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&history.stdout).unwrap();
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 1, "{list:?}");
+    assert_eq!(list[0]["action"], "dev-caches");
+    assert!(list[0].get("undo").is_none());
+    let undo = cli_in(&local).args(["history", "undo", "1"]).output().unwrap();
+    assert_eq!(undo.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&undo.stderr).contains("can't be undone"));
+    assert_eq!(
+        cli_in(&local).args(["history", "undo", "9"]).output().unwrap().status.code(),
+        Some(2)
+    );
     std::fs::remove_dir_all(local).unwrap();
 }
 

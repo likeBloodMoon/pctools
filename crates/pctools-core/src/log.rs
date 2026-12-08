@@ -34,19 +34,49 @@ impl Level {
 pub struct Logger {
     path: Option<PathBuf>,
     lines: Mutex<Vec<String>>,
+    journal: Option<crate::journal::Journal>,
 }
 
 impl Logger {
     /// Logs to the standard location, or only in memory if it cannot be found.
+    /// Also keeps the change journal in its standard place.
     pub fn new() -> Self {
-        Self::at(default_dir())
+        Self {
+            journal: Some(crate::journal::Journal::at(crate::journal::Journal::default_path())),
+            ..Self::at(default_dir())
+        }
     }
 
+    /// Logs to `dir` (or only in memory) and keeps no journal: for tests.
     pub fn at(dir: Option<PathBuf>) -> Self {
         let path = dir.and_then(|d| fs::create_dir_all(&d).ok().map(|_| d.join("pctools.log")));
         Self {
             path,
             lines: Mutex::new(Vec::new()),
+            journal: None,
+        }
+    }
+
+    /// The same logger with its journal somewhere else, or none.
+    pub fn with_journal(self, journal: Option<crate::journal::Journal>) -> Self {
+        Self { journal, ..self }
+    }
+
+    pub fn journal(&self) -> Option<&crate::journal::Journal> {
+        self.journal.as_ref()
+    }
+
+    /// Writes down a change that wasn't run as an action, such as a new
+    /// schedule.
+    pub fn note(&self, action: &str, title: &str, detail: &str, undo: Option<crate::journal::Undo>) {
+        use crate::action::{ActionResult, Mode, Status};
+        self.record(&ActionResult::simple(action, Mode::Apply, Status::Success, detail), title, undo);
+    }
+
+    /// Writes a change to the journal, if it changed something.
+    pub fn record(&self, result: &crate::action::ActionResult, title: &str, undo: Option<crate::journal::Undo>) {
+        if let Some(j) = &self.journal {
+            j.record(result, title, undo);
         }
     }
 

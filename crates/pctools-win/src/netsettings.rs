@@ -171,6 +171,9 @@ impl Action for SetDns {
     fn risk(&self) -> Risk {
         Risk::Low
     }
+    fn undo(&self) -> Option<pctools_core::journal::Undo> {
+        (!matches!(self.target, Target::Restore)).then_some(pctools_core::journal::Undo::Dns)
+    }
 
     fn execute(&self, mode: Mode, ctx: &ActionContext) -> ActionResult {
         let started = Instant::now();

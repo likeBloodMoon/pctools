@@ -110,6 +110,7 @@ pub fn run(
             Status::Warning => logger.warn(line),
             _ => logger.info(line),
         }
+        logger.record(&result, action.title(), action.undo());
         results.push(result);
     }
     results

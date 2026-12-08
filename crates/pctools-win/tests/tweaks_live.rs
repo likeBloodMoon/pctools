@@ -134,3 +134,48 @@ fn a_startup_entry_switches_off_and_on_like_task_manager() {
         .unwrap();
     approved.delete_value(&toggle.name).unwrap();
 }
+
+#[test]
+fn undo_from_the_journal_puts_a_tweak_back_exactly() {
+    use pctools_core::journal::{self, Journal};
+    use pctools_core::log::Logger;
+    if !destructive() {
+        return;
+    }
+    let admin = is_elevated();
+    let Some(t) = TWEAKS
+        .iter()
+        .find(|t| (admin || !t.needs_admin()) && tweaks::state(&REG, t).unwrap() == State::Off)
+    else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("pctools-undo-{}", std::process::id()));
+    let logger = Logger::at(None).with_journal(Some(Journal::at(dir.join("journal.jsonl"))));
+    let before = snapshot(t);
+
+    // Turn it on the way the app does: with its backup saved, and journaled.
+    let path = Backups::default_path();
+    let mut backups = Backups::load(&path);
+    let r = tweaks::set(&REG, t, true, Mode::Apply, admin, &mut backups);
+    backups.save(&path).unwrap();
+    let (title, undo) = journal::tweak(t, true);
+    logger.record(&r, &title, undo);
+    let entry = logger.journal().unwrap().read().undoable()[0].clone();
+
+    let undoer = pctools_win::journal::Undoer {
+        registry: &REG,
+        service_lookup: &servicectl::state,
+        is_admin: admin,
+    };
+    let u = undoer.undo(&entry, &logger);
+    println!("{}: {:?} {}", t.id, u.status, u.detail);
+    assert_eq!(u.status, Status::Success, "{}", u.detail);
+    assert_eq!(snapshot(t), before, "{}: undo must restore every value exactly", t.id);
+    let read = logger.journal().unwrap().read();
+    assert!(read.is_undone(entry.seq) && read.undoable().is_empty());
+
+    // Undoing again finds it already back and changes nothing.
+    let again = undoer.undo(&entry, &logger);
+    assert_eq!(again.status, Status::Skipped, "{}", again.detail);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -734,11 +734,14 @@ fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
         let reg = Arc::clone(&n.settings);
         let logger = Arc::clone(logger);
         n.setting_job = Job::spawn(ui.ctx(), move || {
-            let r = reg
-                .iter()
-                .find(|a| a.id() == id)
-                .map(|a| a.run(&ctx))
-                .unwrap_or_else(|| ActionResult::simple(id, Mode::Apply, Status::Failed, "Unknown setting"));
+            let r = match reg.iter().find(|a| a.id() == id) {
+                Some(a) => {
+                    let r = a.run(&ctx);
+                    logger.record(&r, a.title(), a.undo());
+                    r
+                }
+                None => ActionResult::simple(id, Mode::Apply, Status::Failed, "Unknown setting"),
+            };
             logger.info(format!("{id}: {:?}, {}", r.status, r.detail));
             r
         });

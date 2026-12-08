@@ -726,3 +726,65 @@ pub mod software {
         .collect()
     }
 }
+
+/// A journal of believable changes, written fresh to a temp file each run.
+pub fn journal() -> pctools_core::journal::Journal {
+    use pctools_core::action::{ActionResult, Mode, Status};
+    use pctools_core::journal::{Journal, Undo};
+    let path = std::env::temp_dir().join(format!("pctools-demo-journal-{}.jsonl", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let j = Journal::at(path);
+    let ok = |id: &str, detail: &str| ActionResult::simple(id, Mode::Apply, Status::Success, detail);
+    j.record(
+        &ok("temp", "Freed 2.4 GB; 37 files in use were left."),
+        "Clean temporary files",
+        None,
+    );
+    j.record(
+        &ok("web-search", "Changed 2 values."),
+        "Turned on: No web results in Windows search",
+        Some(Undo::Tweak {
+            id: "web-search".into(),
+            on: false,
+        }),
+    );
+    j.record(
+        &ok("telemetry", "Disabled."),
+        "Connected User Experiences and Telemetry: Disabled",
+        Some(Undo::Service {
+            id: "telemetry".into(),
+            now: pctools_core::services::StartType::Disabled,
+        }),
+    );
+    let spotify = j.record(
+        &ok("startup", ""),
+        "Startup app off: Spotify",
+        Some(Undo::Startup {
+            hive: pctools_core::tweaks::Hive::User,
+            key: "Run".into(),
+            name: "Spotify".into(),
+            enabled: true,
+        }),
+    );
+    if let Some(e) = spotify {
+        j.record_undo(&e, &ok("startup", "Spotify will start with Windows again."));
+    }
+    j.record(
+        &ok("dns-cloudflare", "1.1.1.1 and 1.0.0.1 on Ethernet."),
+        "Use Cloudflare DNS",
+        Some(Undo::Dns),
+    );
+    j.record(
+        &ok("copilot", "Copilot removed."),
+        "Removed app: Copilot",
+        Some(Undo::App {
+            family: "Microsoft.Copilot_8wekyb3d8bbwe".into(),
+        }),
+    );
+    j.record(
+        &ok("system-files-repair", "No damaged system files. Restore point 43 was made first."),
+        "Repair system files",
+        None,
+    );
+    j
+}

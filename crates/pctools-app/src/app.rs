@@ -26,11 +26,12 @@ pub enum Page {
     Repair,
     Software,
     Tweaks,
+    History,
     Log,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] = [
+    pub const ALL: [Page; 10] = [
         Page::Dashboard,
         Page::Storage,
         Page::Health,
@@ -39,6 +40,7 @@ impl Page {
         Page::Network,
         Page::Tweaks,
         Page::Software,
+        Page::History,
         Page::Log,
     ];
 
@@ -52,6 +54,7 @@ impl Page {
             Page::Repair => "Repair",
             Page::Software => "Software",
             Page::Tweaks => "Tweaks",
+            Page::History => "History",
             Page::Log => "Log",
         }
     }
@@ -66,6 +69,7 @@ impl Page {
             Page::Repair => icon::WRENCH,
             Page::Software => icon::PACKAGE,
             Page::Tweaks => icon::SLIDERS_HORIZONTAL,
+            Page::History => icon::CLOCK_COUNTER_CLOCKWISE,
             Page::Log => icon::SCROLL,
         }
     }
@@ -128,6 +132,7 @@ pub struct PcToolsApp {
     pub tweaks: crate::tweaks::TweaksPage,
     pub repair: crate::repair::RepairPage,
     pub software: crate::software::SoftwarePage,
+    pub history: crate::history::HistoryPage,
     /// Where the last exported report went, or why it could not be saved.
     pub saved_report: Option<Result<PathBuf, String>>,
     pub status: Option<String>,
@@ -137,7 +142,11 @@ impl PcToolsApp {
     pub fn new(cc: &eframe::CreationContext<'_>, options: LaunchOptions) -> Self {
         theme::install_fonts(&cc.egui_ctx);
         theme::apply(&cc.egui_ctx, options.theme);
-        let logger = Arc::new(Logger::new());
+        let logger = Arc::new(if crate::demo::enabled() {
+            Logger::new().with_journal(Some(crate::demo::journal()))
+        } else {
+            Logger::new()
+        });
         let is_admin = pctools_win::is_elevated();
         logger.info(format!(
             "PC Tools {} started{}",
@@ -167,6 +176,7 @@ impl PcToolsApp {
             tweaks: crate::tweaks::TweaksPage::new(),
             repair: crate::repair::RepairPage::new(),
             software: crate::software::SoftwarePage::new(),
+            history: crate::history::HistoryPage::default(),
             saved_report: None,
             status: None,
         };
@@ -232,7 +242,7 @@ impl PcToolsApp {
         ui.add_space(14.0);
 
         for page in Page::ALL {
-            if page == Page::Log {
+            if page == Page::History {
                 ui.add_space(4.0);
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
                 ui.painter()
@@ -285,6 +295,7 @@ impl PcToolsApp {
                 || self.tweaks.busy()
                 || self.repair.busy()
                 || self.software.busy()
+                || self.history.busy()
             {
                 // Restarting now would leave a paused service or Explorer stopped.
                 ui.horizontal(|ui| {
@@ -317,6 +328,7 @@ impl eframe::App for PcToolsApp {
             || self.tweaks.busy()
             || self.repair.busy()
             || self.software.busy()
+            || self.history.busy()
             || self.maintenance.schedules.busy()
         {
             // Keep spinners and counters moving.
@@ -374,6 +386,10 @@ impl eframe::App for PcToolsApp {
                                 Page::Dashboard => pages::dashboard(self, ui),
                                 Page::Storage => pages::storage(self, ui),
                                 Page::Health => pages::health(self, ui),
+                                Page::History => {
+                                    let logger = Arc::clone(&self.logger);
+                                    crate::history::page(&mut self.history, ui, self.is_admin, &logger);
+                                }
                                 Page::Log => pages::log(self, ui),
                                 Page::Maintenance => {
                                     let logger = Arc::clone(&self.logger);

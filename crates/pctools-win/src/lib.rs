@@ -9,6 +9,7 @@ pub mod appearance;
 pub mod apps;
 pub mod codes;
 pub mod dism;
+pub mod journal;
 pub mod netsettings;
 pub mod process;
 pub mod repair;

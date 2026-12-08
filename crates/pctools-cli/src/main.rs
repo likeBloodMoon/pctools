@@ -14,6 +14,7 @@ use serde::Serialize;
 use pctools_core::action::{ActionContext, ActionResult, Mode, Risk};
 use pctools_core::exit;
 use pctools_core::health::{ReportOptions, build_report};
+use pctools_core::journal::{self, Undo};
 use pctools_core::log::Logger;
 use pctools_core::net::{self, NetProbe};
 use pctools_core::probe::SystemProbe;
@@ -95,6 +96,11 @@ enum Command {
     Apps {
         #[command(subcommand)]
         what: AppCommand,
+    },
+    /// Every change PC Tools made, and undoing one: `history undo 12`.
+    History {
+        #[command(subcommand)]
+        what: Option<HistoryCommand>,
     },
     /// Your own profiles: list, save, delete.
     Profiles {
@@ -209,6 +215,18 @@ enum AppCommand {
     Remove { ids: Vec<String> },
     /// Apps PC Tools removed, with the Store page to get each back.
     Removed,
+}
+
+#[derive(Subcommand)]
+enum HistoryCommand {
+    /// The changes, newest last.
+    List {
+        /// Include changes that were undone, and the undos themselves.
+        #[arg(long)]
+        all: bool,
+    },
+    /// Undo a change by its number, if nothing else has changed it since.
+    Undo { number: u64 },
 }
 
 #[derive(Subcommand)]
@@ -381,6 +399,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
         }
         Command::Updates { what } => updates_command(cli, logger, what.as_ref().unwrap_or(&UpdateCommand::List)),
         Command::Apps { what } => apps_command(cli, logger, what),
+        Command::History { what } => history_command(cli, logger, what.as_ref().unwrap_or(&HistoryCommand::List { all: false })),
         Command::Profiles { what } => profiles_command(cli, what.as_ref().unwrap_or(&ProfileCommand::List)),
         Command::Schedule { what } => schedule_command(cli, logger, what.as_ref().unwrap_or(&ScheduleCommand::List)),
         Command::Storage {
@@ -503,6 +522,8 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                     r.detail = format!("Could not switch {}: {e:#}", item.name);
                 } else {
                     logger.info(format!("startup {}: {}", if on { "on" } else { "off" }, item.name));
+                    let (title, undo) = journal::startup(toggle, &item.name, on);
+                    logger.record(&r, &title, undo);
                 }
             }
             report(cli, vec![r])
@@ -550,8 +571,10 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 .collect();
             if mode == Mode::Apply {
                 backups.save(&path).context("could not save tweaks-backup.json")?;
-                for r in &results {
+                for (r, t) in results.iter().zip(&chosen) {
                     logger.info(format!("tweak {}: {:?}, {}", r.action, r.status, r.detail));
+                    let (title, undo) = journal::tweak(t, on);
+                    logger.record(r, &title, undo);
                 }
             }
             report(cli, results)
@@ -604,6 +627,13 @@ fn services_command(cli: &Cli, logger: &Logger, what: &ServiceCommand) -> Result
     if mode == Mode::Apply {
         backups.save(&path).context("could not save services-backup.json")?;
         logger.info(format!("service {}: {:?}, {}", r.action, r.status, r.detail));
+        let set = match target {
+            Target::Disabled => Some(services::StartType::Disabled),
+            Target::Manual => Some(services::StartType::Manual),
+            Target::Restore => None,
+        };
+        let (title, undo) = journal::service(svc, set);
+        logger.record(&r, &title, undo);
     }
     report(cli, vec![r])
 }
@@ -779,6 +809,7 @@ fn updates_command(cli: &Cli, logger: &Logger, what: &UpdateCommand) -> Result<i
                 }
             });
             logger.info(format!("windows-update {:?}: {}", r.status, r.detail));
+            logger.record(&r, "Installed Windows updates", None);
             finish(cli, vec![r])
         }
     }
@@ -815,6 +846,7 @@ fn apps_command(cli: &Cli, logger: &Logger, what: &AppCommand) -> Result<i32> {
                 }
                 let r = pctools_win::winget::upgrade(a, mode, &|| false);
                 logger.info(format!("winget {} {:?}: {}", a.id, r.status, r.detail));
+                logger.record(&r, &format!("Updated {} to {}", a.name, a.available), None);
                 results.push(r);
             }
             finish(cli, results)
@@ -840,7 +872,12 @@ fn apps_command(cli: &Cli, logger: &Logger, what: &AppCommand) -> Result<i32> {
             let mut results = Vec::new();
             for id in ids {
                 let r = match installed.iter().find(|a| a.id.eq_ignore_ascii_case(id)) {
-                    Some(app) => pctools_win::apps::remove(app, mode, &mut removed),
+                    Some(app) => {
+                        let r = pctools_win::apps::remove(app, mode, &mut removed);
+                        let (title, undo) = journal::app_removed(app);
+                        logger.record(&r, &title, undo);
+                        r
+                    }
                     None => ActionResult::simple(id, mode, pctools_core::action::Status::Skipped, "Not installed for you."),
                 };
                 logger.info(format!("app {} {:?}: {}", r.action, r.status, r.detail));
@@ -855,6 +892,50 @@ fn apps_command(cli: &Cli, logger: &Logger, what: &AppCommand) -> Result<i32> {
             let removed = RemovedApps::load(&RemovedApps::default_path());
             emit(cli, &removed, text::removed_apps)?;
             Ok(exit::SUCCESS)
+        }
+    }
+}
+
+fn history_command(cli: &Cli, logger: &Logger, what: &HistoryCommand) -> Result<i32> {
+    let read = logger.journal().map(|j| j.read()).unwrap_or_default();
+    match what {
+        HistoryCommand::List { all } => {
+            let shown: Vec<journal::Entry> = read
+                .entries
+                .iter()
+                .filter(|e| *all || (e.undoes.is_none() && !read.is_undone(e.seq)))
+                .cloned()
+                .collect();
+            emit(cli, &shown, |s: &Vec<_>| text::history(s))?;
+            if read.damaged > 0 {
+                eprintln!(
+                    "{} could not be read and were skipped.",
+                    pctools_core::format::count(read.damaged as u64, "line")
+                );
+            }
+            Ok(exit::SUCCESS)
+        }
+        HistoryCommand::Undo { number } => {
+            let Some(e) = read.entries.iter().find(|e| e.seq == *number && e.undoes.is_none()) else {
+                anyhow::bail!("there is no change #{number}; see 'pctools-cli history'");
+            };
+            if read.is_undone(e.seq) {
+                anyhow::bail!("change #{number} was already undone");
+            }
+            let Some(undo) = &e.undo else {
+                anyhow::bail!("change #{number} ({}) can't be undone", e.title);
+            };
+            if cli.preview {
+                println!("Would undo #{number} ({}): {}.", e.title, undo.describe());
+                return Ok(exit::SUCCESS);
+            }
+            let undoer = pctools_win::journal::Undoer {
+                registry: &pctools_win::WinRegistry,
+                service_lookup: &pctools_win::servicectl::state,
+                is_admin: pctools_win::is_elevated(),
+            };
+            let r = undoer.undo(e, logger);
+            report(cli, vec![r])
         }
     }
 }
@@ -980,6 +1061,14 @@ fn schedule_command(cli: &Cli, logger: &Logger, what: &ScheduleCommand) -> Resul
             let reports = pctools_win::documents_dir().unwrap_or_default().join("PC Tools");
             schedule::create(&s, &schedule::cli_path().map_err(fail)?, &reports).map_err(fail)?;
             logger.info(format!("Scheduled: {}", s.describe()));
+            logger.note(
+                "schedule",
+                &format!("Scheduled: {}", s.describe()),
+                "",
+                Some(Undo::Schedule {
+                    profile: s.profile.clone(),
+                }),
+            );
             if !cli.quiet {
                 println!("Scheduled: {}, {rights}.", s.describe());
             }
@@ -987,6 +1076,7 @@ fn schedule_command(cli: &Cli, logger: &Logger, what: &ScheduleCommand) -> Resul
         ScheduleCommand::Remove { profile } => {
             schedule::remove(profile).map_err(fail)?;
             logger.info(format!("Schedule removed: {profile}"));
+            logger.note("schedule", &format!("Removed the schedule for {profile}"), "", None);
         }
         ScheduleCommand::Run { profile } => schedule::run_now(profile).map_err(fail)?,
     }

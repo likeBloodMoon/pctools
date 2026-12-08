@@ -1,0 +1,174 @@
+//! The History page: everything PC Tools changed on this PC, newest first,
+//! with Undo where a change can be put back.
+
+use std::sync::Arc;
+
+use eframe::egui::{self, RichText, Ui};
+use egui_phosphor::regular as icon;
+
+use pctools_core::action::{ActionResult, Status};
+use pctools_core::journal::{Entry, Read};
+use pctools_core::log::Logger;
+
+use crate::job::Job;
+use crate::theme::{self, p};
+use crate::ui::{self, Level};
+
+#[derive(Default)]
+pub struct HistoryPage {
+    read: Option<Read>,
+    /// The change waiting for "Undo it", by sequence number.
+    confirm: Option<u64>,
+    job: Job<(u64, ActionResult)>,
+    show_undone: bool,
+}
+
+impl HistoryPage {
+    pub fn busy(&self) -> bool {
+        self.job.is_running()
+    }
+
+    fn reload(&mut self, logger: &Logger) {
+        self.read = Some(logger.journal().map(|j| j.read()).unwrap_or_default());
+    }
+}
+
+pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
+    let pal = p();
+    let was = h.job.is_running();
+    h.job.poll();
+    if h.read.is_none() || (was && !h.job.is_running()) {
+        h.reload(logger);
+    }
+    ui::page_header(
+        ui,
+        "History",
+        "Every change PC Tools made on this PC, newest first. Undo puts a change back, unless something else has changed it since.",
+    );
+    let Some(read) = h.read.take() else { return };
+
+    if let Some((seq, r)) = h.job.done() {
+        let l = match r.status {
+            Status::Success => Level::Good,
+            Status::Warning => Level::Caution,
+            Status::Failed => Level::Bad,
+            Status::Skipped => Level::Neutral,
+        };
+        ui::info_bar(ui, l, &format!("Change #{seq}"), &r.detail);
+        ui.add_space(12.0);
+    }
+    if read.damaged > 0 {
+        ui::info_bar(
+            ui,
+            Level::Caution,
+            "",
+            &format!(
+                "{} in the journal could not be read and are skipped.",
+                pctools_core::format::count(read.damaged as u64, "line")
+            ),
+        );
+        ui.add_space(8.0);
+    }
+
+    let changes: Vec<&Entry> = read.entries.iter().rev().filter(|e| e.undoes.is_none()).collect();
+    if changes.is_empty() {
+        ui::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::CLOCK_COUNTER_CLOCKWISE).size(24.0).color(pal.text3));
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Nothing changed yet").font(theme::semibold(15.0)).color(pal.text));
+                    ui::caption(ui, "Cleanups, tweaks, repairs, updates and every other change show up here.");
+                });
+            });
+        });
+        h.read = Some(read);
+        return;
+    }
+
+    ui.horizontal(|ui| {
+        let open = read.undoable().len();
+        ui.label(
+            RichText::new(format!(
+                "{} · {} can be undone",
+                pctools_core::format::count(changes.len() as u64, "change"),
+                open
+            ))
+            .color(pal.text2),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.checkbox(&mut h.show_undone, "Show undone");
+        });
+    });
+    ui.add_space(8.0);
+
+    let mut day = String::new();
+    for e in changes {
+        let undone = read.is_undone(e.seq);
+        if undone && !h.show_undone {
+            continue;
+        }
+        let this_day = e.time.format("%A, %-d %B %Y").to_string();
+        if this_day != day {
+            ui::section(ui, &this_day);
+            day = this_day;
+        }
+        ui.push_id(e.seq, |ui| {
+            let sub = if e.detail.is_empty() {
+                e.time.format("%H:%M").to_string()
+            } else {
+                format!("{} · {}", e.time.format("%H:%M"), e.detail)
+            };
+            let glyph = if undone {
+                icon::ARROW_COUNTER_CLOCKWISE
+            } else if e.undo.is_some() {
+                icon::SLIDERS_HORIZONTAL
+            } else {
+                icon::CHECK
+            };
+            ui::settings_row(ui, glyph, &e.title, &sub, |ui| {
+                if undone {
+                    ui::badge(ui, "undone", pal.text3);
+                } else if let Some(u) = &e.undo {
+                    if h.confirm == Some(e.seq) {
+                        if ui::primary_enabled(ui, !h.job.is_running(), icon::ARROW_COUNTER_CLOCKWISE, "Undo it")
+                            .on_hover_text(u.describe())
+                            .clicked()
+                        {
+                            let entry = e.clone();
+                            let logger = Arc::clone(logger);
+                            h.confirm = None;
+                            h.job = Job::spawn(ui.ctx(), move || {
+                                let undoer = pctools_win::journal::Undoer {
+                                    registry: crate::tweaks::registry(),
+                                    service_lookup: &crate::tweaks::service_lookup,
+                                    is_admin,
+                                };
+                                (entry.seq, undoer.undo(&entry, &logger))
+                            });
+                        }
+                        if ui::button(ui, icon::X, "Cancel").clicked() {
+                            h.confirm = None;
+                        }
+                    } else if ui::button_enabled(ui, !h.job.is_running(), icon::ARROW_COUNTER_CLOCKWISE, "Undo")
+                        .on_hover_text(u.describe())
+                        .clicked()
+                    {
+                        h.confirm = Some(e.seq);
+                    }
+                } else {
+                    ui::badge(ui, "permanent", pal.text3);
+                }
+            });
+            if h.confirm == Some(e.seq)
+                && let Some(u) = &e.undo
+            {
+                ui::caption(ui, &format!("      Undo will: {}.", u.describe()));
+            }
+        });
+    }
+    if let Some(j) = logger.journal() {
+        ui.add_space(12.0);
+        ui::caption(ui, &format!("Kept in {}", j.path().display()));
+    }
+    h.read = Some(read);
+}

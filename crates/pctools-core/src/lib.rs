@@ -11,6 +11,7 @@ pub mod cleanup;
 pub mod exit;
 pub mod format;
 pub mod health;
+pub mod journal;
 pub mod log;
 pub mod model;
 pub mod net;

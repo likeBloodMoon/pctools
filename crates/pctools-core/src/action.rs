@@ -42,7 +42,7 @@ pub enum Status {
 }
 
 /// One thing an action would change, or did.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct Change {
     /// A path, a service name, a registry value.
     pub target: String,
@@ -122,5 +122,11 @@ pub trait Action: Send + Sync {
 
     fn run(&self, ctx: &ActionContext) -> ActionResult {
         self.execute(Mode::Apply, ctx)
+    }
+
+    /// How a run of this action is put back, for the change journal. None
+    /// means it is permanent, like any cleanup.
+    fn undo(&self) -> Option<crate::journal::Undo> {
+        None
     }
 }

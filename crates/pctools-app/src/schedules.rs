@@ -6,6 +6,7 @@ use std::sync::Arc;
 use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 
+use pctools_core::journal::Undo;
 use pctools_core::log::Logger;
 use pctools_core::profiles::{DAYS, Every, OwnProfiles, Schedule, ScheduledTask, parse_time};
 use pctools_core::runner::PROFILES;
@@ -54,7 +55,16 @@ impl Schedules {
         });
     }
 
-    fn change(&mut self, ctx: &egui::Context, logger: &Arc<Logger>, work: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    /// Runs `work`; when it changed something (`journal`), writes it to the
+    /// change journal with `undo`.
+    fn change(
+        &mut self,
+        ctx: &egui::Context,
+        logger: &Arc<Logger>,
+        journal: bool,
+        undo: Option<Undo>,
+        work: impl FnOnce() -> Result<String, String> + Send + 'static,
+    ) {
         let logger = Arc::clone(logger);
         self.change = Job::spawn(ctx, move || {
             let r = if demo::enabled() {
@@ -63,7 +73,12 @@ impl Schedules {
                 work()
             };
             match &r {
-                Ok(m) => logger.info(m.clone()),
+                Ok(m) => {
+                    logger.info(m.clone());
+                    if journal {
+                        logger.note("schedule", m, "", undo);
+                    }
+                }
                 Err(e) => logger.warn(format!("Schedule: {e}")),
             }
             r
@@ -137,12 +152,12 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                     ui.add_space(4.0);
                 }
                 if let Some(name) = remove {
-                    s.change(ui.ctx(), logger, move || {
+                    s.change(ui.ctx(), logger, true, None, move || {
                         pctools_win::schedule::remove(&name).map(|_| format!("Schedule removed: {name}"))
                     });
                 }
                 if let Some(name) = run {
-                    s.change(ui.ctx(), logger, move || {
+                    s.change(ui.ctx(), logger, false, None, move || {
                         pctools_win::schedule::run_now(&name).map(|_| format!("Started {name}"))
                     });
                 }
@@ -207,7 +222,10 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     if ui::primary_enabled(ui, !s.busy(), icon::CALENDAR_PLUS, "Schedule it").clicked() {
-                        s.change(ui.ctx(), logger, move || {
+                        let undo = Some(Undo::Schedule {
+                            profile: plan.profile.clone(),
+                        });
+                        s.change(ui.ctx(), logger, true, undo, move || {
                             let reports = pctools_win::documents_dir().unwrap_or_default().join("PC Tools");
                             let cli = pctools_win::schedule::cli_path()?;
                             pctools_win::schedule::create(&plan, &cli, &reports).map(|_| format!("Scheduled: {}", plan.describe()))

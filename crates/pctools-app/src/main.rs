@@ -5,6 +5,7 @@
 
 mod app;
 mod demo;
+mod history;
 mod job;
 mod maintenance;
 mod network;

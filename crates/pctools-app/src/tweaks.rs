@@ -7,6 +7,7 @@ use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 
 use pctools_core::action::{ActionResult, Mode, Status};
+use pctools_core::journal;
 use pctools_core::log::Logger;
 use pctools_core::model::StartupItem;
 use pctools_core::probe::SystemProbe;
@@ -50,7 +51,7 @@ pub struct TweaksPage {
     seen: bool,
 }
 
-fn registry() -> &'static dyn Registry {
+pub(crate) fn registry() -> &'static dyn Registry {
     if demo::enabled() {
         &demo::reg::DEMO
     } else {
@@ -58,7 +59,7 @@ fn registry() -> &'static dyn Registry {
     }
 }
 
-fn service_lookup(name: &str) -> Option<(StartType, bool)> {
+pub(crate) fn service_lookup(name: &str) -> Option<(StartType, bool)> {
     if demo::enabled() {
         demo::reg::service(name)
     } else {
@@ -122,6 +123,8 @@ impl TweaksPage {
                     if mode == Mode::Apply && !demo::enabled() {
                         let _ = b.save(&path);
                     }
+                    let (title, undo) = journal::tweak(t, on);
+                    logger.record(&r, &title, undo);
                     r
                 }
                 Pending::Service(id, target) => {
@@ -132,6 +135,13 @@ impl TweaksPage {
                     if mode == Mode::Apply && !demo::enabled() {
                         let _ = b.save(&path);
                     }
+                    let set = match target {
+                        Target::Disabled => Some(StartType::Disabled),
+                        Target::Manual => Some(StartType::Manual),
+                        Target::Restore => None,
+                    };
+                    let (title, undo) = journal::service(svc, set);
+                    logger.record(&r, &title, undo);
                     r
                 }
             };
@@ -187,7 +197,7 @@ pub fn page(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
     );
     match t.tab {
         Tab::Tweaks => tweaks_tab(t, ui, is_admin, logger),
-        Tab::Startup => startup_tab(t, ui, is_admin),
+        Tab::Startup => startup_tab(t, ui, is_admin, logger),
         Tab::Services => services_tab(t, ui, is_admin, logger),
     }
 }
@@ -306,7 +316,7 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
     }
 }
 
-fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool) {
+fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Logger) {
     let pal = p();
     ui::secondary(
         ui,
@@ -361,6 +371,8 @@ fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool) {
             Ok(()) => {
                 item.enabled = on;
                 t.startup_note = None;
+                let (title, undo) = journal::startup(item.toggle.as_ref().expect("switchable"), &item.name, on);
+                logger.note("startup", &title, "", undo);
             }
             Err(e) => t.startup_note = Some(format!("Could not switch {}: {e}", item.name)),
         }
