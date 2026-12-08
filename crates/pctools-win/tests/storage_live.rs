@@ -60,7 +60,11 @@ fn file_table_agrees_with_the_walk() {
         if let Some(b) = walk.largest_folders.first() {
             let name = b.path.to_string_lossy().to_lowercase();
             assert!(
-                table.largest_folders.iter().take(3).any(|a| a.path.to_string_lossy().to_lowercase() == name),
+                table
+                    .largest_folders
+                    .iter()
+                    .take(3)
+                    .any(|a| a.path.to_string_lossy().to_lowercase() == name),
                 "{name} isn't among the file table's three biggest under {}",
                 root.display()
             );
