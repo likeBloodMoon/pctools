@@ -343,6 +343,53 @@ Riskier features come later, and each version stops for testing before the next 
 | v0.5 | Repair: DISM, SFC and CHKDSK in the right order behind a restore point, with live progress, the files SFC couldn't fix by name, and fixes for Windows Update, the print queue, the clock and WMI ✅ |
 | **v0.6** | A Software page with Windows Update, app updates with winget and built-in app removal from an allowlist; your own profiles; schedules in Task Scheduler; health reports as HTML, CSV or JSON ✅ |
 
+### v0.7: Evidence
+
+- A change journal: every change PC Tools makes is written down with the value before and after, and anything in it can be undone from one History page. Undo checks that nothing else changed the setting since, and says so instead of overwriting.
+- Snapshots of how the PC is set up (services, drivers, scheduled tasks, autostarts, installed programs and apps, DNS, proxy and the hosts file), and a "What changed" view that compares any two.
+- A crash timeline: blue screens, sudden restarts, hardware errors reported by Windows, and app crashes and hangs, read from the event log, crash dumps and Windows' reliability records. Each crash names the driver it points at, with a plain confidence level.
+- Boot history: how long each start took, split into the part before the desktop and the part after, and which app, driver or service Windows found slowing it down.
+- Signed releases, packages for the common Windows package managers, and full keyboard and screen reader support.
+
+### v0.8: Explain
+
+- Sleep and battery diagnosis: overnight drain per hour, what kept the PC awake, and what woke it.
+- A storage explainer for what Windows itself uses (component store, hibernation file, page file, restore points, reserved storage, old Windows versions), with the safe action for each and the ones to leave alone.
+- Disk health over time, with a forecast of when a drive fills up or reaches its rated wear.
+- Guided checks that start from the problem you have: slow boot, crashes, battery drain, failing updates.
+- A built-in help page for every finding: what it means, how it was found, what to do.
+- German and Hungarian translations.
+
+### v0.9: Prove and protect
+
+- Before and after receipts: each fix measures boot time, memory, standby drain, free space or latency first, measures again later, and shows whether it helped.
+- An autostart audit that checks signatures and points out unsigned programs, odd locations and anything new since the last snapshot. It reports and never quarantines.
+- Backup readiness: System Restore, File History, folder sync and whether a BitLocker recovery key exists.
+- A Windows 11 readiness check and an end-of-support helper for Windows 10.
+- Driver list with age and signer, and a one-click driver backup and restore.
+- A duplicate file finder that never counts hard links twice and never downloads cloud-only files.
+- A latency and throttling check for audio crackle and stutter.
+- Guided checks for stutter, audio problems and Wi-Fi drops.
+
+### v1.0: Trust release
+
+- An outside security review of everything that runs as administrator or deletes files.
+- Reproducible builds and a software bill of materials with every release.
+- A stable, versioned JSON format for the command line.
+- A technician mode: runs from a USB stick, leaves nothing behind, collects reports from several PCs, compares them, and writes a plain summary for the PC's owner.
+- A documentation site and a long-term support branch.
+
+### After 1.0
+
+- An uninstaller that removes what a program leaves behind, found by exact name only and always previewed.
+- A privacy overview and a read-only audit of browser extensions.
+- Check packs: read-only checks anyone can write as data files, with no code to run.
+- Windows optional features, power plans and game profiles, all journaled and measured.
+- Firmware age awareness with a link to the maker's support page.
+- An optional, separately downloaded on-device assistant that explains findings and never leaves the PC.
+
+These rules hold for every version: read-only by default; every change previewed, journaled and undoable, or clearly marked as permanent before you confirm; security settings reported and never changed; no finding without evidence, so a healthy PC can score 100; nothing running in the background; and no network traffic you didn't start.
+
 ## Building from source
 
 You need Rust 1.95 or newer.
