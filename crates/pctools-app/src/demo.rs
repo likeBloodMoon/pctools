@@ -129,6 +129,47 @@ impl SystemProbe for DemoProbe {
 
 /// Canned network results, shaped like a home Wi-Fi with a busy channel
 /// and a cable modem with bufferbloat.
+pub fn winspace() -> pctools_core::winspace::WindowsSpace {
+    use pctools_core::winspace::{Item, Kind, WindowsSpace};
+    const GB: u64 = 1 << 30;
+    let item = |kind, bytes: Option<f64>, note: Option<&str>| Item {
+        kind,
+        bytes: bytes.map(|b| (b * GB as f64) as u64),
+        note: note.map(str::to_string),
+    };
+    let mut s = WindowsSpace {
+        items: vec![
+            item(Kind::PageFile, Some(12.0), None),
+            item(Kind::Hibernation, Some(12.7), None),
+            item(Kind::RestorePoints, Some(9.4), Some("Limit: 23.3 GB.")),
+            item(Kind::ReservedStorage, Some(7.1), None),
+            item(
+                Kind::OldWindows,
+                Some(21.3),
+                Some(
+                    "Windows.old is 4 days old, so going back is still possible. It can be removed from day 10, and Windows usually removes it itself.",
+                ),
+            ),
+            item(Kind::UpdateDownloads, Some(3.2), None),
+            item(Kind::DeliveryOptimization, Some(1.8), None),
+            item(Kind::CrashDumps, Some(0.9), None),
+            item(Kind::UpgradeLeftovers, Some(0.0), None),
+            item(Kind::SwapFile, Some(0.25), None),
+            item(Kind::ComponentStore, None, Some("Measure it to see; DISM takes a minute or two.")),
+        ],
+    };
+    s.sort();
+    s
+}
+
+pub fn component_store() -> pctools_core::winspace::Item {
+    pctools_core::winspace::Item {
+        kind: pctools_core::winspace::Kind::ComponentStore,
+        bytes: Some(8_960_000_000),
+        note: Some("5.9 GB is shared with Windows itself, 2.4 GB is backups and features you don't use, 410 MB is cache. Windows recommends a cleanup: 3 old packages.".into()),
+    }
+}
+
 pub mod net {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::Ordering;

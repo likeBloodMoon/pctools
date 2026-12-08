@@ -27,6 +27,7 @@ pub mod snapshot;
 pub mod software;
 pub mod tweaks;
 pub mod usage;
+pub mod winspace;
 
 pub use format::format_bytes;
 

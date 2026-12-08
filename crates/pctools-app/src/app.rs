@@ -140,6 +140,7 @@ pub struct PcToolsApp {
     pub software: crate::software::SoftwarePage,
     pub history: crate::history::HistoryPage,
     pub diagnose: crate::diagnose::DiagnosePage,
+    pub winspace: crate::winspace::WinSpace,
     /// Where the last exported report went, or why it could not be saved.
     pub saved_report: Option<Result<PathBuf, String>>,
     pub status: Option<String>,
@@ -186,6 +187,7 @@ impl PcToolsApp {
             software: crate::software::SoftwarePage::new(),
             history: crate::history::HistoryPage::default(),
             diagnose: crate::diagnose::DiagnosePage::default(),
+            winspace: crate::winspace::WinSpace::default(),
             saved_report: None,
             status: None,
         };

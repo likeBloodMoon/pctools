@@ -146,6 +146,13 @@ enum Command {
         #[arg(long)]
         drives_only: bool,
     },
+    /// What Windows itself keeps on the system drive (page file, restore
+    /// points, Windows.old...) and what is safe to do about each.
+    WindowsSpace {
+        /// Also measure the component store with DISM (admin; a minute or two).
+        #[arg(long)]
+        component_store: bool,
+    },
     /// Defender, firewall, BitLocker, UAC, SmartScreen. Reported, never changed.
     Security,
     /// Computer, Windows version, processor, memory, firmware.
@@ -482,6 +489,19 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             emit(cli, &report, text::storage)?;
             let skipped = report.usage.as_ref().is_some_and(|u| u.skipped_folders > 0);
             Ok(if skipped { exit::WARNING } else { exit::SUCCESS })
+        }
+        Command::WindowsSpace { component_store } => {
+            let admin = pctools_win::is_elevated();
+            let mut space = pctools_win::winspace::report(admin);
+            if *component_store && admin {
+                let item = pctools_win::winspace::component_store();
+                if let Some(slot) = space.items.iter_mut().find(|i| i.kind == item.kind) {
+                    *slot = item;
+                }
+                space.sort();
+            }
+            emit(cli, &space, text::windows_space)?;
+            Ok(exit::SUCCESS)
         }
         Command::Security => {
             emit(cli, &probe.security()?, text::security)?;

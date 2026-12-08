@@ -289,6 +289,10 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
         drive_rows(ui, &report);
     }
 
+    if let Some(crate::winspace::Wish::OpenMaintenance) = crate::winspace::section(&mut app.winspace, ui, app.is_admin) {
+        app.page = crate::app::Page::Maintenance;
+    }
+
     ui::section(ui, "Where did the space go?");
     let running = app.scan.job.is_running();
     ui::card(ui, |ui| {

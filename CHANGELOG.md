@@ -3,6 +3,7 @@
 ## Unreleased (0.8.0)
 
 - **Storage** reads an NTFS drive's file table directly as administrator, so a whole drive takes seconds instead of minutes. Folders are walked first and switch to the table if the walk takes more than 3 seconds: on a CI runner, Program Files took 113 s to walk and 6 s from the table, with totals within 0.2%. A file with several hard links counts once, under its first name inside what you scanned. Without admin rights, on FAT or exFAT drives and on network shares it walks the folders as before, and the result says which way it was read.
+- **Storage** explains what Windows itself keeps on the system drive: page file, hibernation file, restore points, reserved storage, the component store (measured with DISM on request), Windows.old, upgrade leftovers, downloaded updates, Delivery Optimization and crash dumps. Each says what it is for and whether it is safe to clean, your choice, or best left alone. The CLI has the same as `windows-space`.
 - **Network**: the Cloudflare DNS row has a 1.1.1.1 for Families choice: none, block malware (1.1.1.2), or block malware and adult content (1.1.1.3), with their IPv6 addresses. Like every DNS change it is previewed first and can be undone from History.
 - Disk health asks each disk for its wear and error counters separately, which works on Windows builds where the single list comes back empty.
 - The boot page says plainly when an edition of Windows doesn't keep boot measurements.

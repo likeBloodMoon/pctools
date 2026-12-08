@@ -20,6 +20,7 @@ mod theme;
 mod tweaks;
 mod ui;
 mod widgets;
+mod winspace;
 
 use eframe::egui;
 

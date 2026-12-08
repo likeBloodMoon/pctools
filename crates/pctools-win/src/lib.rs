@@ -21,6 +21,7 @@ pub mod snapshot;
 pub mod storage;
 pub mod updates;
 pub mod winget;
+pub mod winspace;
 
 #[cfg(windows)]
 mod windows;

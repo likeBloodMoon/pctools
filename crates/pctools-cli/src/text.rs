@@ -153,6 +153,29 @@ pub fn storage(r: &StorageReport) -> String {
     out
 }
 
+pub fn windows_space(s: &pctools_core::winspace::WindowsSpace) -> String {
+    use pctools_core::winspace::Advice;
+    let mut out = format!(
+        "Windows itself uses {} on the system drive; safe cleanups would free {}.\n\n",
+        format_bytes(s.total()),
+        format_bytes(s.cleanable())
+    );
+    for i in &s.items {
+        let size = i.bytes.map_or_else(|| "?".to_string(), format_bytes);
+        let (verdict, how) = match i.kind.advice() {
+            Advice::Clean(id) => ("safe to clean", format!("pctools-cli clean {id}")),
+            Advice::Choice(how) => ("your choice", how.to_string()),
+            Advice::LeaveAlone(why) => ("leave alone", why.to_string()),
+        };
+        let _ = writeln!(out, "{size:>10}  {}  ({verdict})", i.kind.title());
+        let _ = writeln!(out, "            {how}");
+        if let Some(note) = &i.note {
+            let _ = writeln!(out, "            {note}");
+        }
+    }
+    out
+}
+
 pub fn security(s: &SecurityStatus) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "Security: {}", s.grade);
