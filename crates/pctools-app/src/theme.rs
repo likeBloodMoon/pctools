@@ -291,6 +291,28 @@ pub fn icon_fill(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("icons-fill".into()))
 }
 
+/// The app icon, 128 px, as raw RGBA so nothing has to decode it.
+pub const ICON_RGBA: &[u8] = include_bytes!("../../../assets/pctools-128.rgba");
+
+/// The window and taskbar icon.
+pub fn window_icon() -> egui::IconData {
+    egui::IconData {
+        rgba: ICON_RGBA.to_vec(),
+        width: 128,
+        height: 128,
+    }
+}
+
+/// The icon as a texture for the sidebar, made once.
+pub fn logo(ctx: &egui::Context) -> egui::TextureHandle {
+    static LOGO: std::sync::OnceLock<egui::TextureHandle> = std::sync::OnceLock::new();
+    LOGO.get_or_init(|| {
+        let image = egui::ColorImage::from_rgba_unmultiplied([128, 128], ICON_RGBA);
+        ctx.load_texture("pctools-logo", image, egui::TextureOptions::LINEAR)
+    })
+    .clone()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

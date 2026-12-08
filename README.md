@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/pctools-256.png" width="112" alt="">
+
 # PC Tools
 
 **Windows maintenance and diagnostics in one small native app.**

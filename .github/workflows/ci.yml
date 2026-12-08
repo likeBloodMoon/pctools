@@ -65,6 +65,11 @@ jobs:
           .\target\ci\pctools-cli.exe storage --path C:\ --top 5
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           "whole C: drive took $($sw.ElapsedMilliseconds) ms"
+          foreach ($exe in "pctools.exe", "pctools-cli.exe") {
+            $v = (Get-Item ".\target\ci\$exe").VersionInfo
+            "$exe : $($v.ProductName) $($v.ProductVersion), $($v.FileDescription)"
+            if ($v.ProductName -ne "PC Tools") { throw "$exe has no version resource" }
+          }
           $sw.Restart()
           .\target\ci\pctools-cli.exe storage --path "C:\Program Files" --top 3
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }

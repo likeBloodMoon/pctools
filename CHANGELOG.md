@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased (0.8.0)
+## 0.8.0
 
 - **Storage** reads an NTFS drive's file table directly as administrator, so a whole drive takes seconds instead of minutes. Folders are walked first and switch to the table if the walk takes more than 3 seconds: on a CI runner, Program Files took 113 s to walk and 6 s from the table, with totals within 0.2%. A file with several hard links counts once, under its first name inside what you scanned. Without admin rights, on FAT or exFAT drives and on network shares it walks the folders as before, and the result says which way it was read.
+- **New icon**: a gauge with a health pulse, on the window, the taskbar and the sidebar. Both programs now carry it in the exe, with version details (product, version, description) on the file's Properties page, written by a small build script with no extra crate.
 - **Help for every finding**: a ? next to each finding, crash lead, guided step, sleep finding and Windows space item opens a page with what it means, how PC Tools found it, and what to do. 43 topics; the CLI has them as `explain [topic]`.
 - **Diagnose, Start here**: pick the problem (it starts slowly, it crashes or freezes, the battery drains, updates fail) and get what usually causes it, worst first, each with a button to where it's fixed. Failed updates are read from the update log and their error codes explained (space, damaged component store, incomplete download, blocked connection, driver rollback...). CLI: `check slow-start|crashes|battery|updates`.
 - **Drives over time**: each health check keeps a sample of drive space and disk wear (at most every six hours, about two years' worth). Storage shows a chart of space used over time and says when each drive fills up at its recent pace; Health says when an SSD reaches its rated wear. Forecasts use the median slope between samples, so one big cleanup or download doesn't swing them.

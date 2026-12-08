@@ -34,7 +34,8 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("PC Tools {}", pctools_core::VERSION))
             .with_inner_size([1240.0, 820.0])
-            .with_min_inner_size([900.0, 600.0]),
+            .with_min_inner_size([900.0, 600.0])
+            .with_icon(std::sync::Arc::new(theme::window_icon())),
         ..Default::default()
     };
 

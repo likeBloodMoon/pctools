@@ -258,7 +258,9 @@ impl PcToolsApp {
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             ui.add_space(12.0);
-            ui.label(RichText::new(icon::GAUGE).size(20.0).color(pal.accent_text));
+            let logo = crate::theme::logo(ui.ctx());
+            ui.add(egui::Image::new((logo.id(), egui::vec2(22.0, 22.0))));
+            ui.add_space(2.0);
             ui.label(RichText::new("PC Tools").font(theme::semibold(15.0)).color(pal.text));
         });
         ui.add_space(14.0);
