@@ -22,6 +22,8 @@ pub fn report(days: u32) -> SleepReport {
         &["/batteryreport", "/xml", "/output", &out],
         Duration::from_secs(60),
     ) {
+        // Without a battery, powercfg fails and writes no file: that's not an error.
+        Ok(o) if o.code != Some(0) || !path.exists() => {}
         Ok(_) => match std::fs::read(&path) {
             Ok(bytes) => {
                 let (batteries, usage) = parse_battery_report(&crate::process::decode(&bytes));
