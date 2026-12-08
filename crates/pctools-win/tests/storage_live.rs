@@ -58,8 +58,11 @@ fn file_table_agrees_with_the_walk() {
         if let (Some(a), Some(b)) = (table.largest_folders.first(), walk.largest_folders.first()) {
             assert_eq!(a.path.to_string_lossy().to_lowercase(), b.path.to_string_lossy().to_lowercase());
         }
+        // Every path it names is real (some sit in folders even an admin
+        // can't open, which is fine).
         for f in table.largest_files.iter().take(5) {
-            assert!(f.path.exists(), "{} doesn't exist", f.path.display());
+            let found = std::fs::metadata(&f.path).map_err(|e| e.kind());
+            assert_ne!(found.err(), Some(std::io::ErrorKind::NotFound), "{}", f.path.display());
         }
     }
 }
