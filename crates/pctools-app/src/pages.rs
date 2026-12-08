@@ -230,6 +230,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                     if ui::button(ui, icon::ARROW_RIGHT, "Open").clicked() {
                         open = true;
                     }
+                    ui::help_button(ui, finding.help());
                     ui::badge(ui, finding.area.as_str(), level.color());
                 });
             });

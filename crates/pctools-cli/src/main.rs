@@ -110,6 +110,9 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         last: usize,
     },
+    /// The help page behind a finding: what it means, how it was found,
+    /// what to do. Without a topic, lists them all.
+    Explain { topic: Option<String> },
     /// Start from the problem: slow-start, crashes, battery or updates.
     /// Lists what usually causes it, worst first, with where to fix it.
     Check {
@@ -462,6 +465,25 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             emit(cli, &r, text::boot)?;
             Ok(exit::SUCCESS)
         }
+        Command::Explain { topic } => match topic {
+            Some(id) => {
+                let t =
+                    pctools_core::help::topic(id).with_context(|| format!("no help topic {id}; run 'pctools-cli explain' for the list"))?;
+                emit(cli, t, |t: &pctools_core::help::Topic| {
+                    format!(
+                        "{}\n\nWhat it means\n  {}\n\nHow PC Tools found it\n  {}\n\nWhat to do\n  {}\n",
+                        t.title, t.means, t.found, t.todo
+                    )
+                })?;
+                Ok(exit::SUCCESS)
+            }
+            None => {
+                emit(cli, pctools_core::help::TOPICS, |all: &[pctools_core::help::Topic]| {
+                    all.iter().map(|t| format!("{:<36} {}\n", t.id, t.title)).collect()
+                })?;
+                Ok(exit::SUCCESS)
+            }
+        },
         Command::Check { problem } => {
             use pctools_core::guide;
             let health = build_report(&probe, &ReportOptions::default());

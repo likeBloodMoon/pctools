@@ -1,0 +1,468 @@
+//! The help page behind every finding: what it means, how PC Tools found
+//! it, and what to do. Findings carry a topic id; the app and the CLI
+//! (`pctools-cli explain <id>`) show the page.
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Topic {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub means: &'static str,
+    pub found: &'static str,
+    pub todo: &'static str,
+}
+
+const fn t(id: &'static str, title: &'static str, means: &'static str, found: &'static str, todo: &'static str) -> Topic {
+    Topic {
+        id,
+        title,
+        means,
+        found,
+        todo,
+    }
+}
+
+pub const TOPICS: &[Topic] = &[
+    // Health
+    t(
+        "health/low-space",
+        "A drive is low on space",
+        "Windows needs free room on the system drive for its page file, updates and temporary files. Below about 10% free, updates start failing and the PC slows down.",
+        "PC Tools asks Windows for each drive's size and free space and compares them.",
+        "Open Storage to see which folders and files take the most, and what Windows itself keeps. Maintenance clears caches and leftovers safely, with a preview first.",
+    ),
+    t(
+        "health/disk-concern",
+        "A disk reports a problem",
+        "The disk itself says something is wrong: uncorrected read errors, high wear, overheating, or a failing health status. Disks often get worse quickly once this starts.",
+        "From the disk's own counters, read through Windows' storage management (the same source as Get-StorageReliabilityCounter).",
+        "Back up what matters on that disk first. Then check the cable for SATA disks, and plan a replacement if the errors or wear keep growing.",
+    ),
+    t(
+        "health/restart-pending",
+        "A restart is pending",
+        "Updates or a program install finished their first part and need a restart to finish. Until then, some changes aren't applied and new updates may wait.",
+        "Windows marks pending restarts in the registry (Component Based Servicing, Windows Update and pending file renames). PC Tools reads those marks.",
+        "Restart when it suits you. The next start can take a little longer while updates finish.",
+    ),
+    t(
+        "health/startup",
+        "Many programs start with Windows",
+        "Each program that starts with Windows adds to the start time and keeps running in the background, using memory and sometimes the network.",
+        "PC Tools counts the enabled entries in the Run keys, the Startup folders and startup tasks, the same places Task Manager shows.",
+        "Open Tweaks, Startup apps, and switch off what you don't need straight after signing in. It only stops them starting automatically; nothing is uninstalled.",
+    ),
+    t(
+        "health/crashes",
+        "The PC crashed or lost power",
+        "Windows recorded blue screens or restarts without a clean shutdown. A few over a long time can be power cuts; several in a short time point at a driver, hardware or overheating.",
+        "From the System event log: Kernel-Power 41 for unexpected restarts and BugCheck 1001 for blue screens.",
+        "Open Diagnose, Crashes, to see each one and what the crash dumps point at.",
+    ),
+    t(
+        "health/disk-errors",
+        "The disk or file system logged errors",
+        "Windows had trouble reading or writing a disk. Once can be a loose cable or a sudden power loss; repeated errors are an early sign of a failing disk.",
+        "From disk, Ntfs and volmgr errors in the System event log.",
+        "Back up first. Then run Repair's disk check, and look at the disk's health on the Health page.",
+    ),
+    // Security
+    t(
+        "security/antivirus",
+        "Antivirus protection is off",
+        "Without real-time protection, files are not checked as they arrive. Windows Defender turns itself off when another antivirus is installed, which is fine as long as that one is running.",
+        "From Windows Security's own status (the SecurityCenter2 and Defender WMI classes).",
+        "Open Windows Security and turn real-time protection on, or make sure your other antivirus is active. PC Tools reports security settings but never changes them.",
+    ),
+    t(
+        "security/firewall",
+        "The firewall is off",
+        "The firewall blocks unsolicited connections from the network. With it off, any service listening on this PC is reachable from the network you're on.",
+        "From the Windows Firewall profiles (domain, private, public).",
+        "Turn it back on in Windows Security, Firewall and network protection.",
+    ),
+    t(
+        "security/bitlocker",
+        "The drive isn't encrypted",
+        "Without BitLocker or device encryption, anyone who takes the disk out can read it. On a desktop at home this is often acceptable; on a laptop it matters more.",
+        "From BitLocker's volume status in Windows.",
+        "If the PC can leave the house, turn on BitLocker or device encryption and keep the recovery key somewhere safe, such as your Microsoft account or on paper.",
+    ),
+    t(
+        "security/uac",
+        "User Account Control is off or lowered",
+        "UAC asks before programs make changes that need administrator rights. With it off, anything you run gets full control of the PC without asking.",
+        "From the UAC policy values in the registry.",
+        "Set it back to the default level in Control Panel, User Account Control settings.",
+    ),
+    t(
+        "security/smartscreen",
+        "SmartScreen is off",
+        "SmartScreen warns before running downloaded programs that are unknown or known to be malicious.",
+        "From the SmartScreen policy and Explorer settings in the registry.",
+        "Turn it back on in Windows Security, App and browser control, Reputation-based protection.",
+    ),
+    // Crashes
+    t(
+        "crashes/driver",
+        "A driver shows up in the crash dumps",
+        "When Windows stops with a blue screen it writes a dump: what was running and which drivers were involved. A driver that appears in several dumps is the first suspect.",
+        "PC Tools reads the minidumps in Windows\\Minidump: the stop code, where the processor stopped, and the drivers on the crashing thread's stack. Drivers that are part of Windows are told apart by their file's publisher.",
+        "Update that driver from the device or PC maker's site. If the crashes started after an update of it, roll it back in Device Manager. A crash shows where things went wrong, which is usually but not always where they were made wrong.",
+    ),
+    t(
+        "crashes/bluescreen",
+        "Blue screen",
+        "Windows stopped itself because continuing could damage data. The stop code says what kind of problem it detected.",
+        "From BugCheck event 1001 in the System log, and the minidump it names.",
+        "Look at what the dumps point at. Stop codes about memory mean testing the RAM; codes about drivers mean updating them.",
+    ),
+    t(
+        "crashes/unexpected-restart",
+        "Restart without a shutdown",
+        "Windows started again without having shut down. A power cut, a hard freeze, overheating or a failing power supply all look like this, because nothing could be recorded in time.",
+        "From Kernel-Power event 41 with no stop code.",
+        "If it happens under load (games, video), check temperatures and the power supply. If it happens at random, check the power cable and socket.",
+    ),
+    t(
+        "crashes/freeze",
+        "The PC froze",
+        "The power button was held to turn off a PC that stopped responding. Freezes leave no crash dump, which makes them harder to trace.",
+        "From Kernel-Power event 41 with the power button timestamp set.",
+        "Check disk health and hardware errors first; storage and graphics drivers are the other usual cause.",
+    ),
+    t(
+        "crashes/hardware",
+        "The hardware reported an error",
+        "The processor, memory or a PCIe device reported an error to Windows. Corrected errors are fixed on the spot but repeated ones are a warning.",
+        "From WHEA-Logger events in the System log.",
+        "Remove any overclock (including XMP or EXPO memory profiles) and check temperatures. Errors that always name the same part point at that part.",
+    ),
+    t(
+        "crashes/memory",
+        "Blue screens that point at memory",
+        "Stop codes such as MEMORY_MANAGEMENT (0x1A) and PAGE_FAULT_IN_NONPAGED_AREA (0x50) often come from faulty or unstable RAM, though a bad driver can cause them too.",
+        "From the stop codes of recent blue screens.",
+        "Run Windows Memory Diagnostic (mdsched.exe); it tests the RAM at the next restart. If memory is overclocked, try it at default speed first.",
+    ),
+    t(
+        "crashes/app",
+        "An app keeps crashing",
+        "One program crashed or stopped responding several times. That is usually the program, not Windows.",
+        "From Application Error 1000 and Application Hang 1002 in the Application log.",
+        "Update or reinstall it. If it started after a recent update of the program, that update is the suspect.",
+    ),
+    // Start-up
+    t(
+        "boot/slow",
+        "Slow starts",
+        "Windows times every start: up to the desktop (firmware, drivers, services) and from the desktop until it's usable (startup apps). It also flags starts that took longer than its own usual.",
+        "From the Diagnostics-Performance log (events 100 to 110), which needs administrator rights.",
+        "Time after the desktop is startup apps: switch off what you don't need. Time before it is drivers, the disk or firmware: update drivers, and an SSD helps most.",
+    ),
+    t(
+        "boot/startup-app",
+        "An app slowed starts down",
+        "Windows measured that this app made starts longer than usual.",
+        "From Diagnostics-Performance events 101 to 103 and 109.",
+        "Switch it off as a startup app in Tweaks if you don't need it right away, or update it.",
+    ),
+    // Sleep and battery
+    t(
+        "sleep/battery-wear",
+        "Battery wear",
+        "Batteries lose capacity with charge cycles and age. A battery at 70% of its design capacity runs for about 70% as long as it did new.",
+        "From Windows' battery report (powercfg /batteryreport): the design capacity and the full charge capacity the battery reports now.",
+        "Below about 80% it's worth planning a replacement. Keeping it between 20% and 80% and away from heat slows the wear.",
+    ),
+    t(
+        "sleep/drain",
+        "Battery used while asleep",
+        "A sleeping laptop should use very little: under about 1.5% an hour in Modern Standby, and less in classic sleep. More means something keeps waking it or holding it partly awake.",
+        "From the battery report's recent usage: the charge when each sleep on battery began and ended.",
+        "Look at what woke the PC. In Modern Standby, apps that sync and network drivers are the usual causes; hibernating instead of sleeping overnight uses nothing.",
+    ),
+    t(
+        "sleep/wake-timer",
+        "A timer woke the PC",
+        "Programs and scheduled tasks can ask Windows to wake the PC at a set time, often for updates or maintenance.",
+        "From Power-Troubleshooter event 1 (wake source and timer owner) and powercfg /waketimers.",
+        "Turn off \"Allow wake timers\" in the power plan's advanced settings, or the \"Wake the computer to run this task\" option of that task in Task Scheduler.",
+    ),
+    t(
+        "sleep/wake-device",
+        "A device woke the PC",
+        "Mice, keyboards and network adapters can be allowed to wake the PC. A mouse moved by a bump or network traffic can do it without anyone there.",
+        "From Power-Troubleshooter event 1 and the power driver's list of devices allowed to wake the PC.",
+        "In Device Manager, open the device, Power Management, and untick \"Allow this device to wake the computer\".",
+    ),
+    t(
+        "sleep/blocker",
+        "Something keeps the PC awake",
+        "Apps and drivers can ask Windows not to sleep or not to turn the screen off, for example while playing audio or video or copying files.",
+        "From powercfg /requests, which needs administrator rights.",
+        "Close or pause that app. If a driver keeps asking with nothing playing, update the driver.",
+    ),
+    // Updates
+    t(
+        "updates/failed",
+        "An update failed to install",
+        "Windows Update tried to install this update and gave up with an error code. It usually tries again on its own; repeated failures need a fix first.",
+        "From WindowsUpdateClient event 20 in the System log, which records each failed installation with its error code.",
+        "Follow what the error code says. If it keeps failing: Repair's system image repair, then clear downloaded updates in Maintenance, restart and check again.",
+    ),
+    t(
+        "repair/system-files",
+        "Checking Windows' own files",
+        "Damaged system files can cause crashes and failing updates. DISM repairs the component store Windows installs from; SFC then checks the files in use against it.",
+        "Suggested when crashes or update errors point at Windows' own files.",
+        "Open Repair and run system image repair, then system file check. A restore point is made first.",
+    ),
+    // Network
+    t(
+        "network/bufferbloat",
+        "Lag under load (bufferbloat)",
+        "When the line is busy, an overfilled buffer in the router or modem makes every packet wait. Calls and games stutter while something downloads, even on a fast line.",
+        "The speed test pings 1.1.1.1 while the line is idle and again while downloading and uploading, and grades how much the ping rises.",
+        "If the router has SQM, Smart Queue or a QoS mode using fq_codel or CAKE, turn it on and set it to about 90% of your measured speeds.",
+    ),
+    t(
+        "network/wifi-band",
+        "On 2.4 GHz with 5 GHz available",
+        "2.4 GHz reaches further but is slower and more crowded. The same network on 5 GHz is usually several times faster nearby.",
+        "From the Wi-Fi connection and the networks heard around you.",
+        "Forget the network and reconnect, or give the two bands different names on the router so you can pick 5 GHz.",
+    ),
+    t(
+        "network/wifi-channel",
+        "A crowded Wi-Fi channel",
+        "Networks on the same or overlapping channels take turns, so a busy channel slows everyone on it.",
+        "From the networks heard around you, weighted by signal strength and, on 2.4 GHz, by how much their channels overlap.",
+        "Change the channel in the router's wireless settings to the quieter one suggested, or let the router pick automatically.",
+    ),
+    t(
+        "network/dns-typos",
+        "The DNS server redirects mistyped addresses",
+        "Some providers' DNS servers answer for addresses that don't exist, sending typos to their own ad or search pages.",
+        "PC Tools asks for a made-up name; a correct server says it doesn't exist.",
+        "Use a public DNS server such as Cloudflare or Quad9 from the DNS settings on the Network page.",
+    ),
+    t(
+        "network/isp-loss",
+        "Packets lost beyond the router",
+        "Your own network is fine but packets are lost on the way out. That is the line, the modem or the provider.",
+        "PC Tools pings the router and the internet side by side, so loss on one but not the other shows where it starts.",
+        "Restart the modem, check its cable, and if it keeps happening, report it to the provider with these numbers.",
+    ),
+    // What Windows itself uses
+    t(
+        "windows-space/component-store",
+        "Component store (WinSxS)",
+        "Every Windows component and the older versions updates replaced. Explorer counts it twice: most of what it shows is the same files as System32.",
+        "Measured with DISM /AnalyzeComponentStore, which gives the real size and what a cleanup could remove.",
+        "Maintenance's component store cleanup removes superseded versions safely. Never delete files in WinSxS by hand.",
+    ),
+    t(
+        "windows-space/hibernation",
+        "Hibernation file",
+        "hiberfil.sys holds memory while the PC hibernates, and Fast Startup uses it too.",
+        "The file's size on the system drive.",
+        "If you never hibernate, \"powercfg /hibernate off\" in an admin terminal removes it, but Fast Startup stops too. \"powercfg /h /type reduced\" keeps Fast Startup with a smaller file.",
+    ),
+    t(
+        "windows-space/page-file",
+        "Page file",
+        "pagefile.sys is where Windows moves memory when RAM runs short, and where a blue screen writes its dump.",
+        "The file's size on the system drive.",
+        "Leave it to Windows. Shrinking or turning it off makes apps crash when memory runs out and stops crash dumps being written.",
+    ),
+    t(
+        "windows-space/swap-file",
+        "Swap file",
+        "swapfile.sys holds suspended Store apps. It's usually small.",
+        "The file's size on the system drive.",
+        "Leave it; Windows sizes it.",
+    ),
+    t(
+        "windows-space/restore-points",
+        "Restore points",
+        "Copies of system files and settings from before driver, update and app installs, so a bad change can be undone.",
+        "From the shadow storage Windows keeps for the system drive (needs administrator rights).",
+        "Keep them. If they take too much, lower the limit under System Protection, Configure (sysdm.cpl).",
+    ),
+    t(
+        "windows-space/reserved-storage",
+        "Reserved storage",
+        "Space Windows keeps free so updates can install even when the drive is nearly full. Temporary files use it in the meantime.",
+        "From fsutil storagereserve query (needs administrator rights).",
+        "Leave it on. Turning it off gains a few GB but makes updates fail once the drive fills up.",
+    ),
+    t(
+        "windows-space/old-windows",
+        "Previous Windows (Windows.old)",
+        "The previous version of Windows, kept after a feature update so you can go back within 10 days.",
+        "The size of the Windows.old folder.",
+        "After 10 days, Maintenance can remove it safely; Windows usually removes it itself later.",
+    ),
+    t(
+        "windows-space/upgrade-leftovers",
+        "Upgrade leftovers",
+        "Setup files from a feature update ($Windows.~BT, $Windows.~WS) that weren't cleared away.",
+        "The size of those folders.",
+        "Maintenance removes them safely.",
+    ),
+    t(
+        "windows-space/update-downloads",
+        "Downloaded updates",
+        "Update packages Windows Update downloaded; once installed they aren't needed.",
+        "The size of SoftwareDistribution\\Download.",
+        "Maintenance clears them, stopping Windows Update briefly while it does.",
+    ),
+    t(
+        "windows-space/delivery-optimization",
+        "Delivery Optimization cache",
+        "Update pieces kept to share with other PCs on your network or the internet.",
+        "The size of the Delivery Optimization cache.",
+        "Maintenance clears it safely; Windows rebuilds it only as needed.",
+    ),
+    t(
+        "windows-space/crash-dumps",
+        "Crash dumps",
+        "Memory written out when Windows or an app crashed, for working out why.",
+        "The size of the minidumps, MEMORY.DMP and app crash dumps.",
+        "Look at them on Diagnose first; then Maintenance can remove them.",
+    ),
+];
+
+pub fn topic(id: &str) -> Option<&'static Topic> {
+    TOPICS.iter().find(|t| t.id == id)
+}
+
+impl crate::health::Finding {
+    /// The help topic for this finding.
+    pub fn help(&self) -> &'static str {
+        let m = self.message.to_ascii_lowercase();
+        match self.area.as_str() {
+            "Disk" if m.contains("free") => "health/low-space",
+            "Disk" => "health/disk-concern",
+            "Updates" => "health/restart-pending",
+            "Security" if m.contains("bitlocker") || m.contains("encrypt") => "security/bitlocker",
+            "Security" if m.contains("firewall") => "security/firewall",
+            "Security" if m.contains("smartscreen") => "security/smartscreen",
+            "Security" if m.contains("uac") || m.contains("user account control") => "security/uac",
+            "Security" => "security/antivirus",
+            "Stability" if self.severity == crate::health::Severity::Critical => "health/crashes",
+            "Stability" => "health/disk-errors",
+            "Battery" => "sleep/battery-wear",
+            _ => "health/startup",
+        }
+    }
+}
+
+impl crate::crashes::Kind {
+    pub fn help(self) -> &'static str {
+        use crate::crashes::Kind;
+        match self {
+            Kind::BlueScreen => "crashes/bluescreen",
+            Kind::Unexpected => "crashes/unexpected-restart",
+            Kind::Frozen => "crashes/freeze",
+            Kind::Hardware => "crashes/hardware",
+            Kind::AppCrash | Kind::AppHang => "crashes/app",
+        }
+    }
+}
+
+impl crate::crashes::Lead {
+    pub fn help(&self) -> &'static str {
+        if self.title.contains("froze") {
+            "crashes/freeze"
+        } else {
+            "crashes/driver"
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_topic_is_complete_and_unique() {
+        let mut ids: Vec<&str> = TOPICS.iter().map(|t| t.id).collect();
+        ids.sort();
+        let before = ids.len();
+        ids.dedup();
+        assert_eq!(before, ids.len(), "duplicate topic ids");
+        for t in TOPICS {
+            assert!(t.id.contains('/'), "{}", t.id);
+            assert!(
+                !t.title.is_empty() && t.means.len() > 40 && t.found.len() > 20 && t.todo.len() > 15,
+                "{}",
+                t.id
+            );
+            assert!(
+                !t.means.contains('\u{2014}') && !t.todo.contains('\u{2014}'),
+                "{} uses an em dash",
+                t.id
+            );
+        }
+    }
+
+    /// Every id a finding can carry has a page.
+    #[test]
+    fn every_finding_points_at_a_page() {
+        use crate::sleep::{SleepReport, Wake, WakeKind};
+        for k in crate::winspace::Kind::ALL {
+            assert!(topic(&k.help_id()).is_some(), "{}", k.help_id());
+        }
+        for kind in [
+            crate::crashes::Kind::BlueScreen,
+            crate::crashes::Kind::Unexpected,
+            crate::crashes::Kind::Frozen,
+            crate::crashes::Kind::Hardware,
+            crate::crashes::Kind::AppCrash,
+        ] {
+            assert!(topic(kind.help()).is_some());
+        }
+        let wake = |kind, source: &str| Wake {
+            slept: None,
+            woke: None,
+            kind,
+            source: source.into(),
+            timer: None,
+        };
+        let r = SleepReport {
+            wakes: vec![wake(WakeKind::Timer, "t"), wake(WakeKind::Device, "m"), wake(WakeKind::Device, "m")],
+            ..Default::default()
+        };
+        for f in r.findings() {
+            assert!(topic(f.help).is_some(), "{}", f.help);
+        }
+        for go in [
+            crate::guide::Go::Health,
+            crate::guide::Go::Storage,
+            crate::guide::Go::Maintenance,
+            crate::guide::Go::Repair,
+            crate::guide::Go::Software,
+            crate::guide::Go::StartupApps,
+            crate::guide::Go::Crashes,
+            crate::guide::Go::Boot,
+            crate::guide::Go::Sleep,
+        ] {
+            assert!(
+                topic(
+                    crate::guide::Step {
+                        severity: crate::sleep::Severity::Info,
+                        title: String::new(),
+                        detail: String::new(),
+                        go: Some(go),
+                        help: ""
+                    }
+                    .help()
+                )
+                .is_some()
+            );
+        }
+    }
+}

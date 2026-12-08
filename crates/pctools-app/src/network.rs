@@ -464,7 +464,13 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
         });
         if let Some(g) = r.grade {
             ui.add_space(4.0);
-            ui::info_bar(ui, grade_level, "", g.advice());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width() - 30.0);
+                    ui::info_bar(ui, grade_level, "", g.advice());
+                });
+                ui::help_button(ui, "network/bufferbloat");
+            });
         }
         for note in &r.notes {
             ui::info_bar(ui, Level::Caution, "", note);

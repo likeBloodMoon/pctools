@@ -78,7 +78,9 @@ pub fn section(w: &mut WinSpace, ui: &mut Ui, is_admin: bool) -> Option<Wish> {
         if let Some(note) = &i.note {
             text.push_str(&format!("\n{note}"));
         }
+        let help: &'static str = pctools_core::help::topic(&i.kind.help_id()).map_or("", |t| t.id);
         ui::settings_row(ui, glyph, i.kind.title(), &text, |ui| {
+            ui::help_button(ui, help);
             ui::badge(ui, badge, color);
             ui.add_space(8.0);
             match i.bytes {

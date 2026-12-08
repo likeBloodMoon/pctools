@@ -80,6 +80,33 @@ pub struct Step {
     pub title: String,
     pub detail: String,
     pub go: Option<Go>,
+    /// The help topic, when it isn't the one for where `go` leads.
+    #[serde(skip)]
+    pub help: &'static str,
+}
+
+impl Step {
+    fn about(mut self, help: &'static str) -> Self {
+        self.help = help;
+        self
+    }
+
+    /// The help topic for this step.
+    pub fn help(&self) -> &'static str {
+        if !self.help.is_empty() {
+            return self.help;
+        }
+        match self.go {
+            Some(Go::StartupApps) => "health/startup",
+            Some(Go::Storage) => "health/low-space",
+            Some(Go::Repair) => "repair/system-files",
+            Some(Go::Maintenance) | Some(Go::Software) => "updates/failed",
+            Some(Go::Crashes) => "crashes/driver",
+            Some(Go::Boot) => "boot/slow",
+            Some(Go::Sleep) => "sleep/drain",
+            Some(Go::Health) | None => "health/disk-concern",
+        }
+    }
 }
 
 fn step(severity: Severity, title: impl Into<String>, detail: impl Into<String>, go: Option<Go>) -> Step {
@@ -88,6 +115,7 @@ fn step(severity: Severity, title: impl Into<String>, detail: impl Into<String>,
         title: title.into(),
         detail: detail.into(),
         go,
+        help: "",
     }
 }
 
@@ -153,12 +181,15 @@ pub fn slow_start(boot: &BootReport, health: &HealthReport) -> Vec<Step> {
             SlowKind::Service => "Update the program this service belongs to.",
             _ => "It belongs to Windows; a pending update or a full disk is the usual reason.",
         };
-        steps.push(step(
-            if times >= 3 { Severity::Caution } else { Severity::Info },
-            format!("{name} slowed {times} {}", if times == 1 { "start" } else { "starts" }),
-            format!("By up to {:.1} s. {what}", extra as f64 / 1000.0),
-            Some(if kind == SlowKind::App { Go::StartupApps } else { Go::Boot }),
-        ));
+        steps.push(
+            step(
+                if times >= 3 { Severity::Caution } else { Severity::Info },
+                format!("{name} slowed {times} {}", if times == 1 { "start" } else { "starts" }),
+                format!("By up to {:.1} s. {what}", extra as f64 / 1000.0),
+                Some(if kind == SlowKind::App { Go::StartupApps } else { Go::Boot }),
+            )
+            .about(if kind == SlowKind::App { "boot/startup-app" } else { "boot/slow" }),
+        );
     }
     if health.startup_count > 15 {
         steps.push(step(
@@ -169,12 +200,15 @@ pub fn slow_start(boot: &BootReport, health: &HealthReport) -> Vec<Step> {
         ));
     }
     if !health.disk_health.is_empty() && health.disk_health.iter().all(|d| d.media_type.eq_ignore_ascii_case("HDD")) {
-        steps.push(step(
-            Severity::Caution,
-            "Windows is on a hard disk",
-            "Moving Windows to an SSD is the biggest single speed-up a PC can get: starts go from minutes to seconds.",
-            Some(Go::Health),
-        ));
+        steps.push(
+            step(
+                Severity::Caution,
+                "Windows is on a hard disk",
+                "Moving Windows to an SSD is the biggest single speed-up a PC can get: starts go from minutes to seconds.",
+                Some(Go::Health),
+            )
+            .about("boot/slow"),
+        );
     }
     if let Some(c) = system_drive(health)
         && matches!(c.pressure, Pressure::Low | Pressure::Critical)
@@ -187,12 +221,15 @@ pub fn slow_start(boot: &BootReport, health: &HealthReport) -> Vec<Step> {
         ));
     }
     if restart_pending(health) {
-        steps.push(step(
-            Severity::Info,
-            "A restart is pending",
-            "The next start finishes installing updates, so it will be slower once.",
-            None,
-        ));
+        steps.push(
+            step(
+                Severity::Info,
+                "A restart is pending",
+                "The next start finishes installing updates, so it will be slower once.",
+                None,
+            )
+            .about("health/restart-pending"),
+        );
     }
     finish(
         steps,
@@ -216,7 +253,7 @@ pub fn crashes(c: &CrashReport, health: &HealthReport) -> Vec<Step> {
             Confidence::Medium => Severity::Caution,
             Confidence::Low => Severity::Info,
         };
-        steps.push(step(sev, &l.title, &l.detail, Some(Go::Crashes)));
+        steps.push(step(sev, &l.title, &l.detail, Some(Go::Crashes)).about(l.help()));
     }
     let memory = c
         .crashes
@@ -229,7 +266,7 @@ pub fn crashes(c: &CrashReport, health: &HealthReport) -> Vec<Step> {
             format!("{} point at memory", crate::format::count(memory as u64, "blue screen")),
             "Test the RAM: run \"Windows Memory Diagnostic\" (mdsched.exe), which checks it at the next restart. If memory is overclocked (XMP or EXPO), try it at default speed first.",
             Some(Go::Crashes),
-        ));
+        ).about("crashes/memory"));
     }
     let hardware = c.crashes.iter().filter(|x| x.kind == Kind::Hardware).count();
     if hardware > 0 {
@@ -238,7 +275,7 @@ pub fn crashes(c: &CrashReport, health: &HealthReport) -> Vec<Step> {
             format!("The hardware reported {}", crate::format::count(hardware as u64, "error")),
             "Check temperatures and remove any overclock. Repeated errors from the same part point at that part, or at the power supply.",
             Some(Go::Crashes),
-        ));
+        ).about("crashes/hardware"));
     }
     for d in health
         .disk_health
@@ -269,12 +306,15 @@ pub fn crashes(c: &CrashReport, health: &HealthReport) -> Vec<Step> {
     }
     apps.sort_by_key(|a| std::cmp::Reverse(a.1));
     if let Some(&(app, n)) = apps.first().filter(|a| a.1 >= 3) {
-        steps.push(step(
-            Severity::Info,
-            format!("{app} crashed or hung {}", crate::format::times(n as u64)),
-            "Update or reinstall it; if it started after a recent update, that update is the suspect.",
-            Some(Go::Crashes),
-        ));
+        steps.push(
+            step(
+                Severity::Info,
+                format!("{app} crashed or hung {}", crate::format::times(n as u64)),
+                "Update or reinstall it; if it started after a recent update, that update is the suspect.",
+                Some(Go::Crashes),
+            )
+            .about("crashes/app"),
+        );
     }
     finish(
         steps,
@@ -291,7 +331,7 @@ pub fn battery(s: &SleepReport) -> Vec<Step> {
     let mut steps: Vec<Step> = s
         .findings()
         .into_iter()
-        .map(|f| step(f.severity, f.title, f.detail, Some(Go::Sleep)))
+        .map(|f| step(f.severity, f.title, f.detail, Some(Go::Sleep)).about(f.help))
         .collect();
     if s.batteries.is_empty() {
         steps.push(step(
@@ -385,16 +425,19 @@ pub fn updates(failures: &[UpdateFailure], health: &HealthReport) -> Vec<Step> {
     for (title, code, n, last) in seen.into_iter().take(6) {
         let (meaning, go) = update_error(code);
         let when = last.map(|t| format!(" Last on {}.", t.format("%-d %b"))).unwrap_or_default();
-        steps.push(step(
-            if n >= 2 { Severity::Bad } else { Severity::Caution },
-            format!(
-                "{} failed {} (0x{code:08X})",
-                if title.is_empty() { "An update" } else { title },
-                crate::format::times(n as u64)
-            ),
-            format!("{meaning}{when}"),
-            go.or(Some(Go::Software)),
-        ));
+        steps.push(
+            step(
+                if n >= 2 { Severity::Bad } else { Severity::Caution },
+                format!(
+                    "{} failed {} (0x{code:08X})",
+                    if title.is_empty() { "An update" } else { title },
+                    crate::format::times(n as u64)
+                ),
+                format!("{meaning}{when}"),
+                go.or(Some(Go::Software)),
+            )
+            .about("updates/failed"),
+        );
     }
     if let Some(c) = system_drive(health)
         && c.free < 20 * 1024 * 1024 * 1024
@@ -407,12 +450,15 @@ pub fn updates(failures: &[UpdateFailure], health: &HealthReport) -> Vec<Step> {
         ));
     }
     if restart_pending(health) {
-        steps.push(step(
-            Severity::Caution,
-            "Restart first",
-            "A restart is pending, and Windows won't install more until it happens.",
-            None,
-        ));
+        steps.push(
+            step(
+                Severity::Caution,
+                "Restart first",
+                "A restart is pending, and Windows won't install more until it happens.",
+                None,
+            )
+            .about("health/restart-pending"),
+        );
     }
     if !failures.is_empty() {
         steps.push(step(

@@ -649,3 +649,69 @@ pub fn loading_card(ui: &mut Ui, text: &str) {
         }
     });
 }
+
+fn help_slot() -> egui::Id {
+    static ID: std::sync::OnceLock<egui::Id> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| egui::Id::unique("pctools-help-topic"))
+}
+
+/// A small "?" that opens the help page for `topic`.
+pub fn help_button(ui: &mut Ui, topic: &'static str) -> Response {
+    let pal = p();
+    let r = ui
+        .add(egui::Button::new(RichText::new(icon::QUESTION).size(15.0).color(pal.text3)).frame(false))
+        .on_hover_text("What does this mean?")
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "What does this mean?"));
+    if r.clicked() {
+        ui.ctx().data_mut(|d| d.insert_temp(help_slot(), topic));
+    }
+    r
+}
+
+/// The open help page, if any, over everything else. Call once a frame.
+pub fn help_window(ctx: &egui::Context) {
+    let Some(id) = ctx.data(|d| d.get_temp::<&'static str>(help_slot())) else {
+        return;
+    };
+    let Some(topic) = pctools_core::help::topic(id) else {
+        ctx.data_mut(|d| d.remove::<&'static str>(help_slot()));
+        return;
+    };
+    let pal = p();
+    let fade = motion::intro(ctx, help_slot().with(id), motion::FAST);
+    let modal = egui::Modal::new(help_slot().with("modal"))
+        .frame(
+            egui::Frame::new()
+                .fill(pal.card)
+                .stroke(Stroke::new(1.0, pal.card_stroke))
+                .corner_radius(CARD_RADIUS)
+                .shadow(shadow())
+                .inner_margin(egui::Margin::same(22)),
+        )
+        .show(ctx, |ui| {
+            ui.multiply_opacity(fade);
+            ui.set_max_width(520.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::LIFEBUOY).size(22.0).color(pal.accent_text));
+                ui.label(RichText::new(topic.title).font(theme::semibold(18.0)).color(pal.text));
+            });
+            ui.add_space(10.0);
+            for (head, body) in [
+                ("What it means", topic.means),
+                ("How PC Tools found it", topic.found),
+                ("What to do", topic.todo),
+            ] {
+                ui.label(RichText::new(head).small().strong().color(pal.text2));
+                ui.label(RichText::new(body).color(pal.text));
+                ui.add_space(10.0);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                primary_button(ui, icon::CHECK, "Got it").clicked()
+            })
+            .inner
+        });
+    if modal.inner || modal.should_close() {
+        ctx.data_mut(|d| d.remove::<&'static str>(help_slot()));
+    }
+}

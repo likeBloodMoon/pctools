@@ -71,7 +71,10 @@ pub fn tab(ui: &mut Ui, r: &SleepReport) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(l.icon()).size(20.0).color(l.color()));
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(&f.title).font(theme::semibold(15.0)).color(pal.text));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&f.title).font(theme::semibold(15.0)).color(pal.text));
+                            ui::help_button(ui, f.help);
+                        });
                         ui.label(RichText::new(&f.detail).color(pal.text2));
                     });
                 });

@@ -499,6 +499,7 @@ impl eframe::App for PcToolsApp {
                         });
                     });
             });
+        ui::help_window(ui.ctx());
     }
 }
 

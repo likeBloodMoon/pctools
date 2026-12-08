@@ -15,6 +15,7 @@ pub mod exit;
 pub mod format;
 pub mod guide;
 pub mod health;
+pub mod help;
 pub mod journal;
 pub mod log;
 pub mod model;

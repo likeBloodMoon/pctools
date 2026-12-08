@@ -221,7 +221,10 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
                     ui.label(RichText::new(level.icon()).size(20.0).color(level.color()));
                     ui.vertical(|ui| {
                         ui.set_max_width((ui.available_width() - 190.0).max(240.0));
-                        ui.label(RichText::new(&s.title).font(theme::semibold(15.0)).color(pal.text));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&s.title).font(theme::semibold(15.0)).color(pal.text));
+                            ui::help_button(ui, s.help());
+                        });
                         ui.label(RichText::new(&s.detail).color(pal.text2));
                     });
                     if let Some(target) = s.go {
@@ -327,6 +330,7 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&l.title).font(theme::semibold(15.0)).color(pal.text));
                             ui::badge(ui, label, color);
+                            ui::help_button(ui, l.help());
                         });
                         ui.label(RichText::new(&l.detail).color(pal.text2));
                     });
