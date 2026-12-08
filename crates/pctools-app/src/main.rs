@@ -11,6 +11,7 @@ mod network;
 mod pages;
 mod repair;
 mod schedules;
+mod software;
 mod theme;
 mod tweaks;
 mod ui;

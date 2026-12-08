@@ -585,3 +585,144 @@ pub fn schedules() -> Vec<pctools_core::profiles::ScheduledTask> {
         },
     ]
 }
+
+/// Updates and apps for screenshots; installing and removing pretend.
+pub mod software {
+    use pctools_core::action::{ActionResult, Mode, Status};
+    use pctools_core::software::apps::{InstalledApp, REMOVABLE};
+    use pctools_core::software::updates::{UpdateStatus, WinUpdate};
+    use pctools_core::software::winget::AppUpgrade;
+
+    pub fn status() -> UpdateStatus {
+        let u = |id: &str, title: &str, kb: &str, size: u64, severity: &str, driver: bool, optional: bool| WinUpdate {
+            id: id.into(),
+            title: title.into(),
+            kb: vec![kb.into()],
+            size,
+            severity: severity.into(),
+            driver,
+            optional,
+            may_restart: !driver && !kb.contains("2267602"),
+        };
+        UpdateStatus {
+            pending: vec![
+                u(
+                    "1",
+                    "2026-12 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems (KB5071234)",
+                    "KB5071234",
+                    812 << 20,
+                    "Important",
+                    false,
+                    false,
+                ),
+                u(
+                    "2",
+                    "2026-12 .NET 9.0.12 Security Update for x64 Client (KB5071301)",
+                    "KB5071301",
+                    64 << 20,
+                    "Important",
+                    false,
+                    false,
+                ),
+                u(
+                    "3",
+                    "Security Intelligence Update for Microsoft Defender Antivirus (KB2267602)",
+                    "KB2267602",
+                    98 << 20,
+                    "",
+                    false,
+                    false,
+                ),
+                u(
+                    "4",
+                    "Realtek Semiconductor Corp. - Extension - 10.0.26100.1",
+                    "",
+                    3 << 20,
+                    "",
+                    true,
+                    true,
+                ),
+            ],
+            restart_pending: false,
+            last_installed: chrono::Local::now().checked_sub_signed(chrono::Duration::days(9)),
+            paused_until: None,
+        }
+    }
+
+    pub fn install(chosen: &[WinUpdate], step: &dyn Fn(&str)) -> ActionResult {
+        step(&format!(
+            "Downloading {}",
+            pctools_core::format::count(chosen.len() as u64, "update")
+        ));
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        step(&format!(
+            "Installing {}",
+            pctools_core::format::count(chosen.len() as u64, "update")
+        ));
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let mut r = ActionResult::simple(
+            "windows-update",
+            Mode::Apply,
+            Status::Success,
+            format!(
+                "{} installed. Restart Windows to finish.",
+                pctools_core::format::count(chosen.len() as u64, "update")
+            ),
+        );
+        r.restart_required = true;
+        r
+    }
+
+    pub fn upgrades() -> Vec<AppUpgrade> {
+        let a = |name: &str, id: &str, v: &str, n: &str| AppUpgrade {
+            name: name.into(),
+            id: id.into(),
+            version: v.into(),
+            available: n.into(),
+            source: "winget".into(),
+        };
+        vec![
+            a("Git", "Git.Git", "2.47.0", "2.47.1"),
+            a("Microsoft Visual Studio Code", "Microsoft.VisualStudioCode", "1.95.1", "1.96.0"),
+            a("Mozilla Firefox (x64 en-US)", "Mozilla.Firefox", "133.0", "133.0.3"),
+            a("7-Zip 24.08 (x64)", "7zip.7zip", "24.08", "24.09"),
+            a(
+                "Microsoft Visual C++ 2015-2022 Redist…",
+                "Microsoft.VCRedist.2015+.x…",
+                "14.40.33810.0",
+                "14.42.34433.0",
+            ),
+        ]
+    }
+
+    pub fn upgrade(a: &AppUpgrade) -> ActionResult {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        ActionResult::simple(&a.id, Mode::Apply, Status::Success, "Updated.")
+    }
+
+    pub fn apps() -> Vec<InstalledApp> {
+        [
+            "copilot",
+            "news",
+            "weather",
+            "clipchamp",
+            "solitaire",
+            "tips",
+            "office-hub",
+            "xbox",
+            "phone-link",
+            "teams",
+        ]
+        .iter()
+        .filter_map(|id| REMOVABLE.iter().find(|a| a.id == *id))
+        .map(|a| InstalledApp {
+            id: a.id,
+            title: a.title,
+            what: a.what,
+            full_name: format!("{}_1.0.0.0_x64__8wekyb3d8bbwe", a.package),
+            family: format!("{}_8wekyb3d8bbwe", a.package),
+            version: "1.0.0.0".into(),
+        })
+        .collect()
+    }
+}

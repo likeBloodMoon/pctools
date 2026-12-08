@@ -166,7 +166,7 @@ pub fn primary_enabled(ui: &mut Ui, enabled: bool, glyph: &str, text: &str) -> R
 
 /// One item of the navigation pane: icon and label, with the accent "pill"
 /// on the left of the selected item.
-pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, note: Option<&str>) -> Response {
+pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool) -> Response {
     let pal = p();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
     let painter = ui.painter_at(rect.expand(2.0));
@@ -182,7 +182,7 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, note: Opt
         let pill = Rect::from_center_size(egui::pos2(rect.left() + 1.5, rect.center().y), Vec2::new(3.0, 16.0));
         painter.rect_filled(pill, CornerRadius::same(2), pal.accent_text);
     }
-    let text_color = if note.is_some() { pal.text3 } else { pal.text };
+    let text_color = pal.text;
     let icon_font = if selected {
         theme::icon_fill(17.0)
     } else {
@@ -202,15 +202,6 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, note: Opt
         FontId::proportional(14.0),
         text_color,
     );
-    if let Some(note) = note {
-        painter.text(
-            egui::pos2(rect.right() - 10.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            note,
-            FontId::proportional(11.0),
-            pal.text3,
-        );
-    }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 

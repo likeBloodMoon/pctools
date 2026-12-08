@@ -5,9 +5,14 @@ use std::time::Instant;
 
 use eframe::egui;
 
+#[derive(Default)]
 pub enum Job<T> {
+    #[default]
     Idle,
-    Running { rx: Receiver<T>, started: Instant },
+    Running {
+        rx: Receiver<T>,
+        started: Instant,
+    },
     Done(T),
 }
 

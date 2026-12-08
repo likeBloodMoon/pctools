@@ -70,14 +70,6 @@ impl Page {
         }
     }
 
-    /// The version a page arrives in, if it is not here yet.
-    pub fn arrives_in(self) -> Option<&'static str> {
-        match self {
-            Page::Software => Some("v0.6"),
-            _ => None,
-        }
-    }
-
     fn from_name(name: &str) -> Option<Page> {
         Page::ALL.into_iter().find(|p| p.title().eq_ignore_ascii_case(name))
     }
@@ -135,6 +127,7 @@ pub struct PcToolsApp {
     pub network: crate::network::Network,
     pub tweaks: crate::tweaks::TweaksPage,
     pub repair: crate::repair::RepairPage,
+    pub software: crate::software::SoftwarePage,
     /// Where the last exported report went, or why it could not be saved.
     pub saved_report: Option<Result<PathBuf, String>>,
     pub status: Option<String>,
@@ -173,6 +166,7 @@ impl PcToolsApp {
             network: crate::network::Network::new(),
             tweaks: crate::tweaks::TweaksPage::new(),
             repair: crate::repair::RepairPage::new(),
+            software: crate::software::SoftwarePage::new(),
             saved_report: None,
             status: None,
         };
@@ -245,7 +239,7 @@ impl PcToolsApp {
                     .hline(rect.x_range().shrink(8.0), rect.center().y, egui::Stroke::new(1.0, pal.divider));
                 ui.add_space(4.0);
             }
-            if ui::nav_item(ui, page.icon(), page.title(), self.page == page, page.arrives_in()).clicked() {
+            if ui::nav_item(ui, page.icon(), page.title(), self.page == page).clicked() {
                 self.page = page;
             }
         }
@@ -290,6 +284,7 @@ impl PcToolsApp {
                 || self.network.busy()
                 || self.tweaks.busy()
                 || self.repair.busy()
+                || self.software.busy()
             {
                 // Restarting now would leave a paused service or Explorer stopped.
                 ui.horizontal(|ui| {
@@ -300,7 +295,7 @@ impl PcToolsApp {
                             .color(pal.text3),
                     );
                 });
-            } else if ui::nav_item(ui, icon::SHIELD_STAR, "Restart as admin", false, None)
+            } else if ui::nav_item(ui, icon::SHIELD_STAR, "Restart as admin", false)
                 .on_hover_text("System cleanup locations, BitLocker status, disk wear and battery capacity need administrator rights.")
                 .clicked()
             {
@@ -321,6 +316,7 @@ impl eframe::App for PcToolsApp {
             || self.network.busy()
             || self.tweaks.busy()
             || self.repair.busy()
+            || self.software.busy()
             || self.maintenance.schedules.busy()
         {
             // Keep spinners and counters moving.
@@ -398,7 +394,10 @@ impl eframe::App for PcToolsApp {
                                     let logger = Arc::clone(&self.logger);
                                     crate::repair::page(&mut self.repair, ui, self.is_admin, &logger);
                                 }
-                                other => pages::coming_soon(ui, other),
+                                Page::Software => {
+                                    let logger = Arc::clone(&self.logger);
+                                    crate::software::page(&mut self.software, ui, self.is_admin, &logger);
+                                }
                             }
                             ui.add_space(32.0);
                         });

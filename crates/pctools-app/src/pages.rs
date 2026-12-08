@@ -782,19 +782,3 @@ pub fn log(app: &mut PcToolsApp, ui: &mut Ui) {
         }
     });
 }
-
-// --------------------------------------------------------------- not yet ---
-
-pub fn coming_soon(ui: &mut Ui, page: Page) {
-    ui::page_header(ui, page.title(), "");
-    let what = match page {
-        Page::Software => "Windows Update, winget upgrades, problem devices, and preinstalled-app removal from an allowlist.",
-        _ => "",
-    };
-    ui::info_bar(
-        ui,
-        Level::Info,
-        &format!("Arrives in {}", page.arrives_in().unwrap_or("a later version")),
-        what,
-    );
-}

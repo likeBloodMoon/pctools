@@ -1,0 +1,623 @@
+//! The Software page: Windows Update, app updates with winget, and built-in
+//! apps to remove. Each tab lists, then shows a plan, then runs it.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use eframe::egui::{self, RichText, Ui};
+use egui_phosphor::regular as icon;
+
+use pctools_core::action::{ActionResult, Mode, Status};
+use pctools_core::format::format_bytes;
+use pctools_core::log::Logger;
+use pctools_core::software::apps::{InstalledApp, RemovedApps};
+use pctools_core::software::updates::UpdateStatus;
+use pctools_core::software::winget::AppUpgrade;
+
+use crate::demo;
+use crate::job::Job;
+use crate::theme::{self, p};
+use crate::ui::{self, Level};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Windows,
+    Apps,
+    Builtin,
+}
+
+/// A plan shown before anything runs, the run, and what came of it.
+#[derive(Default)]
+struct Batch {
+    plan: Option<Vec<ActionResult>>,
+    job: Job<Vec<ActionResult>>,
+    step: Arc<Mutex<String>>,
+    /// Bring the plan into view once, since Review sits under the list.
+    scroll: bool,
+}
+
+impl Batch {
+    fn busy(&self) -> bool {
+        self.job.is_running()
+    }
+
+    fn propose(&mut self, plan: Vec<ActionResult>) {
+        self.plan = Some(plan);
+        self.scroll = true;
+    }
+
+    fn start(&mut self, ctx: &egui::Context, work: impl FnOnce(&dyn Fn(&str)) -> Vec<ActionResult> + Send + 'static) {
+        self.plan = None;
+        let step = Arc::clone(&self.step);
+        self.job = Job::spawn(ctx, move || {
+            work(&|s: &str| {
+                if let Ok(mut x) = step.lock() {
+                    *x = s.to_string();
+                }
+            })
+        });
+    }
+}
+
+pub struct SoftwarePage {
+    tab: Tab,
+    status: Job<Result<UpdateStatus, String>>,
+    upgrades: Job<Result<Vec<AppUpgrade>, String>>,
+    apps: Job<Result<Vec<InstalledApp>, String>>,
+    removed: RemovedApps,
+    /// What is ticked on each tab: update ids, winget ids, app ids.
+    pick_updates: BTreeSet<String>,
+    pick_upgrades: BTreeSet<String>,
+    pick_apps: BTreeSet<&'static str>,
+    /// The waiting updates have been ticked for this list.
+    ticked: bool,
+    windows: Batch,
+    winget: Batch,
+    builtin: Batch,
+}
+
+impl SoftwarePage {
+    pub fn new() -> Self {
+        Self {
+            tab: Tab::Windows,
+            status: Job::Idle,
+            upgrades: Job::Idle,
+            apps: Job::Idle,
+            removed: RemovedApps::load(&RemovedApps::default_path()),
+            pick_updates: BTreeSet::new(),
+            pick_upgrades: BTreeSet::new(),
+            pick_apps: BTreeSet::new(),
+            ticked: false,
+            windows: Batch::default(),
+            winget: Batch::default(),
+            builtin: Batch::default(),
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.windows.busy() || self.winget.busy() || self.builtin.busy()
+    }
+
+    fn check_windows(&mut self, ctx: &egui::Context) {
+        self.ticked = false;
+        self.status = Job::spawn(ctx, || {
+            if demo::enabled() {
+                Ok(demo::software::status())
+            } else {
+                pctools_win::updates::status()
+            }
+        });
+    }
+
+    fn check_apps(&mut self, ctx: &egui::Context) {
+        self.upgrades = Job::spawn(ctx, || {
+            if demo::enabled() {
+                Ok(demo::software::upgrades())
+            } else {
+                pctools_win::winget::upgrades()
+            }
+        });
+    }
+
+    fn check_builtin(&mut self, ctx: &egui::Context) {
+        self.apps = Job::spawn(ctx, || {
+            if demo::enabled() {
+                Ok(demo::software::apps())
+            } else {
+                pctools_win::apps::installed()
+            }
+        });
+    }
+}
+
+pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
+    let was = [s.windows.busy(), s.winget.busy(), s.builtin.busy()];
+    for j in [&mut s.windows.job, &mut s.winget.job, &mut s.builtin.job] {
+        j.poll();
+    }
+    // A finished run changes the lists; read them again.
+    if was[0] && !s.windows.busy() {
+        s.check_windows(ui.ctx());
+    }
+    if was[1] && !s.winget.busy() {
+        s.pick_upgrades.clear();
+        s.check_apps(ui.ctx());
+    }
+    if was[2] && !s.builtin.busy() {
+        s.pick_apps.clear();
+        s.removed = RemovedApps::load(&RemovedApps::default_path());
+        s.check_builtin(ui.ctx());
+    }
+    s.status.poll();
+    s.upgrades.poll();
+    s.apps.poll();
+
+    ui::page_header(
+        ui,
+        "Software",
+        "Windows updates, app updates and built-in apps. Every change shows its plan first.",
+    );
+    ui::tabs(
+        ui,
+        &mut s.tab,
+        &[
+            (Tab::Windows, "Windows Update"),
+            (Tab::Apps, "App updates"),
+            (Tab::Builtin, "Built-in apps"),
+        ],
+    );
+    match s.tab {
+        Tab::Windows => windows_tab(s, ui, is_admin || demo::enabled(), logger),
+        Tab::Apps => apps_tab(s, ui, logger),
+        Tab::Builtin => builtin_tab(s, ui, logger),
+    }
+}
+
+fn level(status: Status) -> Level {
+    match status {
+        Status::Success => Level::Good,
+        Status::Warning => Level::Caution,
+        Status::Failed => Level::Bad,
+        Status::Skipped => Level::Neutral,
+    }
+}
+
+/// The plan, the progress or the results of a batch. Returns true when Start
+/// was pressed.
+fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) -> bool {
+    let pal = p();
+    let mut start = false;
+    if let Some(secs) = b.job.elapsed_secs() {
+        let step = b.step.lock().map(|s| s.clone()).unwrap_or_default();
+        ui::card(ui, |ui| {
+            ui::working(ui, &format!("{} · {secs:.0} s", if step.is_empty() { "Starting" } else { &step }))
+        });
+        ui.add_space(12.0);
+        return false;
+    }
+    if b.scroll {
+        b.scroll = false;
+        ui.scroll_to_cursor(Some(egui::Align::TOP));
+    }
+    if let Some(plan) = &b.plan {
+        let mut cancel = false;
+        ui::card(ui, |ui| {
+            ui.label(RichText::new("This will").font(theme::semibold(16.0)).color(pal.text));
+            ui.add_space(4.0);
+            for r in plan {
+                ui.label(RichText::new(&r.detail).color(pal.text));
+                for c in &r.changes {
+                    let size = c
+                        .bytes
+                        .filter(|b| *b > 0)
+                        .map(|b| format!("  ({})", format_bytes(b)))
+                        .unwrap_or_default();
+                    ui.label(
+                        RichText::new(format!("      {}: {}{size}", c.target, c.what))
+                            .small()
+                            .color(pal.text2),
+                    );
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                start = ui::primary_enabled(ui, can_start, icon::PLAY, start_label)
+                    .on_disabled_hover_text("Needs administrator rights: use Restart as admin in the sidebar.")
+                    .clicked();
+                cancel = ui::button(ui, icon::X, "Cancel").clicked();
+            });
+        });
+        if cancel {
+            b.plan = None;
+        }
+        ui.add_space(12.0);
+        return start;
+    }
+    if let Some(results) = b.job.done() {
+        ui::card(ui, |ui| {
+            for r in results {
+                let l = level(r.status);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(l.icon()).color(l.color()));
+                    ui.label(RichText::new(&r.detail).color(pal.text));
+                });
+            }
+            if results.iter().any(|r| r.restart_required) {
+                ui.add_space(4.0);
+                ui::info_bar(ui, Level::Info, "", "Restart Windows to finish.");
+            }
+        });
+        ui.add_space(12.0);
+    }
+    false
+}
+
+fn check_button(ui: &mut Ui, busy: bool, label: &str) -> bool {
+    ui::button_enabled(ui, !busy, icon::ARROWS_CLOCKWISE, label).clicked()
+}
+
+// ------------------------------------------------------- Windows Update ---
+
+fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
+    let pal = p();
+    if matches!(s.status, Job::Idle) {
+        s.check_windows(ui.ctx());
+    }
+    let busy = s.status.is_running() || s.windows.busy();
+    if let Some(secs) = s.status.elapsed_secs() {
+        ui::card(ui, |ui| ui::working(ui, &format!("Asking Windows Update… {secs:.0} s")));
+        return;
+    }
+    let status = match s.status.done() {
+        Some(Ok(st)) => st.clone(),
+        Some(Err(e)) => {
+            ui::info_bar(ui, Level::Caution, "Windows Update could not be read", e);
+            ui.add_space(8.0);
+            if check_button(ui, busy, "Try again") {
+                s.check_windows(ui.ctx());
+            }
+            return;
+        }
+        None => return,
+    };
+    // Tick what isn't optional when a list arrives.
+    if !s.ticked {
+        s.ticked = true;
+        s.pick_updates = status.pending.iter().filter(|u| !u.optional).map(|u| u.id.clone()).collect();
+    }
+
+    ui::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            let (glyph, color) = if status.pending.iter().any(|u| !u.optional) {
+                (icon::ARROW_CIRCLE_DOWN, pal.caution)
+            } else {
+                (icon::CHECK_CIRCLE, pal.good)
+            };
+            ui.label(RichText::new(glyph).size(30.0).color(color));
+            ui.vertical(|ui| {
+                ui.label(RichText::new(status.summary()).font(theme::semibold(16.0)).color(pal.text));
+                if let Some(t) = status.last_installed {
+                    ui::caption(ui, &format!("Last update installed {}", t.format("%-d %B %Y")));
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if check_button(ui, busy, "Check again") {
+                    s.check_windows(ui.ctx());
+                }
+            });
+        });
+        if let Some(until) = &status.paused_until {
+            ui.add_space(6.0);
+            ui::info_bar(
+                ui,
+                Level::Info,
+                "",
+                &format!("Updates are paused in Settings until {until}. PC Tools leaves that setting alone."),
+            );
+        }
+    });
+    ui.add_space(12.0);
+
+    let chosen: Vec<_> = status.pending.iter().filter(|u| s.pick_updates.contains(&u.id)).cloned().collect();
+    if batch_card(ui, &mut s.windows, "Install", is_admin) {
+        let logger = Arc::clone(logger);
+        let demo = demo::enabled();
+        s.windows.start(ui.ctx(), move |step| {
+            let r = if demo {
+                demo::software::install(&chosen, step)
+            } else {
+                pctools_win::updates::install(&chosen, Mode::Apply, is_admin, step)
+            };
+            logger.info(format!("windows-update {:?}: {}", r.status, r.detail));
+            vec![r]
+        });
+    }
+
+    if status.pending.is_empty() {
+        return;
+    }
+    for (title, optional) in [("Waiting", false), ("Optional", true)] {
+        let rows: Vec<_> = status.pending.iter().filter(|u| u.optional == optional).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        ui::section(ui, title);
+        for u in rows {
+            let mut on = s.pick_updates.contains(&u.id);
+            let mut tags = u.kb.clone();
+            if !u.severity.is_empty() {
+                tags.push(u.severity.clone());
+            }
+            if u.size > 0 {
+                tags.push(format!("up to {}", format_bytes(u.size)));
+            }
+            tags.retain(|t| !t.is_empty());
+            let tags = tags.join(" · ");
+            ui.push_id(&u.id, |ui| {
+                let glyph = if u.driver { icon::CPU } else { icon::SHIELD_CHECK };
+                ui::settings_row(ui, glyph, &u.title, &tags, |ui| {
+                    if ui::checkbox(ui, &mut on, !busy).changed() {
+                        if on {
+                            s.pick_updates.insert(u.id.clone());
+                        } else {
+                            s.pick_updates.remove(&u.id);
+                        }
+                        s.windows.plan = None;
+                    }
+                    if u.may_restart {
+                        ui::badge(ui, "may restart", pal.text3);
+                    }
+                });
+            });
+        }
+        ui.add_space(8.0);
+    }
+    ui.horizontal(|ui| {
+        let chosen: Vec<_> = status.pending.iter().filter(|u| s.pick_updates.contains(&u.id)).cloned().collect();
+        if ui::primary_enabled(ui, !chosen.is_empty() && !busy, icon::MAGNIFYING_GLASS, "Review install").clicked() {
+            s.windows
+                .propose(vec![pctools_win::updates::install(&chosen, Mode::Preview, is_admin, &|_| {})]);
+        }
+        ui::caption(ui, &format!("{} selected", s.pick_updates.len()));
+    });
+    if !is_admin {
+        ui.add_space(6.0);
+        ui::caption(ui, "Installing needs administrator rights: use Restart as admin in the sidebar.");
+    }
+}
+
+// ---------------------------------------------------------- App updates ---
+
+fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
+    let pal = p();
+    if matches!(s.upgrades, Job::Idle) {
+        s.check_apps(ui.ctx());
+    }
+    let busy = s.upgrades.is_running() || s.winget.busy();
+    if let Some(secs) = s.upgrades.elapsed_secs() {
+        ui::card(ui, |ui| ui::working(ui, &format!("Asking winget… {secs:.0} s")));
+        return;
+    }
+    let list = match s.upgrades.done() {
+        Some(Ok(l)) => l.clone(),
+        Some(Err(e)) => {
+            ui::info_bar(ui, Level::Caution, "", e);
+            ui.add_space(8.0);
+            if check_button(ui, busy, "Try again") {
+                s.check_apps(ui.ctx());
+            }
+            return;
+        }
+        None => return,
+    };
+
+    let chosen: Vec<AppUpgrade> = list.iter().filter(|a| s.pick_upgrades.contains(&a.id)).cloned().collect();
+    if batch_card(ui, &mut s.winget, "Update", true) {
+        let logger = Arc::clone(logger);
+        let demo = demo::enabled();
+        s.winget.start(ui.ctx(), move |step| {
+            chosen
+                .iter()
+                .enumerate()
+                .map(|(i, a)| {
+                    step(&format!("Updating {} ({} of {})", a.name, i + 1, chosen.len()));
+                    let r = if demo {
+                        demo::software::upgrade(a)
+                    } else {
+                        pctools_win::winget::upgrade(a, Mode::Apply, &|| false)
+                    };
+                    logger.info(format!("winget {} {:?}: {}", a.id, r.status, r.detail));
+                    ActionResult {
+                        detail: format!("{}: {}", a.name, r.detail),
+                        ..r
+                    }
+                })
+                .collect()
+        });
+    }
+
+    ui::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            let text = match list.len() {
+                0 => "Every app winget knows is up to date.".to_string(),
+                n => format!("{} can be updated.", pctools_core::format::count(n as u64, "app")),
+            };
+            ui.label(RichText::new(text).font(theme::semibold(16.0)).color(pal.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if check_button(ui, busy, "Check again") {
+                    s.pick_upgrades.clear();
+                    s.check_apps(ui.ctx());
+                }
+            });
+        });
+        ui::caption(
+            ui,
+            "From winget, Windows' package manager. Apps update silently with their own installers.",
+        );
+    });
+    ui.add_space(12.0);
+    for a in &list {
+        let mut on = s.pick_upgrades.contains(&a.id);
+        ui.push_id(&a.id, |ui| {
+            ui::settings_row(
+                ui,
+                icon::PACKAGE,
+                &a.name,
+                &format!("{} to {} · {}", a.version, a.available, a.id),
+                |ui| {
+                    if a.id_complete() {
+                        if ui::checkbox(ui, &mut on, !busy).changed() {
+                            if on {
+                                s.pick_upgrades.insert(a.id.clone());
+                            } else {
+                                s.pick_upgrades.remove(&a.id);
+                            }
+                            s.winget.plan = None;
+                        }
+                    } else {
+                        ui::badge(ui, "update it in the app", pal.text3);
+                    }
+                },
+            );
+        });
+    }
+    if !list.is_empty() {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui::button_enabled(ui, !busy, "", "Select all").clicked() {
+                s.pick_upgrades = list.iter().filter(|a| a.id_complete()).map(|a| a.id.clone()).collect();
+                s.winget.plan = None;
+            }
+            let ok = !s.pick_upgrades.is_empty() && !busy;
+            if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Review updates").clicked() {
+                let chosen: Vec<_> = list.iter().filter(|a| s.pick_upgrades.contains(&a.id)).collect();
+                s.winget.propose(
+                    chosen
+                        .iter()
+                        .map(|a| pctools_win::winget::upgrade(a, Mode::Preview, &|| false))
+                        .collect(),
+                );
+            }
+            ui::caption(ui, &format!("{} selected", s.pick_upgrades.len()));
+        });
+    }
+}
+
+// -------------------------------------------------------- Built-in apps ---
+
+fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
+    if matches!(s.apps, Job::Idle) {
+        s.check_builtin(ui.ctx());
+    }
+    let busy = s.apps.is_running() || s.builtin.busy();
+    ui::info_bar(
+        ui,
+        Level::Info,
+        "",
+        "Apps are removed for your account only and can be installed again from the Microsoft Store. Only apps on PC Tools' list are shown; the Store, App Installer and Windows Security never are.",
+    );
+    ui.add_space(12.0);
+
+    let installed = match s.apps.done() {
+        Some(Ok(l)) => l.clone(),
+        Some(Err(e)) => {
+            ui::info_bar(ui, Level::Caution, "", e);
+            return;
+        }
+        None => {
+            ui::card(ui, |ui| ui::working(ui, "Reading installed apps…"));
+            return;
+        }
+    };
+
+    let chosen: Vec<InstalledApp> = installed.iter().filter(|a| s.pick_apps.contains(a.id)).cloned().collect();
+    if batch_card(ui, &mut s.builtin, "Remove", true) {
+        let logger = Arc::clone(logger);
+        let demo = demo::enabled();
+        let chosen = chosen.clone();
+        s.builtin.start(ui.ctx(), move |step| {
+            let path = RemovedApps::default_path();
+            let mut removed = RemovedApps::load(&path);
+            let results = chosen
+                .iter()
+                .map(|a| {
+                    step(&format!("Removing {}", a.title));
+                    let r = if demo {
+                        ActionResult::simple(
+                            a.id,
+                            Mode::Apply,
+                            Status::Success,
+                            format!("{} removed (demo: nothing was).", a.title),
+                        )
+                    } else {
+                        pctools_win::apps::remove(a, Mode::Apply, &mut removed)
+                    };
+                    logger.info(format!("app {} {:?}: {}", a.id, r.status, r.detail));
+                    r
+                })
+                .collect();
+            if !demo {
+                let _ = removed.save(&path);
+            }
+            results
+        });
+    }
+
+    if installed.is_empty() {
+        ui::secondary(ui, "None of the apps on the list is installed for you.");
+    }
+    for a in &installed {
+        let mut on = s.pick_apps.contains(a.id);
+        ui.push_id(a.id, |ui| {
+            ui::settings_row(ui, icon::APP_WINDOW, a.title, a.what, |ui| {
+                if ui::checkbox(ui, &mut on, !busy).changed() {
+                    if on {
+                        s.pick_apps.insert(a.id);
+                    } else {
+                        s.pick_apps.remove(a.id);
+                    }
+                    s.builtin.plan = None;
+                }
+            });
+        });
+    }
+    if !installed.is_empty() {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let ok = !s.pick_apps.is_empty() && !busy;
+            if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Review removal").clicked() {
+                let mut scratch = RemovedApps::default();
+                s.builtin.propose(
+                    chosen
+                        .iter()
+                        .map(|a| pctools_win::apps::remove(a, Mode::Preview, &mut scratch))
+                        .collect(),
+                );
+            }
+            ui::caption(ui, &format!("{} selected", s.pick_apps.len()));
+        });
+    }
+
+    if !s.removed.0.is_empty() {
+        ui.add_space(16.0);
+        ui::section(ui, "Removed by PC Tools");
+        for (id, r) in s.removed.0.clone() {
+            ui.push_id(&id, |ui| {
+                ui::settings_row(
+                    ui,
+                    icon::CLOCK_COUNTER_CLOCKWISE,
+                    &r.title,
+                    &format!("Removed {}", r.removed),
+                    |ui| {
+                        if ui::button(ui, icon::STOREFRONT, "Get it back")
+                            .on_hover_text("Opens its page in the Microsoft Store.")
+                            .clicked()
+                        {
+                            pctools_win::apps::open_store_page(&r.family);
+                        }
+                    },
+                );
+            });
+        }
+    }
+}
