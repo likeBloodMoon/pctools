@@ -231,10 +231,17 @@ pub fn slow_start(boot: &BootReport, health: &HealthReport) -> Vec<Step> {
             .about("health/restart-pending"),
         );
     }
-    finish(
-        steps,
-        step(Severity::Good, "Starts look normal", "Nothing here explains a slow start.", None),
-    )
+    let clear = if boot.boots.is_empty() {
+        step(
+            Severity::Good,
+            "Nothing else stood out",
+            "Startup apps, the disk and free space look fine.",
+            None,
+        )
+    } else {
+        step(Severity::Good, "Starts look normal", "Nothing here explains a slow start.", None)
+    };
+    finish(steps, clear)
 }
 
 /// Stop codes that most often mean faulty or unstable memory.
