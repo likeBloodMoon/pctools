@@ -106,6 +106,13 @@ pub fn sfc_outcome(code: Option<i32>, stdout: &str, log: &SfcLog, repairing: boo
     if log.verified || out.contains("did not find any integrity violations") {
         return (Status::Success, "No damaged system files.".into(), false);
     }
+    if out.contains("could not start") {
+        return (
+            Status::Failed,
+            "SFC couldn't start the Windows Modules Installer; another update or repair is probably still running. Try again in a few minutes.".into(),
+            false,
+        );
+    }
     if out.contains("could not perform") || out.contains("pending") {
         return (
             Status::Failed,
@@ -113,9 +120,17 @@ pub fn sfc_outcome(code: Option<i32>, stdout: &str, log: &SfcLog, repairing: boo
             false,
         );
     }
+    // Say what SFC said, so an unfamiliar message is still visible.
+    let last = stdout.lines().map(str::trim).rfind(|l| l.chars().any(char::is_alphabetic));
     (
         Status::Warning,
-        format!("SFC finished (exit code {}), but its result could not be read.", code.unwrap_or(-1)),
+        match last {
+            Some(l) => format!(
+                "SFC finished (exit code {}) with a message PC Tools doesn't know: \"{l}\"",
+                code.unwrap_or(-1)
+            ),
+            None => format!("SFC finished (exit code {}), but its result could not be read.", code.unwrap_or(-1)),
+        },
         false,
     )
 }
@@ -753,6 +768,21 @@ mod tests {
             .0,
             Status::Failed
         );
+        let busy = sfc_outcome(
+            Some(1),
+            "Windows Resource Protection could not start the repair service.",
+            &SfcLog::default(),
+            false,
+        );
+        assert_eq!(busy.0, Status::Failed);
+        assert!(busy.1.contains("still running"));
+        let odd = sfc_outcome(
+            Some(2),
+            "Beginning system scan.\r\nSomething new happened.\r\n",
+            &SfcLog::default(),
+            false,
+        );
+        assert!(odd.1.ends_with("\"Something new happened.\""), "{}", odd.1);
         assert_eq!(sfc_outcome(None, "", &clean, true).0, Status::Failed);
         assert_eq!(
             sfc_outcome(Some(0), "???", &SfcLog::default(), true).0,

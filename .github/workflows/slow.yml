@@ -31,4 +31,5 @@ jobs:
         env:
           PCTOOLS_DESTRUCTIVE_TESTS: "1"
           PCTOOLS_SLOW_TESTS: "1"
-        run: cargo test -p pctools-win --locked --test repair_live --test actions_live --test storage_live -- --nocapture
+        # One at a time: SFC can't start while DISM is still busy.
+        run: cargo test -p pctools-win --locked --no-fail-fast --test repair_live --test actions_live --test storage_live -- --nocapture --test-threads=1

@@ -72,7 +72,7 @@ fn sfc_verify_streams_progress_and_reads_its_log() {
     );
     assert_ne!(r.status, Status::Failed, "{}", r.detail);
     assert!(
-        !r.detail.contains("could not be read"),
+        !r.detail.contains("could not be read") && !r.detail.contains("doesn't know"),
         "the result must be understood: {}",
         r.detail
     );
