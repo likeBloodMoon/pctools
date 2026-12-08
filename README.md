@@ -4,7 +4,7 @@
 
 **Windows maintenance and diagnostics in one small native app.**
 
-A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, Windows tweaks you can switch back off, DISM and SFC repairs behind a restore point, and a security check that reads and never changes anything.
+A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, Windows tweaks you can switch back off, DISM and SFC repairs behind a restore point, Windows and app updates, built-in app removal you can undo, and a security check that reads and never changes anything.
 
 [![CI](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml/badge.svg)](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/likeBloodMoon/pctools?include_prereleases&label=release)](https://github.com/likeBloodMoon/pctools/releases)
@@ -12,7 +12,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Repair](#repair) · [Cleanup](#cleanup) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
+[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Repair](#repair) · [Software](#software) · [Cleanup](#cleanup) · [Profiles and schedules](#profiles-and-schedules) · [Reports](#reports) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
 
 </div>
 
@@ -21,7 +21,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 PC Tools is a rewrite in Rust of [pc-powershelltools](https://github.com/likeBloodMoon/pc-powershelltools). You download one `.exe` and run it. There is no installer, no execution policy to change and no PowerShell version to worry about. The window stays responsive while it works, because every check runs on a background thread.
 
 > [!NOTE]
-> Most of PC Tools only reads. Four places change things: Maintenance deletes caches and leftovers, Repair runs Windows' own repair tools, the DNS settings on the Network page switch your DNS server, and the Tweaks page changes Windows settings, startup apps and services. All of them show you a plan or a preview first. Repairs make a restore point before they start, and everything on the Network and Tweaks pages can be switched back.
+> Most of PC Tools only reads. Five places change things: Maintenance deletes caches and leftovers, Repair runs Windows' own repair tools, Software installs updates and removes built-in apps, the DNS settings on the Network page switch your DNS server, and the Tweaks page changes Windows settings, startup apps and services. All of them show you a plan or a preview first. Repairs make a restore point before they start, a removed app comes back from the Microsoft Store, and everything on the Network and Tweaks pages can be switched back.
 
 ## Download
 
@@ -49,9 +49,9 @@ The two hashes should match. If they don't, delete the file.
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More below.](#network) |
 | **Tweaks** | 44 Windows settings as switches, startup apps, and optional services. [More below.](#tweaks) |
+| **Repair** | DISM, SFC and CHKDSK in the right order, behind a restore point. [More below.](#repair) |
+| **Software** | Windows Update, app updates with winget, and built-in apps to remove. [More below.](#software) |
 | **Log** | Everything the session did, also saved to `%LOCALAPPDATA%\PCTools\logs`. |
-
-Software is in the sidebar with the version it arrives in.
 
 Some details need administrator rights to read: BitLocker status, SSD wear and the battery's design capacity. So do the system cleanup locations. PC Tools starts without admin, marks what needs it, and offers **Restart as admin**.
 
@@ -125,7 +125,7 @@ Some things are left out on purpose:
 
 - Anything that weakens security: Defender, SmartScreen, the firewall, UAC, BitLocker and Windows Update. A test fails the build if a tweak ever touches them.
 - Settings Windows now protects, such as the Widgets taskbar button, which the UserChoice Protection Driver blocks. Widgets are switched off through Microsoft's supported policy instead.
-- Microsoft's old "Turn off Windows Copilot" policy, which Microsoft has deprecated and newer builds ignore. Removing the Copilot app belongs with app removal in v0.6.
+- Microsoft's old "Turn off Windows Copilot" policy, which Microsoft has deprecated and newer builds ignore. The Copilot app itself can be removed on the Software page.
 - Edge policies, which make Edge say it is "managed by your organization".
 
 **Startup apps** switches apps on and off the way Task Manager does: the entry and the app stay in place, so Task Manager shows the same state and either tool can switch it back. RunOnce entries can't be switched, because Windows runs them once and removes them itself.
@@ -163,6 +163,26 @@ SFC only says "some files could not be repaired". PC Tools reads the lines SFC w
 Before any fix that changes Windows, a System Restore point is made. Windows normally allows one restore point a day and silently skips the rest, so PC Tools lifts that limit for the moment it needs and puts your setting back. One point covers every repair in the next hour. If System Protection is off and no restore point can be made, the repair stops and changes nothing. The page then explains how to turn System Protection on, and offers "Repair without a restore point" as a separate tick box (`--no-restore-point` on the command line).
 
 Stop ends a check at once. A repair is never cut off halfway: Stop waits for the step that is running and skips the rest.
+
+## Software
+
+The Software page has three tabs. Each one lists what it found, shows a plan when you press Review, and changes nothing until you press the plan's own button.
+
+**Windows Update** asks the Windows Update Agent, the same service Settings uses, for what is waiting. Each update shows its KB number, its severity for security updates, the most it downloads, and whether it may need a restart. Waiting updates are ticked and optional ones (often drivers) are not. Installing needs administrator rights and installs only what you ticked. The page also shows when the last update went in, whether a restart is still needed, and a pause you set in Settings. That pause is left alone, like every other Windows Update setting.
+
+**App updates** come from winget, Windows' own package manager, so each app updates silently with its own installer. winget prints its list as a table that cuts long ids short. PC Tools reads that table by position in any display language, then fills in shortened ids from `winget export` when only one id fits. An app whose id is still unclear is listed but can't be ticked; update it from the app itself.
+
+**Built-in apps** lists the preinstalled apps on PC Tools' list that are installed for you, each with what you lose without it:
+
+| Group | Apps |
+|---|---|
+| AI and Bing | Copilot, Microsoft Bing, News, Weather |
+| Microsoft 365 and Teams | Microsoft 365 (Office) hub, Teams, Outlook (new), To Do, Clipchamp, Power Automate |
+| Games | Xbox, Game Bar, Solitaire & Casual Games |
+| Help and tips | Tips, Get Help, Feedback Hub, Quick Assist |
+| Others | Phone Link, Maps, Films & TV, People, Sticky Notes, Family Safety, Dev Home, Cortana, Sound Recorder, Clock, LinkedIn, Spotify |
+
+Apps are removed for your account only, without administrator rights, the way Settings' own Uninstall does it. Each one can come back from the Microsoft Store, and the page keeps a **Get it back** button that opens its Store page. A second list wins over the first: the Store, App Installer (which winget needs), Windows Security, Terminal, Notepad, Calculator, Photos, Paint, the Snipping Tool, the shell and every framework package are never removed, and a test keeps the two lists apart.
 
 ## Cleanup
 
@@ -202,6 +222,18 @@ Every location goes through the same engine, with these rules:
 - Taking ownership of `Windows.old` uses the Administrators group's SID, so it works on German, Hungarian or any other language of Windows.
 
 On a test tree of 194,000 files the preview took 0.3 seconds and deleting everything took 14 seconds, against 20 seconds for `rm -rf` on the same machine.
+
+## Profiles and schedules
+
+Tick some actions on the Maintenance page, type a name and press **Save ticked as a profile**. Your profile then sits next to Quick and Storage, works with `--profile` on the command line, and follows the same rule: actions that can't be undone are never part of one. Profiles are kept in `%LOCALAPPDATA%\PCTools\profiles.json`.
+
+Under the cleanup list, **Schedules** runs a profile (or saves a health report) every day, every week or on a day of the month, through Windows Task Scheduler. The tasks live in Task Scheduler's `PC Tools` folder and PC Tools never touches any other task. They run only while you are signed in, so no password is stored. A run that was missed because the PC was off happens at the next chance, and on battery a run waits for the charger. Set one up while running as admin and it runs as admin; otherwise the system-wide parts are skipped. The list shows each task's next run and how the last one went.
+
+Schedules run `pctools-cli.exe`, so keep it in the same folder as `pctools.exe`.
+
+## Reports
+
+The Health page saves the health report as a single HTML page, a CSV file or JSON, into `Documents\PC Tools`. The HTML page loads nothing from the internet, follows light and dark mode, and prints cleanly. The CSV file has one fact per row (section, item, value, note), and a value that starts like a spreadsheet formula is defused so opening it can't run anything.
 
 ## Command line
 
@@ -248,6 +280,25 @@ pctools-cli --profile Repair                 # run it, restore point first
 pctools-cli repair system-files-check        # one at a time, by id
 pctools-cli repair windows-update-reset
 pctools-cli repair --points                  # list restore points
+
+pctools-cli updates                          # what Windows Update has waiting
+pctools-cli updates install --preview        # then without --preview
+pctools-cli updates install KB5071234        # just this one
+pctools-cli apps updates                     # app updates from winget
+pctools-cli apps upgrade Git.Git 7zip.7zip
+pctools-cli apps upgrade --all
+pctools-cli apps removable                   # built-in apps you can remove
+pctools-cli apps remove copilot news --preview
+pctools-cli apps removed                     # with Store links to get them back
+
+pctools-cli report                           # HTML health report in this folder
+pctools-cli report C:\Reports --format csv
+pctools-cli profiles save "Weekly" temp recycle-bin browser-cache dev-caches
+pctools-cli --profile Weekly --preview
+pctools-cli schedule add Weekly --every weekly --day sun --at 10:00
+pctools-cli schedule add Health --every monthly --day 1 --at 9:00
+pctools-cli schedule list
+pctools-cli schedule remove Weekly
 ```
 
 The exit codes are the same as in the PowerShell CLI, so existing scripts keep working:
@@ -273,9 +324,9 @@ The storage scan reads directories on several threads from one shared queue. A u
 - Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers, a network reset) are never part of a profile. In the window you also have to tick "I understand this cannot be undone", and on the command line you have to add `--yes`.
 - DNS changes, tweaks and service changes save the previous settings first and can be undone from the same page.
 - Repairs and resets take a restore point first and stop if one can't be created, unless you choose otherwise in a separate tick box or with `--no-restore-point`.
-- Service changes work from an allowlist, with a hard refusal list for services that break Windows. App removal (v0.6) will work the same way.
+- Service changes and app removal work from allowlists, each with a refusal list that wins: services that break Windows, and apps you need to get anything back (the Store, App Installer) or to stay safe.
 - Security settings are reported and never changed. A maintenance tool that turns off your antivirus looks exactly like malware.
-- No telemetry. PC Tools only goes online when you use the Network page: the check contacts the same addresses Windows' own connection test does, plus 1.1.1.1 and 8.8.8.8, and the speed test talks to Cloudflare's speed test servers.
+- No telemetry. PC Tools only goes online when you ask it to. The network check contacts the same addresses Windows' own connection test does, plus 1.1.1.1 and 8.8.8.8, and the speed test talks to Cloudflare's speed test servers. The Software page talks to Microsoft through Windows Update and winget.
 - Windows tools such as DISM, netsh and ipconfig are started from `System32` by full path, never by bare name, so a file with the same name sitting next to `pctools.exe` can't run in their place.
 - Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB.
 
@@ -289,8 +340,8 @@ Riskier features come later, and each version stops for testing before the next 
 | v0.2 | Cleanup: 16 actions with a preview of exactly what goes, Quick and Storage profiles ✅ |
 | v0.3 | Network diagnostics that name the failing layer, a speed test with a bufferbloat grade, Wi-Fi advice, DNS comparison and settings, and a Windows 11 style interface ✅ |
 | v0.4 | A Tweaks page: 44 Windows settings with a preview and an exact undo, startup apps, and optional services from an allowlist ✅ |
-| **v0.5** | Repair: DISM, SFC and CHKDSK in the right order behind a restore point, with live progress, the files SFC couldn't fix by name, and fixes for Windows Update, the print queue, the clock and WMI ✅ |
-| v0.6 | Windows Update, winget, bloatware from an allowlist, your own profiles, scheduling, HTML/JSON/CSV reports |
+| v0.5 | Repair: DISM, SFC and CHKDSK in the right order behind a restore point, with live progress, the files SFC couldn't fix by name, and fixes for Windows Update, the print queue, the clock and WMI ✅ |
+| **v0.6** | A Software page with Windows Update, app updates with winget and built-in app removal from an allowlist; your own profiles; schedules in Task Scheduler; health reports as HTML, CSV or JSON ✅ |
 
 ## Building from source
 

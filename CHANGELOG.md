@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0
+
+Software, your own profiles, schedules and reports.
+
+- A Software page in place of the last placeholder, with three tabs.
+- Windows Update: what is waiting and what is optional, with KB numbers, severity, download size and whether a restart may follow; the last successful install; a restart still pending; a pause set in Settings, which is reported and left alone. Installs only the updates you tick, after a plan.
+- App updates through winget. Its table is read by position in any display language, with East Asian characters counted as two columns, and ids winget cut short are filled in from `winget export` when only one fits. winget's error codes are explained in words.
+- Built-in apps: 29 preinstalled apps, Copilot among them, each with what you lose without it. Removed for your account only, with no admin rights needed, and each one keeps a Get it back button for its Microsoft Store page. A never list (the Store, App Installer, Windows Security, Terminal, Notepad, Calculator, Photos, Paint, the Snipping Tool, the shell, frameworks) wins over the allowlist, and system packages are skipped.
+- Your own profiles: save the ticked cleanup actions under a name; they work wherever Quick and Storage do, with the same rule that actions you can't undo stay out.
+- Schedules through Task Scheduler, in its own `PC Tools` folder: daily, weekly or monthly, a profile or a saved health report. Runs only while you are signed in, so no password is stored; a missed run happens at the next chance; on battery it waits. The list shows the next run and the last result in words.
+- The health report as HTML (one page, nothing loaded from the internet, light and dark, prints cleanly), CSV (formula characters defused) or JSON, from the Health page or `pctools-cli report`.
+- `pctools-cli updates`, `apps updates|upgrade|removable|remove|removed`, `report`, `profiles list|save|delete` and `schedule list|add|remove|run`.
+- Output of the Windows tools PC Tools runs now includes their error messages.
+
 ## 0.5.0
 
 Repair.
