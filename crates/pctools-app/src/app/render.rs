@@ -1,0 +1,182 @@
+//! Draws pages to PNG-ready pixels without a GPU, for looking at the design
+//! from a terminal: egui's own triangles, filled in software. Run with
+//! `PCTOOLS_DEMO=1 PCTOOLS_SHOTS=dir cargo test -p pctools-app render -- --ignored`.
+
+use std::collections::HashMap;
+use std::io::Write;
+
+use eframe::egui::{self, Color32, ColorImage, TextureId, epaint};
+
+use super::{LaunchOptions, Page, PcToolsApp};
+use crate::theme::ThemeChoice;
+
+struct Canvas {
+    w: usize,
+    h: usize,
+    px: Vec<[f32; 4]>,
+    textures: HashMap<TextureId, ColorImage>,
+}
+
+impl Canvas {
+    fn apply(&mut self, delta: &epaint::textures::TexturesDelta) {
+        for (id, deltas) in &delta.set {
+            for d in deltas {
+                let epaint::ImageData::Color(image) = &d.image;
+                match d.pos {
+                    None => {
+                        self.textures.insert(*id, (**image).clone());
+                    }
+                    Some([x0, y0]) => {
+                        if let Some(t) = self.textures.get_mut(id) {
+                            let [iw, ih] = image.resolution();
+                            let tw = t.width();
+                            for y in 0..ih {
+                                for x in 0..iw {
+                                    t.pixels_mut()[(y0 + y) * tw + x0 + x] = image.pixels()[y * iw + x];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn sample(&self, id: TextureId, u: f32, v: f32) -> [f32; 4] {
+        let Some(t) = self.textures.get(&id) else { return [1.0; 4] };
+        let [tw, th] = t.resolution();
+        let x = ((u * tw as f32 - 0.5).round().max(0.0) as usize).min(tw - 1);
+        let y = ((v * th as f32 - 0.5).round().max(0.0) as usize).min(th - 1);
+        let c = t.pixels()[y * tw + x];
+        [c.r() as f32, c.g() as f32, c.b() as f32, c.a() as f32].map(|v| v / 255.0)
+    }
+
+    fn mesh(&mut self, clip: egui::Rect, mesh: &epaint::Mesh, ppp: f32) {
+        let col = |c: Color32| [c.r() as f32, c.g() as f32, c.b() as f32, c.a() as f32].map(|v| v / 255.0);
+        for tri in mesh.indices.chunks_exact(3) {
+            let v = [tri[0], tri[1], tri[2]].map(|i| &mesh.vertices[i as usize]);
+            let p = v.map(|v| v.pos * ppp);
+            let area = (p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[2].x - p[0].x) * (p[1].y - p[0].y);
+            if area.abs() < 1e-6 {
+                continue;
+            }
+            let x0 = p
+                .iter()
+                .map(|p| p.x)
+                .fold(f32::MAX, f32::min)
+                .max(clip.min.x * ppp)
+                .max(0.0)
+                .floor() as i32;
+            let x1 = p
+                .iter()
+                .map(|p| p.x)
+                .fold(f32::MIN, f32::max)
+                .min(clip.max.x * ppp)
+                .min(self.w as f32)
+                .ceil() as i32;
+            let y0 = p
+                .iter()
+                .map(|p| p.y)
+                .fold(f32::MAX, f32::min)
+                .max(clip.min.y * ppp)
+                .max(0.0)
+                .floor() as i32;
+            let y1 = p
+                .iter()
+                .map(|p| p.y)
+                .fold(f32::MIN, f32::max)
+                .min(clip.max.y * ppp)
+                .min(self.h as f32)
+                .ceil() as i32;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let w0 = ((p[1].x - px) * (p[2].y - py) - (p[2].x - px) * (p[1].y - py)) / area;
+                    let w1 = ((p[2].x - px) * (p[0].y - py) - (p[0].x - px) * (p[2].y - py)) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                        continue;
+                    }
+                    let c = [0, 1, 2, 3].map(|k| col(v[0].color)[k] * w0 + col(v[1].color)[k] * w1 + col(v[2].color)[k] * w2);
+                    let u = v[0].uv.x * w0 + v[1].uv.x * w1 + v[2].uv.x * w2;
+                    let t = v[0].uv.y * w0 + v[1].uv.y * w1 + v[2].uv.y * w2;
+                    let s = self.sample(mesh.texture_id, u, t);
+                    let src = [0, 1, 2, 3].map(|k| c[k] * s[k]);
+                    let d = &mut self.px[y as usize * self.w + x as usize];
+                    for k in 0..4 {
+                        d[k] = src[k] + d[k] * (1.0 - src[3]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn save(&self, path: &std::path::Path) {
+        let mut f = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+        write!(f, "P6\n{} {}\n255\n", self.w, self.h).unwrap();
+        for p in &self.px {
+            f.write_all(&[0, 1, 2].map(|k| (p[k].clamp(0.0, 1.0) * 255.0).round() as u8))
+                .unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "writes pictures, not a check"]
+fn render() {
+    let Some(dir) = std::env::var_os("PCTOOLS_SHOTS").map(std::path::PathBuf::from) else {
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let theme = match std::env::var("PCTOOLS_SHOTS_THEME").as_deref() {
+        Ok("light") => ThemeChoice::Light,
+        _ => ThemeChoice::Dark,
+    };
+    let (w, h, ppp) = (1600.0_f32, 1000.0_f32, 1.0_f32);
+    let ctx = egui::Context::default();
+    let mut app = PcToolsApp::with_context(
+        &ctx,
+        LaunchOptions {
+            theme,
+            page: Page::Dashboard,
+        },
+    );
+    let mut canvas = Canvas {
+        w: (w * ppp) as usize,
+        h: (h * ppp) as usize,
+        px: Vec::new(),
+        textures: HashMap::new(),
+    };
+    let mut time = 0.0;
+    let only = std::env::var("PCTOOLS_SHOTS_PAGES").unwrap_or_default();
+    for page in Page::ALL {
+        if !only.is_empty() && !only.split(',').any(|p| p.eq_ignore_ascii_case(page.title())) {
+            continue;
+        }
+        app.page = page;
+        let mut last = None;
+        // Long enough for the demo jobs to finish and every entrance to settle.
+        for _ in 0..240 {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+                time: Some(time),
+                events: vec![egui::Event::PointerMoved(egui::pos2(w - 2.0, h - 2.0))],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+            canvas.apply(&out.textures_delta);
+            out.textures_delta.clear();
+            last = Some(out);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        let out = last.unwrap();
+        canvas.px = vec![[0.0, 0.0, 0.0, 1.0]; canvas.w * canvas.h];
+        for prim in ctx.tessellate(out.shapes, ppp) {
+            if let epaint::Primitive::Mesh(mesh) = &prim.primitive {
+                canvas.mesh(prim.clip_rect, mesh, ppp);
+            }
+        }
+        canvas.save(&dir.join(format!("{}.ppm", page.title().to_lowercase())));
+    }
+}

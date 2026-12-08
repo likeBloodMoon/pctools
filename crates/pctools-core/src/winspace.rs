@@ -139,13 +139,14 @@ impl WindowsSpace {
         self.items.iter().filter_map(|i| i.bytes).sum()
     }
 
-    /// What the safe cleanups would free now. Their sizes are what each
-    /// cleanup's preview would remove, so Windows.old in its first 10 days
-    /// counts as nothing and a cleanup that needs admin isn't measured.
+    /// What the safe cleanups would free now. A cleanup that needs admin
+    /// isn't measured, and Windows.old with a note is still in its first 10
+    /// days, when Maintenance won't remove it.
     pub fn cleanable(&self) -> u64 {
         self.items
             .iter()
             .filter(|i| matches!(i.kind.advice(), Advice::Clean(_)))
+            .filter(|i| !(i.kind == Kind::OldWindows && i.note.is_some()))
             .filter_map(|i| i.bytes)
             .sum()
     }
@@ -255,5 +256,18 @@ mod tests {
         assert_eq!(s.items[0].kind, Kind::PageFile);
         assert_eq!(s.items[2].kind, Kind::ComponentStore);
         assert_eq!((s.total(), s.cleanable()), (10 << 30, 2 << 30));
+        // Windows.old in its first 10 days can't be cleaned yet; crash dumps
+        // with a note about locations that need admin still can.
+        s.items.push(Item {
+            kind: Kind::OldWindows,
+            bytes: Some(20 << 30),
+            note: Some("4 days old".into()),
+        });
+        s.items.push(Item {
+            kind: Kind::CrashDumps,
+            bytes: Some(1 << 30),
+            note: Some("4 locations need administrator rights.".into()),
+        });
+        assert_eq!(s.cleanable(), 3 << 30);
     }
 }

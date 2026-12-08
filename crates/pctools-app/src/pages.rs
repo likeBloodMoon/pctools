@@ -446,13 +446,14 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
     };
     if let Some(usage) = usage {
         ui.add_space(8.0);
-        let mut open = None;
         // The previous result stays, dimmed, while the next scan runs.
         if running {
             ui.disable();
         }
+        let mut open = breadcrumbs(ui, &usage.root, running);
+        ui.add_space(4.0);
         ui.columns(2, |cols| {
-            open = usage_list(
+            let folder = usage_list(
                 &mut cols[0],
                 "Largest folders",
                 icon::FOLDER,
@@ -460,6 +461,7 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
                 usage.total_bytes,
                 true,
             );
+            open = open.take().or(folder);
             usage_list(
                 &mut cols[1],
                 "Largest files",
@@ -499,6 +501,36 @@ fn start_scan(app: &mut PcToolsApp, ctx: &egui::Context) {
         }
         result
     });
+}
+
+/// Where the scan is, one clickable step per folder: C: › Users › krist.
+fn breadcrumbs(ui: &mut Ui, root: &Path, running: bool) -> Option<PathBuf> {
+    let pal = p();
+    let mut open = None;
+    let steps: Vec<&Path> = root.ancestors().collect();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (i, step) in steps.iter().rev().enumerate() {
+            if i > 0 {
+                ui.label(RichText::new(icon::CARET_RIGHT).size(12.0).color(pal.text3));
+            }
+            let name = step
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| step.display().to_string().trim_end_matches('\\').to_string());
+            let text = RichText::new(name);
+            if i + 1 == steps.len() {
+                ui.label(text.color(pal.text).strong());
+            } else if ui
+                .add_enabled(!running, egui::Button::new(text.color(pal.accent_text)).frame(false))
+                .on_hover_text(format!("Scan {}", step.display()))
+                .clicked()
+            {
+                open = Some(step.to_path_buf());
+            }
+        }
+    });
+    open
 }
 
 /// Folders open on click (a scan of that folder, which is quick once the

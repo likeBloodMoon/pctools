@@ -6,7 +6,7 @@ use std::sync::Arc;
 use eframe::egui::{self, RichText};
 use egui_phosphor::regular as icon;
 
-use pctools_core::health::{HealthReport, ReportOptions, build_report};
+use pctools_core::health::{HealthReport, ReportOptions, Severity, build_report};
 use pctools_core::log::Logger;
 use pctools_core::usage::{DiskUsage, ScanProgress};
 use pctools_win::WindowsProbe;
@@ -78,7 +78,7 @@ impl Page {
         }
     }
 
-    fn from_name(name: &str) -> Option<Page> {
+    pub fn from_name(name: &str) -> Option<Page> {
         Page::ALL.into_iter().find(|p| p.title().eq_ignore_ascii_case(name))
     }
 }
@@ -89,30 +89,19 @@ pub struct LaunchOptions {
 }
 
 impl LaunchOptions {
-    /// `--theme system|light|dark` and `--page <name>`.
-    pub fn from_args(args: &[String]) -> Self {
+    /// `--theme system|light|dark` and `--page <name>`, over what was
+    /// remembered from the last run.
+    pub fn from_args(args: &[String], remembered: &crate::settings::Settings) -> Self {
         let mut options = LaunchOptions {
-            theme: ThemeChoice::System,
-            page: Page::Dashboard,
+            theme: remembered.theme,
+            page: remembered.page,
         };
-        let mut i = 0;
-        while i < args.len() {
-            match args[i].as_str() {
-                "--theme" => {
-                    options.theme = match args.get(i + 1).map(|t| t.to_ascii_lowercase()).as_deref() {
-                        Some("light") => ThemeChoice::Light,
-                        Some("dark") => ThemeChoice::Dark,
-                        _ => ThemeChoice::System,
-                    }
-                }
-                "--page" => {
-                    if let Some(page) = args.get(i + 1).and_then(|p| Page::from_name(p)) {
-                        options.page = page;
-                    }
-                }
+        for pair in args.windows(2) {
+            match pair[0].as_str() {
+                "--theme" => options.theme = ThemeChoice::from_name(&pair[1]).unwrap_or(ThemeChoice::System),
+                "--page" => options.page = Page::from_name(&pair[1]).unwrap_or(options.page),
                 _ => {}
             }
-            i += 1;
         }
         options
     }
@@ -131,6 +120,9 @@ pub struct PcToolsApp {
     pub page: Page,
     /// The page the entrance animation last played for.
     entered: Option<Page>,
+    /// The window's size when not maximized, and whether it is, kept for
+    /// the next run.
+    window: ([f32; 2], bool),
     pub theme: ThemeChoice,
     pub is_admin: bool,
     pub logger: Arc<Logger>,
@@ -186,6 +178,7 @@ impl PcToolsApp {
         let mut app = Self {
             page: options.page,
             entered: None,
+            window: (crate::settings::Settings::load().size, false),
             theme: options.theme,
             is_admin,
             logger,
@@ -249,20 +242,55 @@ impl PcToolsApp {
     }
 
     pub fn relaunch_as_admin(&mut self) {
-        let theme = match self.theme {
-            ThemeChoice::System => "system",
-            ThemeChoice::Light => "light",
-            ThemeChoice::Dark => "dark",
-        };
-        match pctools_win::relaunch_as_admin(&format!("--page {} --theme {theme}", self.page.title())) {
+        let args = format!("--page {} --theme {}", self.page.title(), self.theme.name());
+        match pctools_win::relaunch_as_admin(&args) {
             Ok(()) => {
                 self.logger.info("Restarting as administrator");
+                self.remember();
                 std::process::exit(0);
             }
             Err(error) => {
                 self.logger.warn(format!("{error:#}"));
                 self.status = Some(format!("{error:#}"));
             }
+        }
+    }
+
+    /// The navigation mark for a page: its work in progress, or what on it
+    /// wants a look.
+    fn mark(&self, page: Page) -> ui::NavMark {
+        let busy = match page {
+            Page::Dashboard | Page::Health => self.health.is_running(),
+            Page::Storage => self.scan.job.is_running(),
+            Page::Maintenance => self.maintenance.job.is_running() || self.maintenance.schedules.busy(),
+            Page::Diagnose => self.diagnose.busy(),
+            Page::Repair => self.repair.busy(),
+            Page::Network => self.network.busy(),
+            Page::Tweaks => self.tweaks.busy(),
+            Page::Software => self.software.busy(),
+            Page::History => self.history.busy(),
+            Page::Log => false,
+        };
+        if busy {
+            return ui::NavMark::Busy;
+        }
+        match page {
+            Page::Dashboard => {
+                let Some(report) = self.health.done() else {
+                    return ui::NavMark::None;
+                };
+                let count = |s| report.findings.iter().filter(|f| f.severity == s).count();
+                match (count(Severity::Critical), count(Severity::Warning)) {
+                    (0, 0) => ui::NavMark::None,
+                    (0, n) => ui::NavMark::Count(n, ui::Level::Caution),
+                    (c, n) => ui::NavMark::Count(c + n, ui::Level::Bad),
+                }
+            }
+            Page::Software => match self.software.waiting_updates() {
+                Some(n) if n > 0 => ui::NavMark::Count(n, ui::Level::Info),
+                _ => ui::NavMark::None,
+            },
+            _ => ui::NavMark::None,
         }
     }
 
@@ -287,7 +315,11 @@ impl PcToolsApp {
                     .hline(rect.x_range().shrink(8.0), rect.center().y, egui::Stroke::new(1.0, pal.divider));
                 ui.add_space(4.0);
             }
-            let r = ui::nav_item(ui, page.icon(), page.title(), self.page == page);
+            let r = ui::nav_item(ui, page.icon(), page.title(), self.page == page, self.mark(page));
+            let r = match Page::ALL.iter().position(|p| *p == page) {
+                Some(i) if i < 9 => r.on_hover_text(format!("Ctrl+{}", i + 1)),
+                _ => r,
+            };
             if self.page == page {
                 selected = Some(r.rect);
             }
@@ -299,8 +331,8 @@ impl PcToolsApp {
         if let Some(rect) = selected {
             let y = crate::motion::follow(ui.ctx(), egui::Id::unique("nav-pill"), rect.center().y, crate::motion::NORMAL);
             let stretch = ((y - rect.center().y).abs() * 0.35).min(22.0);
-            let pill = egui::Rect::from_center_size(egui::pos2(rect.left() + 1.5, y), egui::vec2(3.0, 16.0 + stretch));
-            ui.painter().rect_filled(pill, egui::CornerRadius::same(2), pal.accent_text);
+            let pill = egui::Rect::from_center_size(egui::pos2(rect.left() + 2.0, y), egui::vec2(3.0, 16.0 + stretch));
+            ui.painter().rect_filled(pill, egui::CornerRadius::same(u8::MAX), pal.accent_text);
         }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -311,20 +343,17 @@ impl PcToolsApp {
             });
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                let before = self.theme;
-                egui::ComboBox::from_id_salt("theme")
-                    .selected_text(match self.theme {
-                        ThemeChoice::System => format!("{}  Windows default", icon::DESKTOP),
-                        ThemeChoice::Light => format!("{}  Light", icon::SUN),
-                        ThemeChoice::Dark => format!("{}  Dark", icon::MOON),
-                    })
-                    .width(ui.available_width() - 10.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.theme, ThemeChoice::System, format!("{}  Windows default", icon::DESKTOP));
-                        ui.selectable_value(&mut self.theme, ThemeChoice::Light, format!("{}  Light", icon::SUN));
-                        ui.selectable_value(&mut self.theme, ThemeChoice::Dark, format!("{}  Dark", icon::MOON));
-                    });
-                if self.theme != before {
+                ui.set_width(ui.available_width() - 8.0);
+                let changed = ui::segmented(
+                    ui,
+                    &mut self.theme,
+                    &[
+                        (ThemeChoice::System, icon::DESKTOP, "Theme: as Windows"),
+                        (ThemeChoice::Light, icon::SUN, "Theme: light"),
+                        (ThemeChoice::Dark, icon::MOON, "Theme: dark"),
+                    ],
+                );
+                if changed {
                     theme::apply(ui.ctx(), self.theme);
                 }
             });
@@ -355,7 +384,7 @@ impl PcToolsApp {
                             .color(pal.text3),
                     );
                 });
-            } else if ui::nav_item(ui, icon::SHIELD_STAR, "Restart as admin", false)
+            } else if ui::nav_item(ui, icon::SHIELD_STAR, "Restart as admin", false, ui::NavMark::None)
                 .on_hover_text("System cleanup locations, BitLocker status, disk wear and battery capacity need administrator rights.")
                 .clicked()
             {
@@ -369,11 +398,70 @@ impl eframe::App for PcToolsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
     }
+
+    fn on_exit(&mut self) {
+        self.remember();
+    }
 }
 
 impl PcToolsApp {
+    /// Saves theme, page and window size for the next run.
+    fn remember(&self) {
+        crate::settings::Settings {
+            theme: self.theme,
+            page: self.page,
+            size: self.window.0,
+            maximized: self.window.1,
+        }
+        .save();
+    }
+
+    /// Ctrl+1 to Ctrl+9 open a page, Ctrl+Tab and Ctrl+Shift+Tab step
+    /// through them, F5 reads the current page again where that applies.
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        const KEYS: [Key; 9] = [
+            Key::Num1,
+            Key::Num2,
+            Key::Num3,
+            Key::Num4,
+            Key::Num5,
+            Key::Num6,
+            Key::Num7,
+            Key::Num8,
+            Key::Num9,
+        ];
+        let current = Page::ALL.iter().position(|p| *p == self.page).unwrap_or(0);
+        let n = Page::ALL.len();
+        ctx.input_mut(|i| {
+            for (k, key) in KEYS.iter().enumerate() {
+                if i.consume_key(Modifiers::CTRL, *key) {
+                    self.page = Page::ALL[k];
+                }
+            }
+            if i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab) {
+                self.page = Page::ALL[(current + n - 1) % n];
+            } else if i.consume_key(Modifiers::CTRL, Key::Tab) {
+                self.page = Page::ALL[(current + 1) % n];
+            }
+        });
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) && matches!(self.page, Page::Dashboard | Page::Health) {
+            self.refresh_health(ctx);
+        }
+    }
+
     /// One frame of the whole window.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        self.shortcuts(ui.ctx());
+        ui.ctx().input(|i| {
+            let v = i.viewport();
+            let maximized = v.maximized.unwrap_or(false);
+            // A minimized window reports no useful size.
+            if let (false, Some(r)) = (maximized, v.inner_rect.filter(|r| r.width() > 300.0)) {
+                self.window.0 = [r.width(), r.height()];
+            }
+            self.window.1 = maximized;
+        });
         self.health.poll();
         if let Some(r) = self.health.done()
             && self.disk_history_for != Some(r.generated)
@@ -538,18 +626,27 @@ mod tests {
 
     #[test]
     fn launch_options() {
-        let o = LaunchOptions::from_args(&[]);
+        let none = crate::settings::Settings::default();
+        let o = LaunchOptions::from_args(&[], &none);
         assert_eq!(o.theme, ThemeChoice::System);
         assert_eq!(o.page, Page::Dashboard);
-        let o = LaunchOptions::from_args(&args(&["--theme", "Light", "--page", "storage"]));
+        let o = LaunchOptions::from_args(&args(&["--theme", "Light", "--page", "storage"]), &none);
         assert_eq!(o.theme, ThemeChoice::Light);
         assert_eq!(o.page, Page::Storage);
-        let o = LaunchOptions::from_args(&args(&["--theme", "dark"]));
+        let o = LaunchOptions::from_args(&args(&["--theme", "dark"]), &none);
         assert_eq!(o.theme, ThemeChoice::Dark);
         // Unknown values fall back instead of failing to start.
-        let o = LaunchOptions::from_args(&args(&["--page", "nope", "--theme"]));
+        let o = LaunchOptions::from_args(&args(&["--page", "nope", "--theme"]), &none);
         assert_eq!(o.page, Page::Dashboard);
         assert_eq!(o.theme, ThemeChoice::System);
+        // What was remembered applies unless an argument says otherwise.
+        let last = crate::settings::Settings {
+            theme: ThemeChoice::Dark,
+            page: Page::Network,
+            ..Default::default()
+        };
+        let o = LaunchOptions::from_args(&args(&["--page", "health"]), &last);
+        assert_eq!((o.theme, o.page), (ThemeChoice::Dark, Page::Health));
     }
 
     #[test]
@@ -561,6 +658,9 @@ mod tests {
         assert!(Page::ALL.iter().all(|p| !p.icon().is_empty()));
     }
 }
+
+#[cfg(test)]
+mod render;
 
 #[cfg(test)]
 mod frame_times {

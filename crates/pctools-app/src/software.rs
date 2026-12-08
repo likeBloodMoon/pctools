@@ -104,6 +104,14 @@ impl SoftwarePage {
         self.windows.busy() || self.winget.busy() || self.builtin.busy()
     }
 
+    /// Updates Windows has waiting that aren't optional, once checked.
+    pub fn waiting_updates(&self) -> Option<usize> {
+        match self.status.done() {
+            Some(Ok(s)) => Some(s.pending.iter().filter(|u| !u.optional).count()),
+            _ => None,
+        }
+    }
+
     fn check_windows(&mut self, ctx: &egui::Context) {
         self.ticked = false;
         self.status = Job::spawn(ctx, || {

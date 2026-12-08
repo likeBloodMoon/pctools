@@ -6,7 +6,7 @@ use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, R
 use egui_phosphor::regular as icon;
 
 use crate::motion;
-use crate::theme::{self, CARD_RADIUS, CONTROL_RADIUS, p};
+use crate::theme::{self, CARD_RADIUS, CONTROL_RADIUS, HERO_RADIUS, ROW_RADIUS, SMALL_RADIUS, p};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
@@ -57,7 +57,7 @@ pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
             ui.painter().rect_filled(
                 rect,
-                CornerRadius::same(10),
+                CornerRadius::same(ROW_RADIUS),
                 pal.accent.gamma_multiply(if pal.dark { 0.22 } else { 0.12 }),
             );
             ui.painter()
@@ -84,10 +84,10 @@ pub fn section(ui: &mut Ui, title: &str) {
 /// The soft shadow under cards, as Fluent's "card" elevation.
 fn shadow() -> egui::Shadow {
     egui::Shadow {
-        offset: [0, 1],
-        blur: 4,
+        offset: [0, 2],
+        blur: 12,
         spread: 0,
-        color: Color32::from_black_alpha(if p().dark { 50 } else { 16 }),
+        color: Color32::from_black_alpha(if p().dark { 60 } else { 14 }),
     }
 }
 
@@ -96,8 +96,8 @@ pub fn hero_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R) 
     let pal = p();
     let background = ui.painter().add(egui::Shape::Noop);
     let inner = egui::Frame::new()
-        .corner_radius(CARD_RADIUS)
-        .inner_margin(egui::Margin::symmetric(22, 20))
+        .corner_radius(HERO_RADIUS)
+        .inner_margin(egui::Margin::symmetric(24, 22))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -105,7 +105,7 @@ pub fn hero_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R) 
     let rect = inner.response.rect;
     let wash = tint.gamma_multiply(if pal.dark { 0.16 } else { 0.12 });
     let full = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-    let r = CornerRadius::same(CARD_RADIUS);
+    let r = CornerRadius::same(HERO_RADIUS);
     let shadow = shadow().as_shape(rect, r);
     ui.painter().set(
         background,
@@ -148,7 +148,7 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .stroke(Stroke::new(1.0, pal.card_stroke))
         .corner_radius(CARD_RADIUS)
         .shadow(shadow())
-        .inner_margin(egui::Margin::symmetric(18, 16))
+        .inner_margin(egui::Margin::symmetric(20, 18))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             add(ui)
@@ -177,8 +177,8 @@ pub fn settings_row_tinted(
     let frame = egui::Frame::new()
         .fill(pal.card.lerp_to_gamma(pal.control_hover, hover * 0.5))
         .stroke(Stroke::new(1.0, pal.card_stroke))
-        .corner_radius(CONTROL_RADIUS + 2)
-        .inner_margin(egui::Margin::symmetric(16, 12));
+        .corner_radius(ROW_RADIUS)
+        .inner_margin(egui::Margin::symmetric(18, 13));
     let response = frame
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -202,7 +202,7 @@ pub fn settings_row_tinted(
         })
         .response;
     remember_hover(ui, id, &response);
-    ui.add_space(-5.0); // rows sit close together, as in Settings
+    ui.add_space(-4.0); // rows sit close together, as in Settings
     response
 }
 
@@ -255,11 +255,20 @@ pub fn primary_enabled(ui: &mut Ui, enabled: bool, glyph: &str, text: &str) -> R
     }
 }
 
+/// What a navigation item shows on its right: nothing, work in progress,
+/// or a count to look at.
+#[derive(Clone, Copy, PartialEq)]
+pub enum NavMark {
+    None,
+    Busy,
+    Count(usize, Level),
+}
+
 /// One item of the navigation pane: icon and label, with the accent "pill"
 /// on the left of the selected item.
-pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool) -> Response {
+pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, mark: NavMark) -> Response {
     let pal = p();
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 38.0), Sense::click());
     let painter = ui.painter_at(rect.expand(2.0));
     let hover = motion::toggle(ui.ctx(), response.id.with("hover"), response.hovered() || selected, motion::FAST);
     let strong = motion::toggle(ui.ctx(), response.id.with("selected"), selected, motion::NORMAL);
@@ -271,7 +280,6 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool) -> Respon
     );
     // The icon nudges right a little while hovered, as WinUI's does.
     let nudge = 2.0 * hover * (1.0 - strong);
-    let text_color = pal.text;
     let icon_font = if selected {
         theme::icon_fill(17.0)
     } else {
@@ -282,18 +290,88 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool) -> Respon
         Align2::LEFT_CENTER,
         glyph,
         icon_font,
-        text_color,
+        if selected { pal.accent_text } else { pal.text },
     );
     painter.text(
         egui::pos2(rect.left() + 46.0 + nudge, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        FontId::proportional(14.0),
-        text_color,
+        if selected {
+            theme::semibold(14.0)
+        } else {
+            FontId::proportional(14.0)
+        },
+        pal.text,
     );
+    let right = egui::pos2(rect.right() - 14.0, rect.center().y);
+    match mark {
+        NavMark::None => {}
+        NavMark::Busy => {
+            // A small arc turning, like Windows' ProgressRing.
+            let t = ui.input(|i| i.time) as f32;
+            let start = if motion::enabled() { t * 5.0 } else { 0.0 };
+            let points: Vec<egui::Pos2> = (0..=16)
+                .map(|i| {
+                    let a = start + i as f32 / 16.0 * PI * 1.3;
+                    right + Vec2::new(a.cos(), a.sin()) * 5.5
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, Stroke::new(2.0, pal.accent_text)));
+            if motion::enabled() {
+                ui.ctx().request_repaint_after(motion::TICK);
+            }
+        }
+        NavMark::Count(n, level) => {
+            let color = level.color();
+            let galley = painter.layout_no_wrap(n.to_string(), theme::semibold(11.0), color);
+            let size = Vec2::new((galley.size().x + 12.0).max(20.0), 18.0);
+            let pill = Rect::from_min_size(egui::pos2(right.x + 6.0 - size.x, right.y - size.y / 2.0), size);
+            painter.rect_filled(
+                pill,
+                CornerRadius::same(u8::MAX),
+                color.gamma_multiply(if pal.dark { 0.22 } else { 0.14 }),
+            );
+            painter.galley(pill.center() - galley.size() / 2.0, galley, color);
+        }
+    }
     focus_ring(ui, &response, rect);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A row of options, one of them chosen, drawn as a single pill with the
+/// chosen part raised: for two to four short choices.
+pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str, &str)]) -> bool {
+    let pal = p();
+    let height = 32.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(CONTROL_RADIUS), pal.subtle);
+    let width = rect.width() / options.len() as f32;
+    let chosen = options.iter().position(|o| o.0 == *value).unwrap_or(0);
+    let id = ui.make_persistent_id("segmented");
+    let x = motion::follow(ui.ctx(), id, chosen as f32, motion::NORMAL);
+    let thumb = Rect::from_min_size(egui::pos2(rect.left() + x * width, rect.top()), Vec2::new(width, height)).shrink(3.0);
+    ui.painter().rect_filled(thumb, CornerRadius::same(CONTROL_RADIUS - 2), pal.control);
+    ui.painter().rect_stroke(
+        thumb,
+        CornerRadius::same(CONTROL_RADIUS - 2),
+        Stroke::new(1.0, pal.control_stroke),
+        egui::StrokeKind::Inside,
+    );
+    let mut changed = false;
+    for (i, (option, glyph, tip)) in options.iter().enumerate() {
+        let part = Rect::from_min_size(egui::pos2(rect.left() + i as f32 * width, rect.top()), Vec2::new(width, height));
+        let r = ui.interact(part, id.with(i), Sense::click()).on_hover_text(*tip);
+        if r.clicked() && *option != *value {
+            *value = *option;
+            changed = true;
+        }
+        let color = if i == chosen || r.hovered() { pal.text } else { pal.text2 };
+        ui.painter()
+            .text(part.center(), Align2::CENTER_CENTER, *glyph, FontId::proportional(16.0), color);
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, i == chosen, *tip));
+    }
+    changed
 }
 
 /// A visible outline on the control that has keyboard focus.
@@ -302,7 +380,7 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
         ui.painter().rect_stroke(
             rect.expand(2.0),
             CornerRadius::same(CONTROL_RADIUS + 2),
-            Stroke::new(2.0, p().text),
+            Stroke::new(2.0, p().accent_text),
             egui::StrokeKind::Outside,
         );
     }
@@ -311,9 +389,11 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
 /// A small rounded label: "needs admin", "by name only", "v0.4".
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
     let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(11.0), color);
-    let size = galley.size() + Vec2::new(12.0, 4.0);
+    let size = galley.size() + Vec2::new(16.0, 6.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(8), color.gamma_multiply(0.16));
+    // A full pill, whatever the height.
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(u8::MAX), color.gamma_multiply(0.16));
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
@@ -328,7 +408,7 @@ pub fn info_bar(ui: &mut Ui, level: Level, title: &str, message: &str) {
             color.gamma_multiply(0.10)
         })
         .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
-        .corner_radius(CONTROL_RADIUS + 2)
+        .corner_radius(ROW_RADIUS)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -503,20 +583,20 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
         let fill = if enabled { pal.accent_fill } else { pal.text3 };
         painter.rect_stroke(
             rect.shrink(0.5),
-            CornerRadius::same(CONTROL_RADIUS),
+            CornerRadius::same(SMALL_RADIUS),
             Stroke::new(1.0, pal.text2),
             egui::StrokeKind::Inside,
         );
         painter.rect_filled(
             Rect::from_center_size(rect.center(), rect.size() * t),
-            CornerRadius::same(CONTROL_RADIUS),
+            CornerRadius::same(SMALL_RADIUS),
             fill,
         );
     } else if *checked {
         let fill = if enabled { pal.accent_fill } else { pal.text3 };
         painter.rect_filled(
             rect,
-            CornerRadius::same(CONTROL_RADIUS),
+            CornerRadius::same(SMALL_RADIUS),
             if hovered { fill.gamma_multiply(0.9) } else { fill },
         );
         painter.text(
@@ -528,10 +608,10 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
         );
     } else {
         let fill = if hovered { pal.subtle_strong } else { pal.subtle };
-        painter.rect_filled(rect, CornerRadius::same(CONTROL_RADIUS), fill);
+        painter.rect_filled(rect, CornerRadius::same(SMALL_RADIUS), fill);
         painter.rect_stroke(
             rect.shrink(0.5),
-            CornerRadius::same(CONTROL_RADIUS),
+            CornerRadius::same(SMALL_RADIUS),
             Stroke::new(1.0, if enabled { pal.text2 } else { pal.text3 }),
             egui::StrokeKind::Inside,
         );

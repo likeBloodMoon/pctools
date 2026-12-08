@@ -20,6 +20,22 @@ pub enum ThemeChoice {
     Dark,
 }
 
+impl ThemeChoice {
+    pub fn name(self) -> &'static str {
+        match self {
+            ThemeChoice::System => "system",
+            ThemeChoice::Light => "light",
+            ThemeChoice::Dark => "dark",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark]
+            .into_iter()
+            .find(|t| t.name().eq_ignore_ascii_case(name.trim()))
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
@@ -121,8 +137,14 @@ pub fn p() -> Palette {
         .unwrap_or_else(|| Palette::new(true, DEFAULT_ACCENT))
 }
 
-pub const CARD_RADIUS: u8 = 8;
-pub const CONTROL_RADIUS: u8 = 4;
+/// Corner radii, rounder than Windows 11's 8/4 for a softer look, and
+/// nested so an inner shape never looks squarer than the one around it.
+pub const HERO_RADIUS: u8 = 18;
+pub const CARD_RADIUS: u8 = 14;
+pub const ROW_RADIUS: u8 = 12;
+pub const CONTROL_RADIUS: u8 = 8;
+/// Checkboxes and other small squares.
+pub const SMALL_RADIUS: u8 = 5;
 pub const SEMIBOLD: &str = "semibold";
 
 /// Applies the palette to egui's own widgets, so buttons, checkboxes and

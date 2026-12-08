@@ -16,6 +16,7 @@ mod network;
 mod pages;
 mod repair;
 mod schedules;
+mod settings;
 mod sleeptab;
 mod software;
 mod theme;
@@ -28,13 +29,15 @@ use eframe::egui;
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let options = app::LaunchOptions::from_args(&args);
+    let remembered = settings::Settings::load();
+    let options = app::LaunchOptions::from_args(&args, &remembered);
 
     pctools_win::process::favour_this_thread();
     let native = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(format!("PC Tools {}", pctools_core::VERSION))
-            .with_inner_size([1240.0, 820.0])
+            .with_inner_size(remembered.size)
+            .with_maximized(remembered.maximized)
             .with_min_inner_size([900.0, 600.0])
             .with_icon(std::sync::Arc::new(theme::window_icon())),
         // One frame queued instead of two: the window answers the mouse a
