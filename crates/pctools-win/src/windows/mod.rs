@@ -14,6 +14,7 @@ mod security;
 mod startup;
 pub(crate) mod sys;
 mod system;
+pub(crate) mod update;
 
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;

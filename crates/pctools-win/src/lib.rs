@@ -13,6 +13,8 @@ pub mod process;
 pub mod repair;
 pub mod schedule;
 pub mod servicectl;
+pub mod updates;
+pub mod winget;
 
 #[cfg(windows)]
 mod windows;
