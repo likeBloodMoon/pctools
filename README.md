@@ -416,7 +416,6 @@ Riskier features come later, and each version stops for testing before the next 
 - Disk health over time, with a forecast of when a drive fills up or reaches its rated wear.
 - Guided checks that start from the problem you have: slow boot, crashes, battery drain, failing updates.
 - A built-in help page for every finding: what it means, how it was found, what to do.
-- German and Hungarian translations.
 
 ### v0.9: Prove and protect
 
