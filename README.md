@@ -4,7 +4,7 @@
 
 **Windows maintenance and diagnostics in one small native app.**
 
-A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, Windows tweaks you can switch back off, DISM and SFC repairs behind a restore point, Windows and app updates, built-in app removal you can undo, and a security check that reads and never changes anything.
+A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, Windows tweaks you can switch back off, DISM and SFC repairs behind a restore point, Windows and app updates, built-in app removal you can undo, crash and start-up history that names the likely cause, a record of everything that changed, and a security check that reads and never changes anything.
 
 [![CI](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml/badge.svg)](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/likeBloodMoon/pctools?include_prereleases&label=release)](https://github.com/likeBloodMoon/pctools/releases)
@@ -12,7 +12,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Repair](#repair) · [Software](#software) · [Cleanup](#cleanup) · [Profiles and schedules](#profiles-and-schedules) · [Reports](#reports) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
+[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Diagnose](#diagnose) · [History](#history) · [Repair](#repair) · [Software](#software) · [Cleanup](#cleanup) · [Profiles and schedules](#profiles-and-schedules) · [Reports](#reports) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
 
 </div>
 
@@ -25,7 +25,15 @@ PC Tools is a rewrite in Rust of [pc-powershelltools](https://github.com/likeBlo
 
 ## Download
 
-Grab `pctools.exe` from the [latest release](https://github.com/likeBloodMoon/pctools/releases/latest) and double-click it. `pctools-cli.exe` is the same engine for the terminal and scheduled tasks.
+Grab `pctools.exe` from the [latest release](https://github.com/likeBloodMoon/pctools/releases/latest) and double-click it. `pctools-cli.exe` is the same engine for the terminal and scheduled tasks. The release zip has both.
+
+With [Scoop](https://scoop.sh):
+
+```powershell
+scoop install https://raw.githubusercontent.com/likeBloodMoon/pctools/main/packaging/scoop/pctools.json
+```
+
+Only download PC Tools from this repository's releases. Any other site offering it is not this project.
 
 Each release ships a `SHA256SUMS` file. To check a download before you run it:
 
@@ -49,8 +57,10 @@ The two hashes should match. If they don't, delete the file.
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More below.](#network) |
 | **Tweaks** | 44 Windows settings as switches, startup apps, and optional services. [More below.](#tweaks) |
+| **Diagnose** | Blue screens, freezes, hardware errors and app crashes over 30 days with the driver they point at, and how long each start took. [More below.](#diagnose) |
 | **Repair** | DISM, SFC and CHKDSK in the right order, behind a restore point. [More below.](#repair) |
 | **Software** | Windows Update, app updates with winget, and built-in apps to remove. [More below.](#software) |
+| **History** | Every change PC Tools made, with Undo, and what changed on the PC from any cause. [More below.](#history) |
 | **Log** | Everything the session did, also saved to `%LOCALAPPDATA%\PCTools\logs`. |
 
 Some details need administrator rights to read: BitLocker status, SSD wear and the battery's design capacity. So do the system cleanup locations. PC Tools starts without admin, marks what needs it, and offers **Restart as admin**.
@@ -131,6 +141,40 @@ Some things are left out on purpose:
 **Startup apps** switches apps on and off the way Task Manager does: the entry and the app stay in place, so Task Manager shows the same state and either tool can switch it back. RunOnce entries can't be switched, because Windows runs them once and removes them itself.
 
 **Services** lists 12 optional services, such as telemetry, error reporting, search indexing, SysMain, the print spooler, Xbox services and Fax. Each one says what it does and what stops working without it. You can disable one or set it to start only when needed, after a preview. The first change saves the original setting in `services-backup.json`, and **Restore** puts it back. Nothing outside this list can be changed, and a second list of services that are never touched (security, updates, networking, sign-in, audio and the core of Windows) is checked as well.
+
+## Diagnose
+
+Windows records far more about its own problems than it shows. The Diagnose page reads those records and puts them in one place, in plain words.
+
+**Crashes** covers the last 30 days:
+
+- Blue screens, with the stop code's name and what it usually means.
+- Sudden restarts, told apart: a frozen PC turned off with the power button, power lost while going to sleep, or a restart with no record at all.
+- Errors the hardware itself reported (processor, memory, PCI Express).
+- Apps that crashed or stopped responding, and the module they usually crashed in.
+- Windows' own stability index.
+
+Small crash dumps (Windows writes one per blue screen) are read directly. PC Tools finds the module the processor stopped in, the modules a stop code's parameters point into, and the drivers on the crashing thread's stack, then sets aside the ones that are part of Windows by checking each file's publisher. What's left goes into **What it points at**, with a confidence: the same driver in most dumps is likely, signs of hardware or repeated freezes are possible, and a single sighting is only a lead. A crash shows where things went wrong, which is usually but not always where they were made wrong, and the page says so.
+
+**Start-up** charts each start, split into the time to the desktop (drivers, the disk, the firmware) and the time until it's usable (apps that start with Windows), from Windows' own boot measurements. It lists the apps, drivers and services Windows found slowing starts down, and how much each one added.
+
+Reading crash dumps and boot measurements needs administrator rights. Without them, the page works from the event logs and says what it couldn't see.
+
+## History
+
+**PC Tools' changes** lists everything PC Tools ever changed on this PC, newest first: cleanups, repairs, tweaks, services, startup apps, DNS, updates, removed apps and schedules. Each entry says how to undo it, or that it is permanent (a cleanup can't be undone, and the list says so instead of pretending). **Undo** goes back through the same code that made the change, and only if the setting is still the way PC Tools left it. If something else has changed it since, Undo says so and leaves it alone.
+
+The journal is a plain text file, `%LOCALAPPDATA%\PCTools\journal.jsonl`, one change per line. Lines are only ever added; an undo is a new line pointing back at the change it undid.
+
+**What changed on this PC** answers "it was fine last week". A snapshot records how the PC is set up:
+
+- what starts with Windows, services and drivers, and scheduled tasks
+- installed programs and Store apps
+- proxy, hand-set DNS servers and `hosts` entries
+- hooks into Windows that unwanted software likes (a program set to run in place of another, the sign-in shell, DLLs loaded into every app, WMI commands)
+- trusted root certificates
+
+Opening the tab takes a snapshot when the last one is a day old, so there is always something to compare with. Any saved snapshot can be compared with the newest. Changes are grouped, with the places unwanted software settles listed first. A part that couldn't be read (often for lack of admin rights) is left out of the comparison rather than shown as removed. The newest 12 snapshots are kept.
 
 ## Repair
 
@@ -299,6 +343,15 @@ pctools-cli schedule add Weekly --every weekly --day sun --at 10:00
 pctools-cli schedule add Health --every monthly --day 1 --at 9:00
 pctools-cli schedule list
 pctools-cli schedule remove Weekly
+
+pctools-cli crashes                          # the last 30 days, with leads
+pctools-cli crashes --days 90
+pctools-cli boot                             # start times and what slowed them
+pctools-cli history                          # every change PC Tools made
+pctools-cli history undo 12
+pctools-cli snapshot                         # take one, show what changed
+pctools-cli snapshot list
+pctools-cli snapshot diff 1 4
 ```
 
 The exit codes are the same as in the PowerShell CLI, so existing scripts keep working:
@@ -322,11 +375,15 @@ The storage scan reads directories on several threads from one shared queue. A u
 
 - Nothing is deleted without a preview. In the window, **Clean now** only exists for a finished preview of exactly what is ticked; a preview you stopped halfway doesn't count.
 - Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers, a network reset) are never part of a profile. In the window you also have to tick "I understand this cannot be undone", and on the command line you have to add `--yes`.
-- DNS changes, tweaks and service changes save the previous settings first and can be undone from the same page.
+- Every change goes into the journal with its value before and after. Tweaks, services, startup apps, DNS, removed apps and schedules can be undone from History, and only while nothing else has changed them since.
 - Repairs and resets take a restore point first and stop if one can't be created, unless you choose otherwise in a separate tick box or with `--no-restore-point`.
 - Service changes and app removal work from allowlists, each with a refusal list that wins: services that break Windows, and apps you need to get anything back (the Store, App Installer) or to stay safe.
 - Security settings are reported and never changed. A maintenance tool that turns off your antivirus looks exactly like malware.
-- No telemetry. PC Tools only goes online when you ask it to. The network check contacts the same addresses Windows' own connection test does, plus 1.1.1.1 and 8.8.8.8, and the speed test talks to Cloudflare's speed test servers. The Software page talks to Microsoft through Windows Update and winget.
+- No telemetry, no accounts, nothing running in the background. PC Tools only goes online when you ask it to, and these are all the places it can reach:
+  - the network check: the addresses Windows' own connection test uses (`www.msftconnecttest.com`, `dns.msftncsi.com`), 1.1.1.1 and 8.8.8.8, and the public DNS servers it compares
+  - the speed test: Cloudflare's speed test servers
+  - the Software page: Microsoft, through Windows Update and winget
+  - a Store page you open to get an app back
 - Windows tools such as DISM, netsh and ipconfig are started from `System32` by full path, never by bare name, so a file with the same name sitting next to `pctools.exe` can't run in their place.
 - Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB.
 
@@ -341,9 +398,9 @@ Riskier features come later, and each version stops for testing before the next 
 | v0.3 | Network diagnostics that name the failing layer, a speed test with a bufferbloat grade, Wi-Fi advice, DNS comparison and settings, and a Windows 11 style interface ✅ |
 | v0.4 | A Tweaks page: 44 Windows settings with a preview and an exact undo, startup apps, and optional services from an allowlist ✅ |
 | v0.5 | Repair: DISM, SFC and CHKDSK in the right order behind a restore point, with live progress, the files SFC couldn't fix by name, and fixes for Windows Update, the print queue, the clock and WMI ✅ |
-| **v0.6** | A Software page with Windows Update, app updates with winget and built-in app removal from an allowlist; your own profiles; schedules in Task Scheduler; health reports as HTML, CSV or JSON ✅ |
+| v0.6 | A Software page with Windows Update, app updates with winget and built-in app removal from an allowlist; your own profiles; schedules in Task Scheduler; health reports as HTML, CSV or JSON ✅ |
 
-### v0.7: Evidence
+### v0.7: Evidence ✅
 
 - A change journal: every change PC Tools makes is written down with the value before and after, and anything in it can be undone from one History page. Undo checks that nothing else changed the setting since, and says so instead of overwriting.
 - Snapshots of how the PC is set up (services, drivers, scheduled tasks, autostarts, installed programs and apps, DNS, proxy and the hosts file), and a "What changed" view that compares any two.
@@ -389,6 +446,18 @@ Riskier features come later, and each version stops for testing before the next 
 - An optional, separately downloaded on-device assistant that explains findings and never leaves the PC.
 
 These rules hold for every version: read-only by default; every change previewed, journaled and undoable, or clearly marked as permanent before you confirm; security settings reported and never changed; no finding without evidence, so a healthy PC can score 100; nothing running in the background; and no network traffic you didn't start.
+
+## Code signing policy
+
+Releases are built only by this repository's Release workflow, from the tagged source, with the toolchain pinned in `rust-toolchain.toml` and dependencies locked by `Cargo.lock`. Each release lists SHA-256 hashes and carries a build provenance attestation, so anyone can check a file came from that workflow:
+
+```powershell
+gh attestation verify pctools.exe --repo likeBloodMoon/pctools
+```
+
+Signing is being set up through a free open-source code signing program. Once it is, every release will be signed, and each signing will be approved by hand by the maintainer, [@likeBloodMoon](https://github.com/likeBloodMoon). The program's certificate will be named here.
+
+Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Building from source
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+Evidence, and a livelier window.
+
+- **History**: every change PC Tools makes is written to a journal (`journal.jsonl`) with how to undo it, or a note that it is permanent. Undo goes back through the code that made the change, and only if the setting is still as PC Tools left it. Lines are only ever added, and a damaged line is skipped.
+- **What changed on this PC**: snapshots of what starts with Windows, services, drivers, scheduled tasks, programs, Store apps, proxy, DNS, `hosts`, hooks into Windows and trusted root certificates, compared side by side. One a day is taken when the tab is opened; the newest 12 are kept. Parts that couldn't be read never look like removals.
+- **Diagnose, Crashes**: blue screens, freezes, power losses, hardware errors and app crashes and hangs over 30 days, with Windows' stability index. Small crash dumps are read directly (stop code, where the processor stopped, parameters, drivers on the stack), Windows' own modules are set aside by their publisher, and what's left becomes leads with a confidence. One blue screen logged twice counts once.
+- **Diagnose, Start-up**: each start split into before and after the desktop, Windows' own "slower than usual" flag, and the apps, drivers and services that slowed it.
+- A new look: each page enters with a short fade, the navigation pill and tab underlines slide, switches and check boxes animate, the health score counts up as its ring fills, meters fill and glide, loading cards shimmer, and rows and tiles ease into their hover colour. Page headers carry their icon, each page's main card gets a wash of its status colour, and cards have a soft shadow. Motion follows Windows' Animation effects setting.
+- Keyboard focus rings on custom controls, and screen readers are told what each switch, check box and page link is.
+- `pctools-cli crashes`, `boot`, `history [undo N]` and `snapshot [take|list|diff]`.
+- Releases: a pinned toolchain, locked dependencies, reproducible PE timestamps, a zip with both programs, build provenance attestations, a Scoop manifest and `SECURITY.md`.
+
 ## 0.6.0
 
 Software, your own profiles, schedules and reports.

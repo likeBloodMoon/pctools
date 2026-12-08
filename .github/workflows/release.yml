@@ -6,30 +6,40 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build
-        run: cargo build --release --workspace
+        run: cargo build --release --workspace --locked
 
       - name: Stage and checksum
         shell: pwsh
         run: |
           New-Item -ItemType Directory out | Out-Null
           Copy-Item target/release/pctools.exe, target/release/pctools-cli.exe out/
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          Compress-Archive -Path out/pctools.exe, out/pctools-cli.exe -DestinationPath "out/pctools-$version-x64.zip"
           Get-ChildItem out -File | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
           } | Set-Content -Encoding ascii out/SHA256SUMS
           Get-Content out/SHA256SUMS
+
+      # Lets anyone check that a file came from this workflow:
+      # gh attestation verify pctools.exe --repo likeBloodMoon/pctools
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "out/pctools.exe, out/pctools-cli.exe, out/*.zip"
 
       - name: Release notes from the changelog
         shell: pwsh
@@ -54,8 +64,8 @@ jobs:
           $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag out/pctools.exe out/pctools-cli.exe out/SHA256SUMS --clobber
+            gh release upload $tag out/pctools.exe out/pctools-cli.exe out/*.zip out/SHA256SUMS --clobber
           } else {
-            gh release create $tag out/pctools.exe out/pctools-cli.exe out/SHA256SUMS `
+            gh release create $tag out/pctools.exe out/pctools-cli.exe (Get-Item out/*.zip).FullName out/SHA256SUMS `
               --title "PC Tools $tag" --notes-file out/NOTES.md
           }

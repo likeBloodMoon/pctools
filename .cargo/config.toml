@@ -1,4 +1,4 @@
-# Link the C runtime statically so pctools.exe runs on a fresh Windows
-# install with nothing else to download.
+# Reproducible Windows builds: no build-machine paths in the binary, and a
+# PE timestamp that depends on the content, not the clock.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["--remap-path-prefix=D:\\a\\pctools\\pctools=.", "-C", "link-arg=/Brepro"]

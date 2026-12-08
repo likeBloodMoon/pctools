@@ -1,0 +1,4 @@
+# One compiler for every build, so a release can be rebuilt byte for byte.
+[toolchain]
+channel = "1.97.0"
+components = ["clippy", "rustfmt"]

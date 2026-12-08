@@ -13,7 +13,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
@@ -22,7 +22,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # --nocapture prints each probe's timing and what it read, so a slow
       # or wrong WMI query is visible in the log.
@@ -31,10 +31,10 @@ jobs:
       - name: Tests (including live Windows probes and cleanups)
         env:
           PCTOOLS_DESTRUCTIVE_TESTS: "1"
-        run: cargo test --workspace --no-fail-fast -- --nocapture
+        run: cargo test --workspace --locked --no-fail-fast -- --nocapture
 
       - name: Release build
-        run: cargo build --release --workspace
+        run: cargo build --release --workspace --locked
 
       - name: Smoke test the CLI
         shell: pwsh
@@ -81,6 +81,18 @@ jobs:
           $sw.Restart()
           .\target\release\pctools-cli.exe updates
           "updates exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
+          $sw.Restart()
+          .\target\release\pctools-cli.exe crashes
+          "crashes exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
+          $sw.Restart()
+          .\target\release\pctools-cli.exe boot
+          "boot exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
+          $sw.Restart()
+          .\target\release\pctools-cli.exe snapshot
+          .\target\release\pctools-cli.exe snapshot
+          "two snapshots and their diff after $($sw.ElapsedMilliseconds) ms"
+          .\target\release\pctools-cli.exe history
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           exit 0
 
       - uses: actions/upload-artifact@v5
@@ -95,6 +107,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p pctools-core -p pctools-win -p pctools-cli
