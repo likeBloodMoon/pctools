@@ -23,6 +23,7 @@ pub mod profiles;
 pub mod report;
 pub mod runner;
 pub mod services;
+pub mod sleep;
 pub mod snapshot;
 pub mod software;
 pub mod tweaks;

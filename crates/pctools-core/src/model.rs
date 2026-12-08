@@ -397,11 +397,7 @@ impl EventSummary {
             .count() as u32;
 
         let verdict = if !crashes.is_empty() {
-            let times = match crashes.len() {
-                1 => "once".to_string(),
-                2 => "twice".to_string(),
-                n => format!("{n} times"),
-            };
+            let times = crate::format::times(crashes.len() as u64);
             format!(
                 "This machine has crashed or lost power unexpectedly {times} in the last {}.",
                 crate::format::count(days as u64, "day")

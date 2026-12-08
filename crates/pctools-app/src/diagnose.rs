@@ -17,6 +17,7 @@ enum Tab {
     #[default]
     Crashes,
     Boot,
+    Sleep,
 }
 
 #[derive(Default)]
@@ -24,17 +25,28 @@ pub struct DiagnosePage {
     tab: Tab,
     crashes: Job<CrashReport>,
     boot: Job<BootReport>,
+    sleep: Job<pctools_core::sleep::SleepReport>,
 }
 
 impl DiagnosePage {
     pub fn busy(&self) -> bool {
-        self.crashes.is_running() || self.boot.is_running()
+        self.crashes.is_running() || self.boot.is_running() || self.sleep.is_running()
     }
 }
 
 pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
     d.crashes.poll();
     d.boot.poll();
+    d.sleep.poll();
+    if d.tab == Tab::Sleep && matches!(d.sleep, Job::Idle) {
+        d.sleep = Job::spawn(ui.ctx(), || {
+            if demo::enabled() {
+                demo::diagnose::sleep()
+            } else {
+                pctools_win::sleep::report(14)
+            }
+        });
+    }
     if matches!(d.crashes, Job::Idle) {
         d.crashes = Job::spawn(ui.ctx(), || {
             if demo::enabled() {
@@ -56,9 +68,17 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
     ui::page_header(
         ui,
         "Diagnose",
-        "Why this PC crashed, froze or started slowly, from what Windows itself recorded. Read only.",
+        "Why this PC crashed, froze, started slowly or drained its battery, from what Windows itself recorded. Read only.",
     );
-    ui::tabs(ui, &mut d.tab, &[(Tab::Crashes, "Crashes"), (Tab::Boot, "Start-up")]);
+    ui::tabs(
+        ui,
+        &mut d.tab,
+        &[
+            (Tab::Crashes, "Crashes"),
+            (Tab::Boot, "Start-up"),
+            (Tab::Sleep, "Sleep and battery"),
+        ],
+    );
     if !is_admin && !demo::enabled() {
         ui::info_bar(
             ui,
@@ -77,11 +97,16 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
             Some(r) => boot_tab(ui, r),
             None => ui::loading_card(ui, "Reading Windows' boot measurements…"),
         },
+        Tab::Sleep => match d.sleep.done() {
+            Some(r) => crate::sleeptab::tab(ui, r),
+            None => ui::loading_card(ui, "Reading the battery report and wake history…"),
+        },
     }
     ui.add_space(12.0);
     if ui::button_enabled(ui, !d.busy(), icon::ARROWS_CLOCKWISE, "Read again").clicked() {
         d.crashes = Job::Idle;
         d.boot = Job::Idle;
+        d.sleep = Job::Idle;
     }
 }
 

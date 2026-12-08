@@ -926,6 +926,90 @@ pub fn snapshot_now() -> pctools_core::snapshot::Snapshot {
 
 /// Crashes and starts for screenshots.
 pub mod diagnose {
+    pub fn sleep() -> pctools_core::sleep::SleepReport {
+        use chrono::{Duration, Local, NaiveTime};
+        use pctools_core::sleep::*;
+        let today = Local::now().date_naive();
+        let at = |days: i64, h: u32, m: u32| (today - Duration::days(days)).and_time(NaiveTime::from_hms_opt(h, m, 0).unwrap());
+        let local = |t: chrono::NaiveDateTime| t.and_local_timezone(Local).single();
+        let drains = [
+            (13, 1.1),
+            (12, 0.9),
+            (10, 3.8),
+            (9, 4.2),
+            (7, 1.0),
+            (6, 3.1),
+            (4, 0.8),
+            (3, 3.9),
+            (1, 4.4),
+        ]
+        .iter()
+        .map(|&(d, rate)| Drain {
+            from: at(d, 23, 10),
+            hours: 7.5,
+            percent: rate * 7.5,
+            per_hour: rate,
+            standby: true,
+        })
+        .collect();
+        let mut wakes = Vec::new();
+        for d in [1, 3, 6, 9, 10] {
+            wakes.push(Wake {
+                slept: local(at(d, 23, 10)),
+                woke: local(at(d - 1, 3, 2)),
+                kind: WakeKind::Timer,
+                source: "Timer".into(),
+                timer: Some("Windows Update (UpdateOrchestrator)".into()),
+            });
+        }
+        for d in [1, 2, 3, 4, 6, 7] {
+            wakes.push(Wake {
+                slept: local(at(d, 0, 40)),
+                woke: local(at(d, 7, 15)),
+                kind: WakeKind::Button,
+                source: "Power Button".into(),
+                timer: None,
+            });
+        }
+        for d in [2, 5] {
+            wakes.push(Wake {
+                slept: local(at(d, 13, 0)),
+                woke: local(at(d, 13, 47)),
+                kind: WakeKind::Device,
+                source: "Logitech USB Receiver".into(),
+                timer: None,
+            });
+        }
+        wakes.sort_by_key(|w| std::cmp::Reverse(w.woke));
+        SleepReport {
+            batteries: vec![Battery {
+                name: "LGC 5B10W51867".into(),
+                chemistry: "LiP".into(),
+                design_mwh: 57_000,
+                full_mwh: 44_100,
+                cycles: Some(412),
+            }],
+            drains,
+            wakes,
+            blockers: Some(vec![Blocker {
+                keeps: "EXECUTION".into(),
+                kind: "PROCESS".into(),
+                name: "spotify.exe".into(),
+                reason: "Playing audio".into(),
+            }]),
+            timers: Some(vec![WakeTimer {
+                owner: "SystemEventsBroker".into(),
+                task: Some("NT TASK\\Microsoft\\Windows\\UpdateOrchestrator\\Reboot".into()),
+            }]),
+            wake_devices: vec![
+                "HID Keyboard Device".into(),
+                "Logitech USB Receiver".into(),
+                "Intel(R) Ethernet Connection I219-V".into(),
+            ],
+            notes: vec![],
+        }
+    }
+
     use chrono::{Duration, Local};
     use pctools_core::boot::{Boot, BootReport, Slow, SlowKind};
     use pctools_core::crashes::{self, Confidence, Crash, CrashReport, Kind, Lead};

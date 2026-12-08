@@ -735,6 +735,43 @@ pub fn crashes(r: &pctools_core::crashes::CrashReport) -> String {
     out
 }
 
+pub fn sleep(r: &pctools_core::sleep::SleepReport) -> String {
+    use pctools_core::sleep::{Severity, WakeKind};
+    let mut out = String::new();
+    for f in r.findings() {
+        let mark = match f.severity {
+            Severity::Good => "ok  ",
+            Severity::Info => "info",
+            Severity::Caution => "warn",
+            Severity::Bad => "bad ",
+        };
+        let _ = writeln!(out, "[{mark}] {}\n       {}", f.title, f.detail);
+    }
+    if !r.wakes.is_empty() {
+        let _ = writeln!(out, "\nWake-ups, newest first:");
+        for w in r.wakes.iter().take(20) {
+            let when = w.woke.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+            let who = match w.kind {
+                WakeKind::Button => "power button or lid".to_string(),
+                WakeKind::Timer => format!("timer: {}", w.timer.as_deref().unwrap_or(&w.source)),
+                WakeKind::Device => format!("device: {}", w.source),
+                WakeKind::Unknown => format!("unknown ({})", w.source),
+            };
+            let _ = writeln!(out, "  {when}  {who}");
+        }
+    }
+    if !r.wake_devices.is_empty() {
+        let _ = writeln!(out, "\nAllowed to wake the PC: {}", r.wake_devices.join(", "));
+    }
+    for n in &r.notes {
+        let _ = writeln!(out, "\n{n}");
+    }
+    if out.is_empty() {
+        out.push_str("Nothing recorded about sleep yet.\n");
+    }
+    out
+}
+
 pub fn boot(r: &pctools_core::boot::BootReport) -> String {
     use pctools_core::boot::{top_slow, verdict};
     let mut out = format!("{}\n", verdict(r));

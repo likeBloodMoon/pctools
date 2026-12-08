@@ -110,6 +110,12 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         last: usize,
     },
+    /// Battery wear, battery used while asleep, what woke the PC and what
+    /// keeps it awake now.
+    Sleep {
+        #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u32).range(1..=60))]
+        days: u32,
+    },
     /// Record how this PC is set up, and show what changed since the last
     /// time: services, drivers, tasks, autostarts, programs and more.
     Snapshot {
@@ -444,6 +450,11 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
         Command::Boot { last } => {
             let r = pctools_win::boot::report(*last);
             emit(cli, &r, text::boot)?;
+            Ok(exit::SUCCESS)
+        }
+        Command::Sleep { days } => {
+            let r = pctools_win::sleep::report(*days);
+            emit(cli, &r, text::sleep)?;
             Ok(exit::SUCCESS)
         }
         Command::Snapshot { what } => snapshot_command(cli, logger, what.as_ref().unwrap_or(&SnapshotCommand::Take)),

@@ -17,6 +17,7 @@ pub mod process;
 pub mod repair;
 pub mod schedule;
 pub mod servicectl;
+pub mod sleep;
 pub mod snapshot;
 pub mod storage;
 pub mod updates;

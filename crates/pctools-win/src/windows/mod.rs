@@ -10,6 +10,7 @@ mod events;
 mod hardware;
 pub(crate) mod mft;
 mod net;
+pub(crate) mod power;
 mod registry;
 mod restore;
 mod security;

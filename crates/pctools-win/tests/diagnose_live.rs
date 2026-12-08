@@ -50,3 +50,25 @@ fn version_info_names_microsoft() {
     println!("ntfs.sys company: {c:?}");
     assert!(c.is_some_and(|c| c.starts_with("Microsoft")));
 }
+
+#[test]
+fn sleep_report_reads_what_windows_keeps() {
+    let t = std::time::Instant::now();
+    let r = pctools_win::sleep::report(14);
+    println!(
+        "sleep: {} batteries, {} drains, {} wakes, {} wake devices, blockers {:?}, timers {:?} in {} ms; notes {:?}",
+        r.batteries.len(),
+        r.drains.len(),
+        r.wakes.len(),
+        r.wake_devices.len(),
+        r.blockers.as_ref().map(Vec::len),
+        r.timers.as_ref().map(Vec::len),
+        t.elapsed().as_millis(),
+        r.notes
+    );
+    assert!(t.elapsed().as_secs() < 60);
+    if pctools_win::is_elevated() {
+        assert!(r.blockers.is_some(), "powercfg /requests should be readable as admin");
+    }
+    assert!(!r.notes.iter().any(|n| n.contains("couldn't be read")), "{:?}", r.notes);
+}

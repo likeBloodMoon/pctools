@@ -19,6 +19,15 @@ pub fn count(n: impl Into<u64>, noun: &str) -> String {
 }
 
 /// Formats an uptime as "3d 4h 12m".
+/// "once", "twice", "3 times".
+pub fn times(n: u64) -> String {
+    match n {
+        1 => "once".into(),
+        2 => "twice".into(),
+        n => format!("{n} times"),
+    }
+}
+
 pub fn format_duration_secs(secs: u64) -> String {
     let days = secs / 86_400;
     let hours = (secs % 86_400) / 3_600;

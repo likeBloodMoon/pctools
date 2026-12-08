@@ -430,6 +430,14 @@ pub fn bar_chart(ui: &mut Ui, chart: BarChart) -> Response {
             4.0,
         );
         painter.extend(dash);
+        // On a small tag over the line's left end, so bars never cover it.
+        let galley = painter.layout_no_wrap(label.to_string(), font.clone(), pal.text2);
+        let tag = Rect::from_min_size(
+            Pos2::new(plot.left() + 4.0, at - galley.size().y - 6.0),
+            galley.size() + Vec2::new(10.0, 4.0),
+        );
+        painter.rect_filled(tag, CornerRadius::same(4), pal.card);
+        painter.galley(tag.min + Vec2::new(5.0, 2.0), galley, pal.text2);
         painter.text(
             Pos2::new(plot.right(), at - 3.0),
             Align2::RIGHT_BOTTOM,
