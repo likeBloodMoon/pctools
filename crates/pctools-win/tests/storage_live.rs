@@ -100,3 +100,38 @@ fn whole_drive_in_seconds() {
         );
     }
 }
+
+/// The second scan only reads what changed, and sees a file made in
+/// between. Makes and removes one temporary file.
+#[test]
+fn a_rescan_catches_up_from_the_change_journal() {
+    if !pctools_win::is_elevated() {
+        return;
+    }
+    let options = ScanOptions::default();
+    let t = Instant::now();
+    let first = scan_file_table(Path::new(r"C:\"), &options, &ScanProgress::default()).unwrap();
+    let full = t.elapsed();
+    let dir = std::env::temp_dir().join(format!("pctools-usn-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("big.bin"), vec![7u8; 30 << 20]).unwrap();
+    let t = Instant::now();
+    let again = scan_file_table(Path::new(r"C:\"), &options, &ScanProgress::default()).unwrap();
+    let quick = t.elapsed();
+    let folder = scan_file_table(&dir, &options, &ScanProgress::default()).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    println!(
+        "full read {:.2} s ({} files), catch-up {:.3} s ({} files); new folder: {} files, {} bytes",
+        full.as_secs_f32(),
+        first.total_files,
+        quick.as_secs_f32(),
+        again.total_files,
+        folder.total_files,
+        folder.total_bytes
+    );
+    assert_eq!((folder.total_files, folder.total_bytes), (1, 30 << 20));
+    // Other tests in this run may already have read C:, so compare with a
+    // plain limit rather than with the first scan.
+    assert!(quick.as_secs_f32() < 3.0, "the catch-up should take a moment, not a full read");
+    assert!(close(again.total_files, first.total_files, 1));
+}

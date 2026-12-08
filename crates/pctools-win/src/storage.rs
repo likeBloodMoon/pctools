@@ -16,9 +16,11 @@ const WALK_FIRST: std::time::Duration = std::time::Duration::from_secs(3);
 /// Where the space under `root` went. Read-only.
 ///
 /// As administrator on NTFS, a whole drive is read from the drive's file
-/// table in one pass. A folder is walked first, because the table always
-/// covers the whole drive; if the walk is still going after a few seconds,
-/// the table takes over. Without admin, on FAT or exFAT, or on a network
+/// table in one pass, and kept: later scans of that drive or any folder on
+/// it only read what the change journal says changed, so they take a
+/// moment. A folder on a drive not read yet is walked first, because the
+/// table always covers the whole drive; if the walk is still going after a
+/// few seconds, the table takes over. Without admin, on FAT or exFAT, or on a network
 /// share, it's always the walk.
 pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::Result<DiskUsage> {
     #[cfg(windows)]
@@ -28,7 +30,8 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::
             progress.files.store(0, Ordering::Relaxed);
             progress.bytes.store(0, Ordering::Relaxed);
         };
-        if root.parent().is_none() {
+        // A whole drive, or any folder on a drive already read this session.
+        if root.parent().is_none() || crate::windows::mft::cached(root) {
             if let Ok(found) = crate::windows::mft::scan(root, options, progress) {
                 return Ok(found);
             }

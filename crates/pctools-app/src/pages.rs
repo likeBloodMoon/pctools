@@ -1,6 +1,6 @@
 //! Dashboard, Storage, Health, Log, and the placeholders for later pages.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -373,6 +373,15 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
                     }
                 }
             }
+            let up = PathBuf::from(app.scan.path.trim()).parent().map(Path::to_path_buf);
+            if let Some(up) = up
+                && ui::button_enabled(ui, !running, icon::ARROW_BEND_LEFT_UP, "")
+                    .on_hover_text(format!("Up to {}", up.display()))
+                    .clicked()
+            {
+                app.scan.path = up.display().to_string();
+                start_scan(app, ui.ctx());
+            }
             if running {
                 if ui::button(ui, icon::STOP, "Stop").clicked() {
                     app.scan.progress.cancel.store(true, Ordering::Relaxed);
@@ -432,16 +441,29 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
     if let Some(Ok(usage)) = app.scan.job.done() {
         let usage = usage.clone();
         ui.add_space(8.0);
+        let mut open = None;
         ui.columns(2, |cols| {
-            usage_list(
+            open = usage_list(
                 &mut cols[0],
                 "Largest folders",
                 icon::FOLDER,
                 &usage.largest_folders,
                 usage.total_bytes,
+                true,
             );
-            usage_list(&mut cols[1], "Largest files", icon::FILE, &usage.largest_files, usage.total_bytes);
+            usage_list(
+                &mut cols[1],
+                "Largest files",
+                icon::FILE,
+                &usage.largest_files,
+                usage.total_bytes,
+                false,
+            );
         });
+        if let Some(folder) = open {
+            app.scan.path = folder.display().to_string();
+            start_scan(app, ui.ctx());
+        }
     }
 }
 
@@ -467,8 +489,11 @@ fn start_scan(app: &mut PcToolsApp, ctx: &egui::Context) {
     });
 }
 
-fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], total: u64) {
+/// Folders open on click (a scan of that folder, which is quick once the
+/// drive's table is read); files show in Explorer. Returns the folder to open.
+fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], total: u64, folders: bool) -> Option<PathBuf> {
     let pal = p();
+    let mut open = None;
     ui::card(ui, |ui| {
         ui.label(RichText::new(title).font(theme::semibold(14.0)).color(pal.text));
         ui.add_space(4.0);
@@ -485,18 +510,32 @@ fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], tot
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| entry.path.display().to_string());
                     let response = ui.add_sized(
-                        [(ui.available_width() - 150.0).max(80.0), 20.0],
+                        [(ui.available_width() - if folders { 180.0 } else { 150.0 }).max(80.0), 20.0],
                         egui::Label::new(RichText::new(name).color(pal.text))
                             .truncate()
                             .sense(egui::Sense::click()),
                     );
-                    if response
-                        .on_hover_text(format!("{}\nClick to show in Explorer", entry.path.display()))
-                        .clicked()
-                    {
-                        widgets::reveal_in_explorer(&entry.path);
+                    let hint = if folders {
+                        "Click to look inside"
+                    } else {
+                        "Click to show in Explorer"
+                    };
+                    if response.on_hover_text(format!("{}\n{hint}", entry.path.display())).clicked() {
+                        if folders {
+                            open = Some(entry.path.clone());
+                        } else {
+                            widgets::reveal_in_explorer(&entry.path);
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if folders
+                            && ui
+                                .small_button(RichText::new(icon::ARROW_SQUARE_OUT).color(pal.text2))
+                                .on_hover_text("Show in Explorer")
+                                .clicked()
+                        {
+                            widgets::reveal_in_explorer(&entry.path);
+                        }
                         ui.label(RichText::new(format_bytes(entry.size)).color(pal.text2));
                         let share = if total > 0 { entry.size as f32 / total as f32 } else { 0.0 };
                         ui::meter(ui, share, 50.0, pal.accent_fill);
@@ -505,6 +544,7 @@ fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], tot
             });
         }
     });
+    open
 }
 
 // ------------------------------------------------------------------ health ---

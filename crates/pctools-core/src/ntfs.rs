@@ -111,7 +111,22 @@ fn value(attribute: &[u8]) -> Option<&[u8]> {
 /// Parses one record in place. `None` for a free slot, a damaged record or
 /// anything that isn't a file record.
 pub fn parse_record(record: &mut [u8], number: u32) -> Option<FileRecord> {
+    parse_record_for(record, number, 0)
+}
+
+/// Like [`parse_record`], but a file under `minimum_size` keeps its
+/// parents and not its names: a report never prints those, and decoding a
+/// million names that are thrown away is most of the parsing time.
+pub fn parse_record_for(record: &mut [u8], number: u32, minimum_size: u64) -> Option<FileRecord> {
     if record.get(..4)? != b"FILE" || !apply_fixup(record) {
+        return None;
+    }
+    parse_fixed(record, number, minimum_size)
+}
+
+/// Parses a record whose fix-up is already applied.
+pub fn parse_fixed(record: &[u8], number: u32, minimum_size: u64) -> Option<FileRecord> {
+    if record.get(..4)? != b"FILE" {
         return None;
     }
     let flags = u16_at(record, 0x16)?;
@@ -125,32 +140,9 @@ pub fn parse_record(record: &mut [u8], number: u32) -> Option<FileRecord> {
         is_dir: flags & 2 != 0,
         ..FileRecord::default()
     };
-    let mut short = None;
+    // Sizes first: whether names are worth decoding depends on them.
     for attribute in attributes(record) {
-        let kind = u32_at(attribute, 0)?;
-        let named = attribute[9] != 0;
-        if kind == ATTR_FILE_NAME {
-            let Some(v) = value(attribute) else { continue };
-            let (Some(parent), Some(&len), Some(&space)) = (u64_at(v, 0), v.get(0x40), v.get(0x41)) else {
-                continue;
-            };
-            let Some(raw) = v.get(0x42..0x42 + len as usize * 2) else {
-                continue;
-            };
-            let Ok(parent) = u32::try_from(parent & REFERENCE_MASK) else {
-                continue;
-            };
-            let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-            let name = (parent, String::from_utf16_lossy(&units));
-            // The short 8.3 alias only stands in when there's no long name.
-            if space == DOS_NAMESPACE {
-                short.get_or_insert(name);
-            } else if found.name.is_none() {
-                found.name = Some(name);
-            } else {
-                found.links.push(name);
-            }
-        } else if kind == ATTR_DATA && !named {
+        if u32_at(attribute, 0)? == ATTR_DATA && attribute[9] == 0 {
             if attribute[8] == 0 {
                 found.size = value(attribute).map(|v| v.len() as u64);
             } else if u64_at(attribute, 0x10) == Some(0) {
@@ -159,10 +151,103 @@ pub fn parse_record(record: &mut [u8], number: u32) -> Option<FileRecord> {
             }
         }
     }
+    let names = found.is_dir || found.base != number || found.size.is_none_or(|s| s >= minimum_size);
+    let mut short = None;
+    for attribute in attributes(record) {
+        if u32_at(attribute, 0)? != ATTR_FILE_NAME {
+            continue;
+        }
+        let Some(v) = value(attribute) else { continue };
+        let (Some(parent), Some(&len), Some(&space)) = (u64_at(v, 0), v.get(0x40), v.get(0x41)) else {
+            continue;
+        };
+        let Some(raw) = v.get(0x42..0x42 + len as usize * 2) else {
+            continue;
+        };
+        let Ok(parent) = u32::try_from(parent & REFERENCE_MASK) else {
+            continue;
+        };
+        let text = if names {
+            String::from_utf16_lossy(&raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>())
+        } else {
+            String::new()
+        };
+        let name = (parent, text);
+        // The short 8.3 alias only stands in when there's no long name.
+        if space == DOS_NAMESPACE {
+            short.get_or_insert(name);
+        } else if found.name.is_none() {
+            found.name = Some(name);
+        } else {
+            found.links.push(name);
+        }
+    }
     if found.name.is_none() {
         found.name = short;
     }
     Some(found)
+}
+
+/// A record read through Windows (FSCTL_GET_NTFS_FILE_RECORD) may or may
+/// not have its fix-up applied already. Leaves it applied either way.
+pub fn fix_live(record: &mut [u8]) {
+    let mut copy = record.to_vec();
+    if apply_fixup(&mut copy) {
+        record.copy_from_slice(&copy);
+    }
+}
+
+/// The other records a file's attributes spill into, from its resident
+/// attribute list. `None` when the list itself is too big to sit in the
+/// record (then the caller re-reads the whole table).
+pub fn extension_records(record: &[u8], base: u32) -> Option<Vec<u32>> {
+    const ATTR_LIST: u32 = 0x20;
+    let mut out = Vec::new();
+    for attribute in attributes(record) {
+        if u32_at(attribute, 0)? != ATTR_LIST {
+            continue;
+        }
+        let list = value(attribute)?;
+        let mut at = 0;
+        while at + 26 <= list.len() {
+            let len = u16_at(list, at + 4)? as usize;
+            let reference = u64_at(list, at + 16)? & REFERENCE_MASK;
+            if let Ok(r) = u32::try_from(reference)
+                && r != base
+                && !out.contains(&r)
+            {
+                out.push(r);
+            }
+            if len == 0 {
+                break;
+            }
+            at += len;
+        }
+    }
+    Some(out)
+}
+
+/// The files a block of change journal output names, and where to carry
+/// on reading. The block starts with the next USN, then USN_RECORD_V2 or
+/// V3 entries.
+pub fn parse_usn_block(block: &[u8]) -> Option<(i64, Vec<u32>)> {
+    let next = i64::from_le_bytes(block.get(..8)?.try_into().ok()?);
+    let mut files = Vec::new();
+    let mut at = 8;
+    while at + 16 <= block.len() {
+        let len = u32_at(block, at)? as usize;
+        if len < 16 || at + len > block.len() {
+            break;
+        }
+        // V2 and V3 both start the file id at offset 8; V3's is 128 bits,
+        // with the NTFS file reference in its low 64.
+        let reference = u64_at(block, at + 8)? & REFERENCE_MASK;
+        if let Ok(r) = u32::try_from(reference) {
+            files.push(r);
+        }
+        at += len;
+    }
+    Some((next, files))
 }
 
 /// One run of a non-resident stream: where it starts on the volume (in
@@ -202,27 +287,92 @@ pub fn data_runs(mut list: &[u8]) -> Option<Vec<Run>> {
     Some(runs)
 }
 
-/// Where the file table itself lies on the volume, from its own record
-/// (record 0). `None` when the table is so fragmented that its run list
-/// continues in another record; the caller then falls back to the walk.
-pub fn table_extents(record0: &mut [u8]) -> Option<Vec<(u64, u64)>> {
-    if record0.get(..4)? != b"FILE" || !apply_fixup(record0) {
-        return None;
-    }
+/// A stream of the file table's own record: where it lies and how long it is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stream {
+    /// (first cluster, clusters) runs, and the stream's length in bytes.
+    OnDisk(Vec<(u64, u64)>, u64),
+    /// Small enough to sit inside the record.
+    Inline(Vec<u8>),
+}
+
+const ATTR_BITMAP: u32 = 0xB0;
+
+fn stream(record0: &[u8], kind: u32) -> Option<Stream> {
     for attribute in attributes(record0) {
-        if u32_at(attribute, 0)? != ATTR_DATA || attribute[9] != 0 || attribute[8] == 0 {
+        if u32_at(attribute, 0)? != kind || attribute[9] != 0 {
             continue;
+        }
+        if attribute[8] == 0 {
+            return value(attribute).map(|v| Stream::Inline(v.to_vec()));
         }
         if u64_at(attribute, 0x10)? != 0 {
             return None;
         }
         let clusters = u64_at(attribute, 0x18)?.checked_add(1)?;
         let runs = data_runs(attribute.get(u16_at(attribute, 0x20)? as usize..)?)?;
-        let extents: Option<Vec<(u64, u64)>> = runs.into_iter().map(|(lcn, len)| Some((lcn?, len))).collect();
-        let extents = extents?;
-        return (extents.iter().map(|e| e.1).sum::<u64>() == clusters).then_some(extents);
+        let extents: Vec<(u64, u64)> = runs.into_iter().map(|(lcn, len)| Some((lcn?, len))).collect::<Option<_>>()?;
+        // A run list that continues in another record can't be followed here.
+        return (extents.iter().map(|e| e.1).sum::<u64>() == clusters)
+            .then(|| Stream::OnDisk(extents, u64_at(attribute, 0x30).unwrap_or(0)));
     }
     None
+}
+
+/// The table's data extents and, if it could be found, its bitmap.
+pub type Layout = (Vec<(u64, u64)>, Option<Stream>);
+
+/// The file table's data and its bitmap of records in use, from its own
+/// record (record 0). `None` when the table is so fragmented that its run
+/// list continues in another record; the caller then falls back to the walk.
+pub fn table_layout(record0: &mut [u8]) -> Option<Layout> {
+    if record0.get(..4)? != b"FILE" || !apply_fixup(record0) {
+        return None;
+    }
+    let Stream::OnDisk(data, _) = stream(record0, ATTR_DATA)? else {
+        return None;
+    };
+    Some((data, stream(record0, ATTR_BITMAP)))
+}
+
+/// Where the file table itself lies on the volume (see [`table_layout`]).
+pub fn table_extents(record0: &mut [u8]) -> Option<Vec<(u64, u64)>> {
+    table_layout(record0).map(|(data, _)| data)
+}
+
+/// Stretches of record numbers worth reading: (first, count). Free records
+/// are skipped, but gaps up to `gap` records are read through rather than
+/// split into many small reads, and every stretch starts on a multiple of
+/// `align` records so reads stay aligned to the disk's sectors.
+pub fn used_ranges(bitmap: &[u8], records: u64, align: u64, gap: u64) -> Vec<(u64, u64)> {
+    let align = align.max(1);
+    let used = |r: u64| bitmap.get((r / 8) as usize).is_some_and(|b| b & (1 << (r % 8)) != 0);
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    let mut r = 0;
+    while r < records {
+        // Skip whole free bytes quickly.
+        if r % 8 == 0 && bitmap.get((r / 8) as usize) == Some(&0) {
+            r += 8;
+            continue;
+        }
+        if used(r) {
+            match out.last_mut() {
+                Some(last) if r - (last.0 + last.1) <= gap => last.1 = r + 1 - last.0,
+                _ => {
+                    let start = r / align * align;
+                    match out.last_mut() {
+                        Some(last) if start <= last.0 + last.1 => last.1 = r + 1 - last.0,
+                        _ => out.push((start, r + 1 - start)),
+                    }
+                }
+            }
+        }
+        r += 1;
+    }
+    for range in &mut out {
+        range.1 = range.1.min(records - range.0);
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -237,6 +387,9 @@ const DIR: u8 = 2;
 const NAMED: u8 = 4;
 const SIZED: u8 = 8;
 
+/// A further name of a file: its folder, and the name when it's kept.
+type Link = (u32, Option<Box<str>>);
+
 /// Every file on the volume, by record number. Names are kept only for
 /// folders and large files, the only ones a report ever prints.
 #[derive(Debug, Default)]
@@ -245,7 +398,7 @@ pub struct Table {
     names: HashMap<u32, Box<str>>,
     /// Hard links beyond each file's first name: file, folder, and the name
     /// when the file is large enough to be listed.
-    links: Vec<(u32, u32, Option<Box<str>>)>,
+    links: HashMap<u32, Vec<Link>>,
     minimum_size: u64,
 }
 
@@ -258,7 +411,7 @@ impl Table {
         Self {
             entries: Vec::with_capacity(records),
             names: HashMap::new(),
-            links: Vec::new(),
+            links: HashMap::new(),
             minimum_size,
         }
     }
@@ -293,8 +446,26 @@ impl Table {
             }
         }
         for (parent, name) in names {
-            self.links.push((record.base, parent, keep.then(|| name.into_boxed_str())));
+            self.links
+                .entry(record.base)
+                .or_default()
+                .push((parent, keep.then(|| name.into_boxed_str())));
         }
+    }
+
+    /// Forgets everything known about file `base`, before its records are
+    /// added again after a change, or for good after a deletion.
+    pub fn remove(&mut self, base: u32) {
+        if let Some(e) = self.entries.get_mut(base as usize) {
+            *e = Entry::default();
+        }
+        self.names.remove(&base);
+        self.links.remove(&base);
+    }
+
+    /// The smallest file whose name this table keeps.
+    pub fn minimum_size(&self) -> u64 {
+        self.minimum_size
     }
 
     /// Record slots seen so far.
@@ -376,8 +547,6 @@ impl Table {
         let mut by_top: HashMap<u32, (u64, u64)> = HashMap::new();
         let mut large: Vec<(u64, u32, u32, Option<&str>)> = Vec::new();
         let (mut total_bytes, mut total_files) = (0u64, 0u64);
-        let mut links: Vec<usize> = (0..self.links.len()).collect();
-        links.sort_by_key(|&i| self.links[i].0);
         for (i, e) in self.entries.iter().enumerate() {
             if e.flags & (IN_USE | NAMED | DIR) != IN_USE | NAMED {
                 continue;
@@ -385,10 +554,9 @@ impl Table {
             let i = i as u32;
             // The first name inside the scanned folder decides where the
             // file counts; a file with none there isn't counted.
-            let first = links.partition_point(|&l| self.links[l].0 < i);
-            let others = links[first..].iter().take_while(|&&l| self.links[l].0 == i);
+            let others = self.links.get(&i).into_iter().flatten();
             let names = std::iter::once((e.parent, self.names.get(&i).map(|n| &**n)))
-                .chain(others.map(|&l| (self.links[l].1, self.links[l].2.as_deref())));
+                .chain(others.map(|(parent, name)| (*parent, name.as_deref())));
             let Some((top, parent, name)) = names
                 .map(|(parent, name)| (self.top(&mut memo, parent, root), parent, name))
                 .find(|(top, ..)| *top != OUTSIDE)
@@ -581,6 +749,73 @@ pub(crate) mod tests {
         assert_eq!(runs, vec![(Some(0x100), 0x10), (None, 8), (Some(0xF0), 4)]);
         assert_eq!(data_runs(&[0x11, 0x01]), None);
         assert_eq!(data_runs(&[0x11, 0x01, 0xFF]), None); // before the volume starts
+    }
+
+    #[test]
+    fn used_ranges_skip_free_records_and_merge_small_gaps() {
+        // Records 0-2 used, 3-99 free, 100-101 used, 104 used, rest free.
+        let mut bitmap = vec![0u8; 32];
+        for r in [0u64, 1, 2, 100, 101, 104] {
+            bitmap[(r / 8) as usize] |= 1 << (r % 8);
+        }
+        assert_eq!(used_ranges(&bitmap, 256, 4, 8), vec![(0, 3), (100, 5)]);
+        // Aligned to 64 records, the second stretch starts at 64.
+        assert_eq!(used_ranges(&bitmap, 256, 64, 8), vec![(0, 3), (64, 41)]);
+        // A huge gap allowance reads straight through.
+        assert_eq!(used_ranges(&bitmap, 256, 1, 1000), vec![(0, 105)]);
+        assert_eq!(used_ranges(&[0; 4], 32, 1, 8), Vec::<(u64, u64)>::new());
+        // Never past the last record.
+        assert_eq!(used_ranges(&[0xFF], 5, 4, 8), vec![(0, 5)]);
+    }
+
+    #[test]
+    fn change_journal_blocks_name_their_files() {
+        let mut block = 4242i64.to_le_bytes().to_vec();
+        for reference in [77u64 | 3 << 48, 90] {
+            let mut rec = vec![0u8; 64];
+            rec[0..4].copy_from_slice(&64u32.to_le_bytes());
+            rec[4..6].copy_from_slice(&2u16.to_le_bytes());
+            rec[8..16].copy_from_slice(&reference.to_le_bytes());
+            block.extend(rec);
+        }
+        assert_eq!(parse_usn_block(&block), Some((4242, vec![77, 90])));
+        assert_eq!(parse_usn_block(&4242i64.to_le_bytes()), Some((4242, vec![])));
+    }
+
+    #[test]
+    fn records_already_fixed_up_still_parse() {
+        let mut r = record(1, 0, &[file_name(5, "x.bin", 1), big_data(30 * MB, 0, &[0x11, 0x01, 0x10])]);
+        assert!(apply_fixup(&mut r));
+        fix_live(&mut r);
+        let f = parse_fixed(&r, 12, 0).unwrap();
+        assert_eq!((f.name, f.size), (Some((5, "x.bin".into())), Some(30 * MB)));
+        let mut fresh = record(1, 0, &[file_name(5, "y.bin", 1)]);
+        fix_live(&mut fresh);
+        assert_eq!(parse_fixed(&fresh, 13, 0).unwrap().name, Some((5, "y.bin".into())));
+    }
+
+    #[test]
+    fn a_changed_file_replaces_what_was_known() {
+        let mut t = sample();
+        t.remove(40);
+        let mut r = file(30, "game.iso", 5 * MB);
+        t.add(parse_record(&mut r, 40).unwrap());
+        let u = t.usage(ROOT, Path::new("C:\\"), &ScanOptions::default());
+        assert_eq!(u.total_bytes, 340 * MB + 2);
+        t.remove(42);
+        let u = t.usage(ROOT, Path::new("C:\\"), &ScanOptions::default());
+        assert_eq!((u.total_files, u.total_bytes), (4, 320 * MB + 2));
+    }
+
+    #[test]
+    fn small_files_keep_parents_but_not_names() {
+        let mut r = record(1, 0, &[file_name(40, "tiny.txt", 1), resident(ATTR_DATA, b"x")]);
+        let f = parse_record_for(&mut r, 9, 1024).unwrap();
+        assert_eq!(f.name, Some((40, String::new())));
+        let mut big = record(1, 0, &[file_name(40, "big.bin", 1), big_data(10 * MB, 0, &[0x11, 0x01, 0x10])]);
+        assert_eq!(parse_record_for(&mut big, 9, 1024).unwrap().name, Some((40, "big.bin".into())));
+        let mut folder = dir(5, "Users");
+        assert_eq!(parse_record_for(&mut folder, 30, u64::MAX).unwrap().name, Some((5, "Users".into())));
     }
 
     #[test]

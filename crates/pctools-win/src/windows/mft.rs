@@ -18,12 +18,15 @@ use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle, GetVolumeInformationW, GetVolumePathNameW,
 };
 use windows::Win32::System::IO::DeviceIoControl;
-use windows::Win32::System::Ioctl::{FSCTL_GET_NTFS_VOLUME_DATA, NTFS_VOLUME_DATA_BUFFER};
+use windows::Win32::System::Ioctl::{
+    FSCTL_GET_NTFS_FILE_RECORD, FSCTL_GET_NTFS_VOLUME_DATA, FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL, NTFS_VOLUME_DATA_BUFFER,
+    READ_USN_JOURNAL_DATA_V0, USN_JOURNAL_DATA_V0,
+};
 use windows::core::HSTRING;
 
 /// Read size: big enough to keep a drive streaming, small enough that the
 /// buffers in flight stay around 20 MB.
-const CHUNK: u64 = 2 << 20;
+const CHUNK: u64 = 4 << 20;
 
 fn unsupported(why: &str) -> io::Error {
     io::Error::new(ErrorKind::Unsupported, why.to_string())
@@ -84,6 +87,142 @@ fn volume_data(device: &File) -> io::Result<NTFS_VOLUME_DATA_BUFFER> {
     Ok(data)
 }
 
+/// One DeviceIoControl call; the bytes written to `output`.
+fn ioctl(device: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Result<usize> {
+    let mut returned = 0u32;
+    // SAFETY: both buffers are valid for their stated lengths for the call.
+    unsafe {
+        DeviceIoControl(
+            HANDLE(device.as_raw_handle()),
+            code,
+            (!input.is_empty()).then_some(input.as_ptr().cast()),
+            input.len() as u32,
+            Some(output.as_mut_ptr().cast()),
+            output.len() as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .map_err(io::Error::other)?;
+    Ok(returned as usize)
+}
+
+fn as_bytes<T: Copy>(value: &T) -> &[u8] {
+    // SAFETY: plain-old-data structs from the windows crate, read as bytes.
+    unsafe { std::slice::from_raw_parts((value as *const T).cast(), size_of::<T>()) }
+}
+
+/// The change journal's id and position, if the volume keeps one.
+fn journal(device: &File) -> Option<USN_JOURNAL_DATA_V0> {
+    let mut data = USN_JOURNAL_DATA_V0::default();
+    // SAFETY: the output is a properly sized POD struct, written in place.
+    let out = unsafe { std::slice::from_raw_parts_mut((&mut data as *mut USN_JOURNAL_DATA_V0).cast(), size_of::<USN_JOURNAL_DATA_V0>()) };
+    ioctl(device, FSCTL_QUERY_USN_JOURNAL, &[], out).ok()?;
+    Some(data)
+}
+
+/// One record as NTFS has it now, fix-up applied. `None` when the record
+/// isn't in use any more (Windows then answers with an earlier one).
+fn live_record(device: &File, number: u32, size: u64) -> io::Result<Option<Vec<u8>>> {
+    let mut out = vec![0u8; 12 + size as usize];
+    let n = ioctl(device, FSCTL_GET_NTFS_FILE_RECORD, &(number as i64).to_le_bytes(), &mut out)?;
+    if n < 12 {
+        return Ok(None);
+    }
+    let got = u64::from_le_bytes(out[..8].try_into().unwrap_or_default()) & 0xFFFF_FFFF_FFFF;
+    let len = (u32::from_le_bytes(out[8..12].try_into().unwrap_or_default()) as usize).min(n - 12);
+    if got != number as u64 {
+        return Ok(None);
+    }
+    let mut record = out[12..12 + len].to_vec();
+    ntfs::fix_live(&mut record);
+    Ok(Some(record))
+}
+
+/// A drive's file table kept from the last scan, and how far into the
+/// change journal it is up to date.
+struct Cached {
+    volume: String,
+    table: Table,
+    journal: u64,
+    next_usn: i64,
+}
+
+static CACHE: Mutex<Vec<Cached>> = Mutex::new(Vec::new());
+
+/// Whether the drive holding `path` was read this session, so a scan of
+/// any folder on it is a quick catch-up rather than a full read.
+pub fn cached(path: &Path) -> bool {
+    let Ok(volume) = volume_of(path) else { return false };
+    CACHE.lock().is_ok_and(|c| c.iter().any(|c| c.volume == volume))
+}
+
+/// More changes than this and reading the whole table again is quicker.
+const MAX_CHANGES: usize = 200_000;
+
+/// Brings a kept table up to date from the change journal: every file
+/// touched since is read again from NTFS. `Ok(false)` when it can't be
+/// (the journal was reset or has moved past what was kept).
+fn catch_up(device: &File, c: &mut Cached, j: &USN_JOURNAL_DATA_V0, size: u64) -> io::Result<bool> {
+    if j.UsnJournalID != c.journal || c.next_usn < j.FirstUsn {
+        return Ok(false);
+    }
+    let mut usn = c.next_usn;
+    let mut changed: Vec<u32> = Vec::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    while usn < j.NextUsn {
+        let request = READ_USN_JOURNAL_DATA_V0 {
+            StartUsn: usn,
+            ReasonMask: u32::MAX,
+            ReturnOnlyOnClose: 0,
+            Timeout: 0,
+            BytesToWaitFor: 0,
+            UsnJournalID: j.UsnJournalID,
+        };
+        let n = ioctl(device, FSCTL_READ_USN_JOURNAL, as_bytes(&request), &mut buf)?;
+        let Some((next, files)) = ntfs::parse_usn_block(&buf[..n]) else {
+            break;
+        };
+        changed.extend(files);
+        if next <= usn {
+            break;
+        }
+        if changed.len() > MAX_CHANGES * 4 {
+            return Ok(false);
+        }
+        usn = next;
+    }
+    changed.sort_unstable();
+    changed.dedup();
+    if changed.len() > MAX_CHANGES {
+        return Ok(false);
+    }
+    let minimum = c.table.minimum_size();
+    for base in changed {
+        c.table.remove(base);
+        let Some(record) = live_record(device, base, size)? else { continue };
+        let Some(found) = ntfs::parse_fixed(&record, base, minimum) else {
+            continue;
+        };
+        if found.base != base {
+            continue; // an extension record; its base is in the list too
+        }
+        let Some(extensions) = ntfs::extension_records(&record, base) else {
+            return Ok(false);
+        };
+        c.table.add(found);
+        for ext in extensions {
+            if let Some(r) = live_record(device, ext, size)?
+                && let Some(f) = ntfs::parse_fixed(&r, ext, minimum)
+            {
+                c.table.add(f);
+            }
+        }
+    }
+    c.next_usn = usn;
+    Ok(true)
+}
+
 fn read_at(device: &File, buf: &mut [u8], mut offset: u64) -> io::Result<()> {
     let mut done = 0;
     while done < buf.len() {
@@ -105,24 +244,49 @@ struct Chunk {
     first: u64,
 }
 
-/// Splits the table's extents into reads, ending at the last valid record.
-fn chunks(extents: &[(u64, u64)], cluster: u64, valid: u64) -> Vec<Chunk> {
-    let (mut out, mut logical) = (Vec::new(), 0u64);
-    for &(lcn, clusters) in extents {
-        let (start, len) = (lcn * cluster, (clusters * cluster).min(valid.saturating_sub(logical)));
-        let mut at = 0;
-        while at < len {
-            let n = CHUNK.min(len - at);
-            out.push(Chunk {
-                offset: start + at,
-                len: n,
-                first: logical + at,
-            });
-            at += n;
+/// The reads for the record stretches in `ranges` ((first, count) record
+/// numbers): each stretch mapped onto the table's extents on the volume and
+/// cut into chunks.
+fn chunks(extents: &[(u64, u64)], cluster: u64, size: u64, ranges: &[(u64, u64)]) -> Vec<Chunk> {
+    let mut out = Vec::new();
+    for &(first, count) in ranges {
+        let (mut at, end) = (first * size, (first + count) * size);
+        let mut logical = 0u64;
+        for &(lcn, clusters) in extents {
+            let extent_end = logical + clusters * cluster;
+            while at < end && at < extent_end {
+                let n = CHUNK.min(end - at).min(extent_end - at);
+                out.push(Chunk {
+                    offset: lcn * cluster + (at - logical),
+                    len: n,
+                    first: at,
+                });
+                at += n;
+            }
+            logical = extent_end;
+            if at >= end {
+                break;
+            }
         }
-        logical += clusters * cluster;
     }
     out
+}
+
+/// The bitmap of records in use, read from wherever it lives.
+fn read_bitmap(device: &File, stream: &ntfs::Stream, cluster: u64, sector: u64) -> io::Result<Vec<u8>> {
+    match stream {
+        ntfs::Stream::Inline(bytes) => Ok(bytes.clone()),
+        ntfs::Stream::OnDisk(extents, size) => {
+            let mut out = Vec::with_capacity(*size as usize);
+            for &(lcn, clusters) in extents {
+                let mut buf = vec![0u8; (clusters * cluster).div_ceil(sector) as usize * sector as usize];
+                read_at(device, &mut buf, lcn * cluster)?;
+                out.extend_from_slice(&buf);
+            }
+            out.truncate(*size as usize);
+            Ok(out)
+        }
+    }
 }
 
 pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::Result<DiskUsage> {
@@ -132,9 +296,30 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::
         return Err(unsupported("not NTFS"));
     }
     let root_record = record_of(root)?;
-    progress.set_step("Reading the drive's file table");
     let device = OpenOptions::new().read(true).open(format!(r"\\.\{}", &volume[..2]))?;
     let data = volume_data(&device)?;
+    // Where the journal stands before reading, so changes made while the
+    // table is read are caught next time.
+    let journal = journal(&device);
+
+    // A drive read before in this session is only brought up to date.
+    if let Some(j) = &journal
+        && let Ok(mut cache) = CACHE.lock()
+        && let Some(at) = cache
+            .iter()
+            .position(|c| c.volume == volume && c.table.minimum_size() == options.minimum_size)
+    {
+        progress.set_step("Updating from the change journal");
+        if catch_up(&device, &mut cache[at], j, data.BytesPerFileRecordSegment as u64).unwrap_or(false) {
+            let mut usage = cache[at].table.usage(root_record, root, options);
+            usage.duration_ms = started.elapsed().as_millis() as u64;
+            progress.files.store(usage.total_files, Ordering::Relaxed);
+            progress.bytes.store(usage.total_bytes, Ordering::Relaxed);
+            return Ok(usage);
+        }
+        cache.remove(at);
+    }
+    progress.set_step("Reading the drive's file table");
     let (cluster, size, sector) = (
         data.BytesPerCluster as u64,
         data.BytesPerFileRecordSegment as u64,
@@ -146,11 +331,18 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::
     }
     let mut first = vec![0u8; size.max(sector) as usize];
     read_at(&device, &mut first, data.MftStartLcn as u64 * cluster)?;
-    let extents = ntfs::table_extents(&mut first[..size as usize]).ok_or_else(|| unsupported("file table too fragmented"))?;
+    let (extents, bitmap) = ntfs::table_layout(&mut first[..size as usize]).ok_or_else(|| unsupported("file table too fragmented"))?;
     let valid = data.MftValidDataLength as u64;
-    if valid / size > u32::MAX as u64 {
+    let records = valid / size;
+    if records > u32::MAX as u64 {
         return Err(unsupported("too many records"));
     }
+    // Only stretches holding records in use are read. A table that once held
+    // many more files than now is mostly free space; reading it is wasted time.
+    let ranges = match bitmap.map(|b| read_bitmap(&device, &b, cluster, sector)) {
+        Some(Ok(bits)) => ntfs::used_ranges(&bits, records, cluster / size, (1 << 20) / size),
+        _ => vec![(0, records)],
+    };
 
     let table = Mutex::new(Table::new((valid / size) as usize, options.minimum_size));
     let workers = options.threads.clamp(1, 8);
@@ -168,7 +360,7 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::
                     let mut found = Vec::with_capacity(records);
                     let (mut files, mut bytes) = (0, 0);
                     for (i, record) in buf.chunks_exact_mut(size_us).enumerate() {
-                        if let Some(f) = ntfs::parse_record(record, (first + i as u64) as u32) {
+                        if let Some(f) = ntfs::parse_record_for(record, (first + i as u64) as u32, options.minimum_size) {
                             if f.base == f.number && !f.is_dir {
                                 files += 1;
                                 bytes += f.size.unwrap_or(0);
@@ -186,7 +378,7 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::
         }
         // Reading stays on this thread, in order, so the drive streams.
         let send = send;
-        for c in chunks(&extents, cluster, valid) {
+        for c in chunks(&extents, cluster, size, &ranges) {
             if progress.cancel.load(Ordering::Relaxed) {
                 break;
             }
@@ -205,6 +397,20 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::
     let mut usage = table.usage(root_record, root, options);
     usage.cancelled = progress.cancel.load(Ordering::Relaxed);
     usage.duration_ms = started.elapsed().as_millis() as u64;
+    // Kept for the rest of the session: the next scan anywhere on this
+    // drive only reads what changed. Two drives at most, to bound memory.
+    if let (Some(j), false, Ok(mut cache)) = (journal, usage.cancelled, CACHE.lock()) {
+        cache.retain(|c| c.volume != volume);
+        if cache.len() >= 2 {
+            cache.remove(0);
+        }
+        cache.push(Cached {
+            volume,
+            table,
+            journal: j.UsnJournalID,
+            next_usn: j.NextUsn,
+        });
+    }
     Ok(usage)
 }
 
@@ -213,11 +419,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chunks_cover_the_extents_and_stop_at_valid_data() {
-        let c = chunks(&[(100, 1024), (5000, 512)], 4096, 5 << 20);
-        let total: u64 = c.iter().map(|c| c.len).sum();
-        assert_eq!(total, 5 << 20);
-        assert_eq!((c[0].offset, c[0].first), (100 * 4096, 0));
-        assert_eq!((c[2].offset, c[2].first), (5000 * 4096, 4 << 20));
+    fn chunks_follow_the_ranges_across_extents() {
+        // 1024-byte records, 4096-byte clusters: extent one holds records
+        // 0-4095, extent two 4096-6143.
+        let ext = [(100, 1024), (5000, 512)];
+        let all = chunks(&ext, 4096, 1024, &[(0, 6144)]);
+        assert_eq!(all.iter().map(|c| c.len).sum::<u64>(), 6144 * 1024);
+        assert_eq!((all[0].offset, all[0].first), (100 * 4096, 0));
+        assert!(all.iter().all(|c| c.len <= CHUNK));
+        // A stretch that crosses from the first extent into the second.
+        let cross = chunks(&ext, 4096, 1024, &[(4092, 8)]);
+        assert_eq!(cross.len(), 2);
+        assert_eq!((cross[0].offset, cross[0].len), (100 * 4096 + 4092 * 1024, 4 * 1024));
+        assert_eq!(
+            (cross[1].offset, cross[1].first, cross[1].len),
+            (5000 * 4096, 4096 * 1024, 4 * 1024)
+        );
     }
 }
