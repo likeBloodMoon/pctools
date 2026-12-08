@@ -11,6 +11,7 @@ mod net;
 mod registry;
 mod restore;
 mod security;
+pub(crate) mod snapshot;
 mod startup;
 pub(crate) mod sys;
 mod system;

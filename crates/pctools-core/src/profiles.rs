@@ -268,7 +268,7 @@ impl ScheduledTask {
 }
 
 /// Splits one CSV line as schtasks writes it: every field quoted.
-fn csv_fields(line: &str) -> Vec<String> {
+pub fn csv_fields(line: &str) -> Vec<String> {
     let mut fields = Vec::new();
     let mut cur = String::new();
     let mut quoted = false;

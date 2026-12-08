@@ -1,5 +1,6 @@
-//! The History page: everything PC Tools changed on this PC, newest first,
-//! with Undo where a change can be put back.
+//! The History page: everything PC Tools changed on this PC, with Undo
+//! where a change can be put back; and what changed on the PC from any
+//! cause, from snapshots of how it is set up.
 
 use std::sync::Arc;
 
@@ -14,8 +15,17 @@ use crate::job::Job;
 use crate::theme::{self, p};
 use crate::ui::{self, Level};
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Ours,
+    Pc,
+}
+
 #[derive(Default)]
 pub struct HistoryPage {
+    tab: Tab,
+    changes: crate::changes::Changes,
     read: Option<Read>,
     /// The change waiting for "Undo it", by sequence number.
     confirm: Option<u64>,
@@ -25,7 +35,7 @@ pub struct HistoryPage {
 
 impl HistoryPage {
     pub fn busy(&self) -> bool {
-        self.job.is_running()
+        self.job.is_running() || self.changes.busy()
     }
 
     fn reload(&mut self, logger: &Logger) {
@@ -43,8 +53,17 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     ui::page_header(
         ui,
         "History",
-        "Every change PC Tools made on this PC, newest first. Undo puts a change back, unless something else has changed it since.",
+        "What PC Tools changed, with undo, and what changed on this PC from any cause.",
     );
+    ui::tabs(
+        ui,
+        &mut h.tab,
+        &[(Tab::Ours, "PC Tools' changes"), (Tab::Pc, "What changed on this PC")],
+    );
+    if h.tab == Tab::Pc {
+        crate::changes::view(&mut h.changes, ui, logger);
+        return;
+    }
     let Some(read) = h.read.take() else { return };
 
     if let Some((seq, r)) = h.job.done() {

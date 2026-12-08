@@ -788,3 +788,87 @@ pub fn journal() -> pctools_core::journal::Journal {
     );
     j
 }
+
+/// Two saved snapshots with believable differences, in a temp folder.
+pub fn snapshots_dir() -> std::path::PathBuf {
+    use pctools_core::snapshot::{self, Item, Kind, Snapshot};
+    let dir = std::env::temp_dir().join(format!("pctools-demo-snapshots-{}", std::process::id()));
+    if dir.exists() {
+        return dir;
+    }
+    let base: Vec<(Kind, &str, &str)> = vec![
+        (
+            Kind::Autostart,
+            "OneDrive (CurrentUser)",
+            "on: \"C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe\" /background",
+        ),
+        (
+            Kind::Autostart,
+            "SecurityHealth (AllUsers)",
+            "on: %windir%\\system32\\SecurityHealthSystray.exe",
+        ),
+        (Kind::Service, "Spooler", "automatic: C:\\Windows\\System32\\spoolsv.exe"),
+        (
+            Kind::Service,
+            "DiagTrack",
+            "automatic: C:\\Windows\\System32\\svchost.exe -k utcsvc -p",
+        ),
+        (Kind::Driver, "rt640x64", "manual: \\SystemRoot\\System32\\drivers\\rt640x64.sys"),
+        (
+            Kind::Task,
+            "\\Microsoft\\Windows\\Defrag\\ScheduledDefrag",
+            "%windir%\\system32\\defrag.exe -c -h -o -$",
+        ),
+        (Kind::Program, "7-Zip 24.08 (x64)", "24.08"),
+        (Kind::Program, "Git", "2.47.0"),
+        (Kind::App, "Microsoft.Copilot", "1.25.1.0"),
+        (Kind::Network, "Proxy", "off"),
+    ];
+    let snap = |items: &[(Kind, &str, &str)], hours: i64| Snapshot {
+        taken: chrono::Local::now() - chrono::Duration::hours(hours),
+        computer: "DEMO-PC".into(),
+        version: pctools_core::VERSION.into(),
+        items: items
+            .iter()
+            .map(|(k, key, v)| Item {
+                kind: *k,
+                key: key.to_string(),
+                value: v.to_string(),
+            })
+            .collect(),
+        unread: vec![],
+    };
+    let mut now = base.clone();
+    now.retain(|(_, k, _)| !matches!(*k, "7-Zip 24.08 (x64)" | "Microsoft.Copilot"));
+    now.push((Kind::Program, "7-Zip 24.09 (x64)", "24.09"));
+    now.push((
+        Kind::Autostart,
+        "VendorUpdater (CurrentUser)",
+        "on: C:\\Users\\Demo\\AppData\\Local\\Vendor\\updater.exe --silent",
+    ));
+    now.push((
+        Kind::Task,
+        "\\Vendor\\UpdaterTaskUserUA",
+        "C:\\Users\\Demo\\AppData\\Local\\Vendor\\updater.exe /ua",
+    ));
+    now.push((Kind::Network, "hosts: telemetry.example.com", "0.0.0.0"));
+    for (_, k, v) in now.iter_mut() {
+        if *k == "DiagTrack" {
+            *v = "disabled: C:\\Windows\\System32\\svchost.exe -k utcsvc -p";
+        }
+        if *k == "rt640x64" {
+            *v = "manual: \\SystemRoot\\System32\\DriverStore\\FileRepository\\rt640x64.inf_amd64\\rt640x64.sys";
+        }
+    }
+    let _ = snapshot::save(&dir, &snap(&base, 24 * 6));
+    let _ = snapshot::save(&dir, &snap(&now, 2));
+    dir
+}
+
+pub fn snapshot_now() -> pctools_core::snapshot::Snapshot {
+    let dir = snapshots_dir();
+    let last = pctools_core::snapshot::list(&dir).pop().expect("demo snapshot");
+    let mut s = pctools_core::snapshot::load(&last).expect("demo snapshot");
+    s.taken = chrono::Local::now();
+    s
+}

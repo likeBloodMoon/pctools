@@ -97,6 +97,12 @@ enum Command {
         #[command(subcommand)]
         what: AppCommand,
     },
+    /// Record how this PC is set up, and show what changed since the last
+    /// time: services, drivers, tasks, autostarts, programs and more.
+    Snapshot {
+        #[command(subcommand)]
+        what: Option<SnapshotCommand>,
+    },
     /// Every change PC Tools made, and undoing one: `history undo 12`.
     History {
         #[command(subcommand)]
@@ -215,6 +221,17 @@ enum AppCommand {
     Remove { ids: Vec<String> },
     /// Apps PC Tools removed, with the Store page to get each back.
     Removed,
+}
+
+#[derive(Subcommand)]
+enum SnapshotCommand {
+    /// Take one now, save it, and show what changed since the one before.
+    Take,
+    /// The saved snapshots, numbered oldest first.
+    List,
+    /// Compare two saved snapshots by number (see `snapshot list`); the
+    /// second defaults to the newest.
+    Diff { from: usize, to: Option<usize> },
 }
 
 #[derive(Subcommand)]
@@ -399,6 +416,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
         }
         Command::Updates { what } => updates_command(cli, logger, what.as_ref().unwrap_or(&UpdateCommand::List)),
         Command::Apps { what } => apps_command(cli, logger, what),
+        Command::Snapshot { what } => snapshot_command(cli, logger, what.as_ref().unwrap_or(&SnapshotCommand::Take)),
         Command::History { what } => history_command(cli, logger, what.as_ref().unwrap_or(&HistoryCommand::List { all: false })),
         Command::Profiles { what } => profiles_command(cli, what.as_ref().unwrap_or(&ProfileCommand::List)),
         Command::Schedule { what } => schedule_command(cli, logger, what.as_ref().unwrap_or(&ScheduleCommand::List)),
@@ -894,6 +912,59 @@ fn apps_command(cli: &Cli, logger: &Logger, what: &AppCommand) -> Result<i32> {
             Ok(exit::SUCCESS)
         }
     }
+}
+
+#[derive(Serialize)]
+pub struct SnapshotRow {
+    pub number: usize,
+    pub taken: String,
+    pub items: usize,
+}
+
+fn snapshot_command(cli: &Cli, logger: &Logger, what: &SnapshotCommand) -> Result<i32> {
+    use pctools_core::snapshot;
+    let dir = snapshot::default_dir();
+    let files = snapshot::list(&dir);
+    let (old, new) = match what {
+        SnapshotCommand::List => {
+            let rows: Vec<SnapshotRow> = files
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| {
+                    let s = snapshot::load(f).ok()?;
+                    Some(SnapshotRow {
+                        number: i + 1,
+                        taken: s.taken.format("%Y-%m-%d %H:%M").to_string(),
+                        items: s.items.len(),
+                    })
+                })
+                .collect();
+            emit(cli, &rows, |r: &Vec<_>| text::snapshots(r))?;
+            return Ok(exit::SUCCESS);
+        }
+        SnapshotCommand::Take => {
+            if !cli.quiet && !cli.json {
+                eprintln!("Reading how this PC is set up…");
+            }
+            let new = pctools_win::snapshot::take().map_err(anyhow::Error::msg)?;
+            let path = snapshot::save(&dir, &new)?;
+            logger.info(format!("Snapshot saved to {}", path.display()));
+            let old = files.last().and_then(|f| snapshot::load(f).ok());
+            (old, new)
+        }
+        SnapshotCommand::Diff { from, to } => {
+            let pick = |n: usize| -> Result<pctools_core::snapshot::Snapshot> {
+                let f = files
+                    .get(n.wrapping_sub(1))
+                    .with_context(|| format!("there is no snapshot {n}; see 'pctools-cli snapshot list'"))?;
+                snapshot::load(f)
+            };
+            (Some(pick(*from)?), pick(to.unwrap_or(files.len()))?)
+        }
+    };
+    let changes = old.as_ref().map(|o| snapshot::diff(o, &new)).unwrap_or_default();
+    emit(cli, &changes, |c: &Vec<_>| text::snapshot_diff(old.as_ref(), &new, c))?;
+    Ok(exit::SUCCESS)
 }
 
 fn history_command(cli: &Cli, logger: &Logger, what: &HistoryCommand) -> Result<i32> {

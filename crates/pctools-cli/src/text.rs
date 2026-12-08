@@ -601,3 +601,53 @@ pub fn history(entries: &[pctools_core::journal::Entry]) -> String {
     }
     out
 }
+
+pub fn snapshots(rows: &[crate::SnapshotRow]) -> String {
+    if rows.is_empty() {
+        return "No snapshots yet. Take one with: pctools-cli snapshot\n".into();
+    }
+    rows.iter()
+        .map(|r| format!("{:>3}  {}  {} items\n", r.number, r.taken, r.items))
+        .collect()
+}
+
+pub fn snapshot_diff(
+    old: Option<&pctools_core::snapshot::Snapshot>,
+    new: &pctools_core::snapshot::Snapshot,
+    changes: &[pctools_core::snapshot::Diff],
+) -> String {
+    use pctools_core::snapshot::Change;
+    let Some(old) = old else {
+        return format!(
+            "First snapshot saved ({} items). Run this again later to see what changed.\n",
+            new.items.len()
+        );
+    };
+    let mut out = format!(
+        "Changes from {} to {}:\n",
+        old.taken.format("%Y-%m-%d %H:%M"),
+        new.taken.format("%Y-%m-%d %H:%M")
+    );
+    if changes.is_empty() {
+        out.push_str("  nothing\n");
+    }
+    let mut kind = None;
+    for d in changes {
+        if kind != Some(d.kind) {
+            let _ = writeln!(out, "\n{}", d.kind.label());
+            kind = Some(d.kind);
+        }
+        let _ = match &d.change {
+            Change::Added { value } => writeln!(out, "  + {}  {value}", d.key),
+            Change::Removed { value } => writeln!(out, "  - {}  {value}", d.key),
+            Change::Changed { from, to } => {
+                let (from, to) = pctools_core::snapshot::differing(from, to);
+                writeln!(out, "  ~ {}\n      from {from}\n      to   {to}", d.key)
+            }
+        };
+    }
+    for k in &new.unread {
+        let _ = writeln!(out, "\n{} could not be read this time and was left out.", k.label());
+    }
+    out
+}

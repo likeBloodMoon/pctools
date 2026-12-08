@@ -20,6 +20,7 @@ pub mod profiles;
 pub mod report;
 pub mod runner;
 pub mod services;
+pub mod snapshot;
 pub mod software;
 pub mod tweaks;
 pub mod usage;
