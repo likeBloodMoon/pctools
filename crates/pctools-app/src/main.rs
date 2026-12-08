@@ -8,6 +8,7 @@ mod changes;
 mod charts;
 mod demo;
 mod diagnose;
+mod drives;
 mod history;
 mod job;
 mod maintenance;

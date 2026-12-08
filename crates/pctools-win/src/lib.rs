@@ -11,6 +11,7 @@ pub mod boot;
 pub mod codes;
 pub mod crashes;
 pub mod dism;
+pub mod drives;
 pub mod journal;
 pub mod netsettings;
 pub mod process;

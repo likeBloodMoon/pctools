@@ -131,6 +131,72 @@ impl SystemProbe for DemoProbe {
 /// and a cable modem with bufferbloat.
 /// Two months of samples matching the demo drives: C: filling about 3 GB
 /// a day with one cleanup, D: steady, the NVMe drive slowly wearing.
+/// Drive details: C: on the demo NVMe SSD, D: on a hard disk.
+pub fn volume(drive: &str) -> pctools_core::drives::VolumeDetails {
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let ssd = drive.eq_ignore_ascii_case("C:");
+    pctools_core::drives::VolumeDetails {
+        drive: drive.to_string(),
+        label: if ssd { "Windows" } else { "Games" }.into(),
+        file_system: "NTFS".into(),
+        kind: "Fixed".into(),
+        cluster_bytes: Some(4096),
+        volume_serial: Some(if ssd { "6C1E-9A02" } else { "B4D3-1170" }.into()),
+        seek_penalty: Some(!ssd),
+        trim_enabled: ssd.then_some(true),
+        model: Some(if ssd { "WD_BLACK SN850X 2000GB" } else { "ST1000DM010-2EP102" }.into()),
+        device_serial: Some(if ssd { "WD-DEMO-0001" } else { "Z9A-DEMO-0002" }.into()),
+        bus: Some(if ssd { "NVMe" } else { "SATA" }.into()),
+        disk_number: Some(if ssd { 0 } else { 1 }),
+        partition_number: Some(if ssd { 3 } else { 1 }),
+        holds_windows: ssd,
+        page_file: ssd.then_some(18 << 30),
+        hibernation_file: ssd.then_some(13 << 30),
+        last_optimised: Some(pctools_core::drives::Optimised {
+            time: Local::now().checked_sub_signed(chrono::Duration::days(if ssd { 3 } else { 24 })),
+            what: if ssd { "retrim" } else { "defragmentation" }.into(),
+        }),
+        ..Default::default()
+    }
+}
+
+/// What the optimiser prints on a run, a little faster.
+pub fn optimise(details: &pctools_core::drives::VolumeDetails, steps: &pctools_core::steps::Steps) -> pctools_core::action::ActionResult {
+    use pctools_core::steps::Outcome;
+    let ssd = details.media() == pctools_core::drives::Media::Ssd;
+    steps.begin(format!("{} {}", if ssd { "TRIM" } else { "Defragment" }, details.drive));
+    steps.line(&format!(
+        "Invoking {} on {} ({})...",
+        if ssd { "retrim" } else { "defragmentation" },
+        details.label,
+        details.drive
+    ));
+    for p in 0..=20 {
+        steps.progress(
+            Some(p as f32 / 20.0),
+            format!("{}: {}% complete...", if ssd { "Retrim" } else { "Defragmentation" }, p * 5),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+    steps.line("The operation completed successfully.");
+    let done = format!(
+        "{} {}.",
+        details.drive,
+        if ssd {
+            "TRIMmed: the SSD knows which blocks are free"
+        } else {
+            "defragmented"
+        }
+    );
+    steps.finish(Outcome::Done, done.clone());
+    pctools_core::action::ActionResult::simple(
+        "optimise-drive",
+        pctools_core::action::Mode::Apply,
+        pctools_core::action::Status::Success,
+        done,
+    )
+}
+
 pub fn disk_history() -> Vec<pctools_core::diskhistory::Sample> {
     use pctools_core::diskhistory::{DiskSample, Sample, VolumeSample};
     let now = chrono::Local::now();

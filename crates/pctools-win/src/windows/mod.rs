@@ -20,6 +20,7 @@ mod startup;
 pub(crate) mod sys;
 mod system;
 pub(crate) mod update;
+pub(crate) mod volume;
 
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;

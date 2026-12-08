@@ -154,6 +154,10 @@ fn render() {
             continue;
         }
         app.page = page;
+        // Storage is pictured with the system drive's details open.
+        if page == Page::Storage && app.drives.open.is_empty() {
+            app.drives.open.push("C:".into());
+        }
         let mut last = None;
         // Long enough for the demo jobs to finish and every entrance to settle.
         for _ in 0..240 {

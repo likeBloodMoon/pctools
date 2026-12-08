@@ -136,6 +136,7 @@ pub struct PcToolsApp {
     pub history: crate::history::HistoryPage,
     pub diagnose: crate::diagnose::DiagnosePage,
     pub winspace: crate::winspace::WinSpace,
+    pub drives: crate::drives::Drives,
     /// Drive space and wear over time, reread after each health check.
     pub disk_history: Vec<pctools_core::diskhistory::Sample>,
     disk_history_for: Option<chrono::DateTime<chrono::Local>>,
@@ -197,6 +198,7 @@ impl PcToolsApp {
             history: crate::history::HistoryPage::default(),
             diagnose: crate::diagnose::DiagnosePage::default(),
             winspace: crate::winspace::WinSpace::default(),
+            drives: crate::drives::Drives::default(),
             disk_history: Vec::new(),
             disk_history_for: None,
             saved_report: None,
@@ -261,7 +263,7 @@ impl PcToolsApp {
     fn mark(&self, page: Page) -> ui::NavMark {
         let busy = match page {
             Page::Dashboard | Page::Health => self.health.is_running(),
-            Page::Storage => self.scan.job.is_running(),
+            Page::Storage => self.scan.job.is_running() || self.drives.busy(),
             Page::Maintenance => self.maintenance.job.is_running() || self.maintenance.schedules.busy(),
             Page::Diagnose => self.diagnose.busy(),
             Page::Repair => self.repair.busy(),
@@ -417,6 +419,8 @@ impl PcToolsApp {
             Some("the tweak")
         } else if self.history.busy() {
             Some("the undo")
+        } else if self.drives.busy() {
+            Some("the drive optimisation")
         } else {
             None
         }

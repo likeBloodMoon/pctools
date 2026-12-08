@@ -11,6 +11,7 @@ pub mod clean;
 pub mod cleanup;
 pub mod crashes;
 pub mod diskhistory;
+pub mod drives;
 pub mod exit;
 pub mod format;
 pub mod guide;

@@ -253,21 +253,7 @@ fn drive_rows(ui: &mut Ui, report: &HealthReport, history: &[pctools_core::diskh
         ui::info_bar(ui, Level::Neutral, "", "The drive list could not be read.");
     }
     for disk in &report.disk_space {
-        let title = if disk.label.is_empty() {
-            disk.drive.clone()
-        } else {
-            format!("{}  {}", disk.drive, disk.label)
-        };
-        let mut desc = format!(
-            "{} free of {} · {}",
-            format_bytes(disk.free),
-            format_bytes(disk.size),
-            disk.file_system
-        );
-        if let Some(f) = pctools_core::diskhistory::space(history, &disk.drive) {
-            desc.push('\n');
-            desc.push_str(&pctools_core::diskhistory::describe_space(&f));
-        }
+        let (title, desc) = (crate::drives::title(disk), crate::drives::describe(disk, history));
         ui.push_id(&disk.drive, |ui| {
             ui::settings_row(ui, icon::HARD_DRIVE, &title, &desc, |ui| {
                 let level = widgets::pressure_level(disk.pressure);
@@ -344,7 +330,8 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
     if let Some(report) = app.health.done() {
         let report = report.clone();
         ui::section(ui, "Drives");
-        drive_rows(ui, &report, &app.disk_history);
+        let logger = Arc::clone(&app.logger);
+        crate::drives::rows(&mut app.drives, ui, &report, &app.disk_history, app.is_admin, &logger);
         space_over_time(ui, &app.disk_history);
     }
 
