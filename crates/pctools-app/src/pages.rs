@@ -322,10 +322,12 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
 
         if let Some(secs) = app.scan.job.elapsed_secs() {
             let pr = &app.scan.progress;
+            let step = pr.step();
             ui::working(
                 ui,
                 &format!(
-                    "{} files, {} so far · {secs:.0} s",
+                    "{}{} files, {} so far · {secs:.0} s",
+                    if step.is_empty() { String::new() } else { format!("{step} · ") },
                     pr.files.load(Ordering::Relaxed),
                     format_bytes(pr.bytes.load(Ordering::Relaxed))
                 ),

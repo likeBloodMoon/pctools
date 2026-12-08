@@ -132,6 +132,7 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::
         return Err(unsupported("not NTFS"));
     }
     let root_record = record_of(root)?;
+    progress.set_step("Reading the drive's file table");
     let device = OpenOptions::new().read(true).open(format!(r"\\.\{}", &volume[..2]))?;
     let data = volume_data(&device)?;
     let (cluster, size, sector) = (
