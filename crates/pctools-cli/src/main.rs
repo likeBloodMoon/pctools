@@ -22,7 +22,8 @@ use pctools_core::profiles::{Every, OwnProfiles, Schedule};
 use pctools_core::runner;
 use pctools_core::services;
 use pctools_core::tweaks::{self, catalogue::TWEAKS};
-use pctools_core::usage::{ScanOptions, ScanProgress, scan};
+use pctools_core::usage::{ScanOptions, ScanProgress};
+use pctools_win::storage::scan;
 use pctools_win::{WindowsNet, WindowsProbe};
 
 #[derive(Parser)]

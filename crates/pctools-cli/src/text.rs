@@ -123,10 +123,15 @@ pub fn storage(r: &StorageReport) -> String {
     if let Some(u) = &r.usage {
         let _ = writeln!(
             out,
-            "\n{} holds {} in {} files",
+            "\n{} holds {} in {} files ({} in {:.1} s)",
             u.root.display(),
             format_bytes(u.total_bytes),
-            u.total_files
+            u.total_files,
+            match u.source {
+                pctools_core::usage::Source::FileTable => "read from the drive's file table",
+                pctools_core::usage::Source::FolderWalk => "walked folder by folder",
+            },
+            u.duration_ms as f64 / 1000.0
         );
         let _ = writeln!(out, "\nLargest folders");
         for e in &u.largest_folders {

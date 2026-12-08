@@ -8,6 +8,7 @@ mod elevation;
 pub(crate) mod eventlog;
 mod events;
 mod hardware;
+pub(crate) mod mft;
 mod net;
 mod registry;
 mod restore;

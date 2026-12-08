@@ -410,6 +410,7 @@ Riskier features come later, and each version stops for testing before the next 
 
 ### v0.8: Explain
 
+- Whole-drive storage scans in seconds: as administrator on NTFS, PC Tools reads the drive's file table in one pass instead of opening every folder, and falls back to the folder walk anywhere else.
 - Sleep and battery diagnosis: overnight drain per hour, what kept the PC awake, and what woke it.
 - A storage explainer for what Windows itself uses (component store, hibernation file, page file, restore points, reserved storage, old Windows versions), with the safe action for each and the ones to leave alone.
 - Disk health over time, with a forecast of when a drive fills up or reaches its rated wear.

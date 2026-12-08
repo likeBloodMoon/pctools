@@ -1,0 +1,85 @@
+//! The file table scan against the folder walk on a real drive. Read-only.
+
+#![cfg(windows)]
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use pctools_core::usage::{self, DiskUsage, ScanOptions, ScanProgress, Source};
+use pctools_win::storage::scan_file_table;
+
+fn both(root: &Path) -> (DiskUsage, DiskUsage) {
+    let options = ScanOptions::default();
+    let t = Instant::now();
+    let table = scan_file_table(root, &options, &ScanProgress::default()).expect("file table scan");
+    let table_secs = t.elapsed().as_secs_f32();
+    let t = Instant::now();
+    let walk = usage::scan(root, &options, &ScanProgress::default()).unwrap();
+    println!(
+        "{}: file table {} files, {} bytes in {table_secs:.2} s; walk {} files, {} bytes in {:.2} s, {} folders skipped",
+        root.display(),
+        table.total_files,
+        table.total_bytes,
+        walk.total_files,
+        walk.total_bytes,
+        t.elapsed().as_secs_f32(),
+        walk.skipped_folders
+    );
+    (table, walk)
+}
+
+fn close(a: u64, b: u64, percent: u64) -> bool {
+    a.abs_diff(b) * 100 <= a.max(b) * percent
+}
+
+#[test]
+fn file_table_agrees_with_the_walk() {
+    if !pctools_win::is_elevated() {
+        return;
+    }
+    let windir = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    for root in [windir.join("System32"), PathBuf::from(r"C:\Program Files")] {
+        let (table, walk) = both(&root);
+        assert_eq!(table.source, Source::FileTable);
+        assert!(
+            close(table.total_files, walk.total_files, 2),
+            "file counts differ under {}",
+            root.display()
+        );
+        assert!(
+            close(table.total_bytes, walk.total_bytes, 2),
+            "sizes differ under {}",
+            root.display()
+        );
+        // The biggest folder is the same folder, with the same path.
+        if let (Some(a), Some(b)) = (table.largest_folders.first(), walk.largest_folders.first()) {
+            assert_eq!(a.path.to_string_lossy().to_lowercase(), b.path.to_string_lossy().to_lowercase());
+        }
+        for f in table.largest_files.iter().take(5) {
+            assert!(f.path.exists(), "{} doesn't exist", f.path.display());
+        }
+    }
+}
+
+#[test]
+fn whole_drive_in_seconds() {
+    if !pctools_win::is_elevated() {
+        return;
+    }
+    let t = Instant::now();
+    let u = scan_file_table(Path::new(r"C:\"), &ScanOptions::default(), &ScanProgress::default()).unwrap();
+    println!(
+        "C:\\ from the file table: {} files, {} bytes in {:.2} s",
+        u.total_files,
+        u.total_bytes,
+        t.elapsed().as_secs_f32()
+    );
+    for f in u.largest_folders.iter().take(5) {
+        println!("  folder {:>14}  {}", f.size, f.path.display());
+    }
+    for f in u.largest_files.iter().take(5) {
+        println!("  file   {:>14}  {}", f.size, f.path.display());
+    }
+    assert!(u.total_files > 10_000);
+    assert!(t.elapsed().as_secs() < 30, "the file table scan should take seconds");
+}

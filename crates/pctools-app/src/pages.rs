@@ -11,7 +11,8 @@ use egui_phosphor::regular as icon;
 use pctools_core::format::{format_bytes, format_duration_secs};
 use pctools_core::health::HealthReport;
 use pctools_core::model::{DiskVerdict, StartupSource};
-use pctools_core::usage::{ScanOptions, ScanProgress, UsageEntry, scan};
+use pctools_core::usage::{ScanOptions, ScanProgress, Source, UsageEntry};
+use pctools_win::storage::scan;
 
 use crate::app::{Page, PcToolsApp};
 use crate::job::Job;
@@ -334,8 +335,13 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
         match app.scan.job.done() {
             Some(Err(error)) => ui::info_bar(ui, Level::Bad, "Scan failed", error),
             Some(Ok(usage)) => {
+                let how = match usage.source {
+                    Source::FileTable => "read from the drive's file table",
+                    Source::FolderWalk if app.is_admin => "walked folder by folder",
+                    Source::FolderWalk => "walked folder by folder; as admin it reads the file table in seconds",
+                };
                 let mut note = format!(
-                    "{} in {} files · {:.1} s",
+                    "{} in {} files · {:.1} s, {how}",
                     format_bytes(usage.total_bytes),
                     usage.total_files,
                     usage.duration_ms as f64 / 1000.0
@@ -353,7 +359,7 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
             }
             None => ui::caption(
                 ui,
-                "Your user folder is where the surprises usually are. A whole drive takes longer.",
+                "Your user folder is where the surprises usually are. As admin, a whole drive takes seconds.",
             ),
         }
     });

@@ -61,6 +61,10 @@ jobs:
           if ($code -gt 1) { exit $code }
           .\target\ci\pctools-cli.exe storage --path $env:USERPROFILE --top 5
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          $sw.Restart()
+          .\target\ci\pctools-cli.exe storage --path C:\ --top 5
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          "whole C: drive took $($sw.ElapsedMilliseconds) ms"
           .\target\ci\pctools-cli.exe --profile Storage --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           .\target\ci\pctools-cli.exe clean shader-cache dev-caches --preview

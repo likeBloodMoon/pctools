@@ -17,6 +17,7 @@ pub mod journal;
 pub mod log;
 pub mod model;
 pub mod net;
+pub mod ntfs;
 pub mod probe;
 pub mod profiles;
 pub mod report;

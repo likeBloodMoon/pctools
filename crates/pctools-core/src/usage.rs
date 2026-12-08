@@ -52,6 +52,17 @@ pub struct UsageEntry {
     pub file_count: Option<u64>,
 }
 
+/// How a scan found its numbers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// Opened every folder in turn.
+    #[default]
+    FolderWalk,
+    /// Read the NTFS file table straight from the drive.
+    FileTable,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DiskUsage {
     pub root: PathBuf,
@@ -63,6 +74,7 @@ pub struct DiskUsage {
     pub skipped_folders: u64,
     pub cancelled: bool,
     pub duration_ms: u64,
+    pub source: Source,
 }
 
 #[derive(Debug, Clone)]
@@ -205,6 +217,7 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> std:
         skipped_folders: 0,
         cancelled: progress.cancel.load(Ordering::Relaxed),
         duration_ms: 0,
+        source: Source::FolderWalk,
     };
 
     for (top, tally) in by_top {
