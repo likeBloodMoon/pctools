@@ -12,6 +12,9 @@ pub const NORMAL: f32 = 0.24;
 /// Numbers counting up and gauges filling.
 pub const SLOW: f32 = 0.9;
 
+/// How often a page with work in progress redraws its counters.
+pub const TICK: std::time::Duration = std::time::Duration::from_millis(33);
+
 pub fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("PCTOOLS_NO_MOTION").is_none() && pctools_win::appearance::animations_enabled())

@@ -151,8 +151,12 @@ pub struct PcToolsApp {
 
 impl PcToolsApp {
     pub fn new(cc: &eframe::CreationContext<'_>, options: LaunchOptions) -> Self {
-        theme::install_fonts(&cc.egui_ctx);
-        theme::apply(&cc.egui_ctx, options.theme);
+        Self::with_context(&cc.egui_ctx, options)
+    }
+
+    pub fn with_context(ctx: &egui::Context, options: LaunchOptions) -> Self {
+        theme::install_fonts(ctx);
+        theme::apply(ctx, options.theme);
         let logger = Arc::new(if crate::demo::enabled() {
             Logger::new().with_journal(Some(crate::demo::journal()))
         } else {
@@ -197,7 +201,7 @@ impl PcToolsApp {
             status: None,
         };
         // The dashboard opens with a fresh report: it is read-only and safe.
-        app.refresh_health(&cc.egui_ctx);
+        app.refresh_health(ctx);
         app
     }
 
@@ -354,6 +358,13 @@ impl PcToolsApp {
 
 impl eframe::App for PcToolsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl PcToolsApp {
+    /// One frame of the whole window.
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.health.poll();
         if let Some(r) = self.health.done()
             && self.disk_history_for != Some(r.generated)
@@ -377,8 +388,9 @@ impl eframe::App for PcToolsApp {
             || self.history.busy()
             || self.maintenance.schedules.busy()
         {
-            // Keep spinners and counters moving.
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            // Keep spinners and counters moving at 30 frames a second; a
+            // frame costs about a millisecond.
+            ui.ctx().request_repaint_after(crate::motion::TICK);
         }
         let pal = p();
 
@@ -431,7 +443,9 @@ impl eframe::App for PcToolsApp {
                     .id_salt(self.page.title())
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.multiply_opacity(enter);
+                        // Starts part-way visible, so the page is readable
+                        // straight after the click while it settles in.
+                        ui.multiply_opacity(0.35 + 0.65 * enter);
                         // A readable column that grows with the window up to
                         // 1440 px, then stays centred, with wider margins on
                         // big screens.
@@ -536,5 +550,98 @@ mod tests {
         titles.dedup();
         assert_eq!(titles.len(), Page::ALL.len());
         assert!(Page::ALL.iter().all(|p| !p.icon().is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod frame_times {
+    use std::time::{Duration, Instant};
+
+    use eframe::egui;
+
+    use super::{LaunchOptions, Page, PcToolsApp};
+    use crate::theme::ThemeChoice;
+
+    /// Draws every page headlessly at 1920x1080 and prints how long a frame
+    /// takes: layout, then tessellation. Run with
+    /// `PCTOOLS_DEMO=1 cargo test -p pctools-app frame_times -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn every_page() {
+        let ctx = egui::Context::default();
+        let mut app = PcToolsApp::with_context(
+            &ctx,
+            LaunchOptions {
+                theme: ThemeChoice::Dark,
+                page: Page::Dashboard,
+            },
+        );
+        // A long session: a log of a few thousand lines.
+        for i in 0..3000 {
+            app.logger
+                .info(format!("Scanned C:\\Users\\demo\\folder {i}: 1.2 GB in 4000 files, 812 ms"));
+        }
+        let mut time = 0.0;
+        let mut frame = |app: &mut PcToolsApp, pointer: egui::Pos2| {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1080.0))),
+                time: Some(time),
+                events: vec![egui::Event::PointerMoved(pointer)],
+                ..Default::default()
+            };
+            let t = Instant::now();
+            let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+            out.textures_delta.clear();
+            let layout = t.elapsed();
+            let t = Instant::now();
+            let meshes = ctx.tessellate(out.shapes, out.pixels_per_point);
+            (layout, t.elapsed(), meshes.len())
+        };
+        // The first visit to each page, where lazy work would show up.
+        for round in ["first visit", "second"] {
+            println!("{:<12} {:>9} {:>9}", round, "frame 1", "worst");
+            for page in Page::ALL {
+                app.page = page;
+                let mut first = Duration::ZERO;
+                let mut worst = Duration::ZERO;
+                for i in 0..30 {
+                    let (l, t, _) = frame(&mut app, egui::pos2(900.0, 500.0));
+                    if i == 0 {
+                        first = l + t;
+                    }
+                    worst = worst.max(l + t);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                println!(
+                    "{:<12} {:>7.2}ms {:>7.2}ms",
+                    page.title(),
+                    first.as_secs_f64() * 1e3,
+                    worst.as_secs_f64() * 1e3
+                );
+            }
+        }
+        println!("{:<12} {:>9} {:>9} {:>7}", "page", "layout", "tessel.", "meshes");
+        for page in Page::ALL {
+            app.page = page;
+            for _ in 0..40 {
+                frame(&mut app, egui::pos2(900.0, 500.0));
+            }
+            let (mut layout, mut tess, mut meshes) = (Duration::ZERO, Duration::ZERO, 0);
+            const N: u32 = 60;
+            for i in 0..N {
+                let (l, t, m) = frame(&mut app, egui::pos2(600.0 + i as f32 * 10.0, 400.0));
+                layout += l;
+                tess += t;
+                meshes = m;
+            }
+            println!(
+                "{:<12} {:>7.2}ms {:>7.2}ms {:>7}",
+                page.title(),
+                (layout / N).as_secs_f64() * 1e3,
+                (tess / N).as_secs_f64() * 1e3,
+                meshes
+            );
+        }
     }
 }

@@ -16,6 +16,19 @@ pub struct ProcessOutput {
     pub timed_out: bool,
 }
 
+/// Raises the calling thread a step above normal priority. The window's
+/// thread calls this, so a disk scan or health check using every core
+/// can't make clicks and animations wait for a turn on the CPU. The window
+/// sleeps between frames, so it takes nothing from other programs.
+pub fn favour_this_thread() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+        // SAFETY: changes only the calling thread's own priority.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
+    }
+}
+
 /// `%SystemRoot%\System32\name`, or `%SystemRoot%\name` (explorer.exe).
 /// A bare name would be looked up in the exe's own folder first, so a
 /// `dism.exe` dropped next to a downloaded pctools.exe would run instead.

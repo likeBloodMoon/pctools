@@ -145,7 +145,7 @@ pub fn page(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
         n.check(ui.ctx());
     }
     if n.speed.is_running() {
-        ui.ctx().request_repaint_after(Duration::from_millis(100));
+        ui.ctx().request_repaint_after(crate::motion::TICK);
     }
     ui::page_header(
         ui,

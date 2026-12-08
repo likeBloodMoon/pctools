@@ -114,7 +114,15 @@ impl Logger {
 
     /// This session's lines, oldest first.
     pub fn session_lines(&self) -> Vec<String> {
-        self.lines.lock().map(|l| l.clone()).unwrap_or_default()
+        self.with_session_lines(<[String]>::to_vec)
+    }
+
+    /// Reads this session's lines in place, without copying them.
+    pub fn with_session_lines<R>(&self, read: impl FnOnce(&[String]) -> R) -> R {
+        match self.lines.lock() {
+            Ok(lines) => read(&lines),
+            Err(_) => read(&[]),
+        }
     }
 }
 

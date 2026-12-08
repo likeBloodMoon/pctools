@@ -894,12 +894,25 @@ pub fn log(app: &mut PcToolsApp, ui: &mut Ui) {
         ui.add_space(12.0);
     }
     ui::card(ui, |ui| {
-        let lines = app.logger.session_lines();
-        if lines.is_empty() {
-            ui::caption(ui, "Nothing yet.");
-        }
-        for line in lines {
-            ui.label(RichText::new(line).monospace().size(12.0).color(p().text2));
-        }
+        app.logger.with_session_lines(|lines| {
+            if lines.is_empty() {
+                ui::caption(ui, "Nothing yet.");
+                return;
+            }
+            // A long session has thousands of lines: lay out only those in
+            // view and leave the right amount of space for the rest.
+            let font = egui::FontId::monospace(12.0);
+            let step = ui.fonts_mut(|f| f.row_height(&font)) + ui.spacing().item_spacing.y;
+            let top = ui.cursor().top();
+            let view = ui.clip_rect();
+            let first = (((view.top() - top) / step).floor().max(0.0) as usize).min(lines.len());
+            let last = (((view.bottom() - top) / step).ceil().max(0.0) as usize).clamp(first, lines.len());
+            ui.add_space(first as f32 * step);
+            let color = p().text2;
+            for line in &lines[first..last] {
+                ui.add(egui::Label::new(RichText::new(line).font(font.clone()).color(color)).truncate());
+            }
+            ui.add_space((lines.len() - last) as f32 * step);
+        });
     });
 }
