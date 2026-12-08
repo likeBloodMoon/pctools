@@ -1,7 +1,7 @@
 //! Reads any event channel, including the newer per-component logs that
 //! WMI's event class doesn't reach, as one XML string per event.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use windows::Win32::System::EventLog::{EVT_HANDLE, EvtClose, EvtNext, EvtQuery, EvtRender};
 use windows::core::HSTRING;
 
@@ -33,7 +33,14 @@ pub fn query(channel: &str, query: &str, max: usize) -> Result<Vec<String>> {
                 &HSTRING::from(query),
                 QUERY_CHANNEL_PATH | QUERY_REVERSE_DIRECTION,
             )
-            .with_context(|| format!("could not open the {channel} log"))?,
+            .map_err(|e| {
+                // ERROR_EVT_CHANNEL_NOT_FOUND: Server and some trimmed editions never had it.
+                if e.code().0 as u32 == 0x8007_3A9F {
+                    anyhow::anyhow!("this edition of Windows doesn't keep that log")
+                } else {
+                    anyhow::Error::new(e).context(format!("could not open the {channel} log"))
+                }
+            })?,
         );
         let mut out = Vec::new();
         let mut batch = [0isize; 32];
