@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+Repair.
+
+- A Repair page. **Check and repair** runs DISM /RestoreHealth, then SFC /scannow, then CHKDSK /scan, after showing the plan, with a progress bar fed by DISM's and SFC's own percentages and a step counter.
+- Three checks that change nothing (DISM /ScanHealth, SFC /verifyonly, CHKDSK /scan) and seven fixes: repair the image, repair system files, repair the drive at the next restart, reset Windows Update, clear stuck print jobs, sync the clock, and check and repair WMI.
+- The files SFC could not repair are listed by name, read from the lines it wrote to CBS.log during this run. SFC's own output is only used when the log can't be read, and an outcome that can't be read is never reported as success.
+- A System Restore point is made before every fix that changes Windows, and the run stops if that fails. Windows' one-a-day limit on restore points is lifted only for that moment. Going ahead without one is a separate, explicit choice.
+- The Windows Update reset renames the download folder and catroot2 instead of deleting them, and the services it stops are started again even if a step fails.
+- Stop ends a check at once but never cuts a repair off halfway.
+- `pctools-cli repair <ids>`, `repair --list`, `repair --points`, `--profile Repair` and `--no-restore-point`. Long repairs print their progress.
+- Windows tools' output is read as it arrives, in UTF-16 or UTF-8.
+
 ## 0.4.0
 
 Tweaks, startup apps and services.

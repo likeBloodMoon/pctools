@@ -156,19 +156,19 @@ pub fn create_restore_point(description: &str) -> Result<RestorePoint, String> {
     Ok(p)
 }
 
-/// Makes sure a fresh restore point exists before a repair. `Ok(None)` when
-/// the user chose to go on without one.
-fn ensure_restore_point(ctx: &ActionContext, title: &str) -> Result<Option<RestorePoint>, String> {
+/// Makes sure a recent restore point exists before a repair, and says so in
+/// a sentence when it had to make one. `Ok(None)` when the user chose to go
+/// on without one, or when the point made for an earlier step still covers it.
+fn ensure_restore_point(ctx: &ActionContext, title: &str) -> Result<Option<String>, String> {
     if let Ok(last) = LAST_POINT.lock()
-        && let Some((at, p)) = last.as_ref()
-        && at.elapsed() < Duration::from_secs(3600)
+        && last.as_ref().is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(3600))
     {
-        return Ok(Some(p.clone()));
+        return Ok(None);
     }
     ctx.progress.set_step("Creating a restore point");
     match create_restore_point(&format!("PC Tools: before {title}")) {
-        Ok(p) => Ok(Some(p)),
-        Err(_) if ctx.allow_no_restore_point => Ok(None),
+        Ok(p) => Ok(Some(format!(" Restore point {} was made first.", p.sequence))),
+        Err(_) if ctx.allow_no_restore_point => Ok(Some(" No restore point was made, as chosen.".into())),
         Err(e) => Err(format!(
             "No restore point could be created ({e}), so nothing was changed. Turn on System Protection for the system drive, or choose to repair without a restore point."
         )),
@@ -263,7 +263,7 @@ pub fn registry() -> Vec<Box<dyn Action>> {
         r(
             "disk-check",
             "Check the system drive",
-            "CHKDSK /scan: looks for file system errors while Windows runs, and fixes small ones. A few minutes.",
+            "CHKDSK /scan: looks for file system errors while Windows keeps running. A few minutes.",
             Kind::DiskCheck,
             Risk::Low,
             min(60),
@@ -321,8 +321,16 @@ fn windir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
 }
 
-/// Runs a tool and feeds its percentage into the progress bar.
-fn run_with_progress(ctx: &ActionContext, step: &str, program: &str, args: &[&str], limit: Duration) -> Result<ProcessOutput, String> {
+/// Runs a tool and feeds its percentage into the progress bar. Stop ends a
+/// check at once; a repair is never cut off halfway, so Stop waits for it.
+fn run_with_progress(
+    ctx: &ActionContext,
+    step: &str,
+    program: &str,
+    args: &[&str],
+    limit: Duration,
+    stoppable: bool,
+) -> Result<ProcessOutput, String> {
     ctx.progress.set_step(step);
     let progress = &ctx.progress;
     run_streaming(
@@ -334,7 +342,7 @@ fn run_with_progress(ctx: &ActionContext, step: &str, program: &str, args: &[&st
                 progress.permille.store((p * 10.0) as u32, Ordering::Relaxed);
             }
         },
-        &|| ctx.cancelled(),
+        &|| stoppable && ctx.cancelled(),
     )
 }
 
@@ -442,7 +450,14 @@ impl Repair {
                 } else {
                     "Repairing the Windows image"
                 };
-                match run_with_progress(ctx, step, "dism.exe", &["/Online", "/Cleanup-Image", op, "/English"], self.limit) {
+                match run_with_progress(
+                    ctx,
+                    step,
+                    "dism.exe",
+                    &["/Online", "/Cleanup-Image", op, "/English"],
+                    self.limit,
+                    self.risk == Risk::Low,
+                ) {
                     Err(e) => (Status::Failed, e, false),
                     Ok(out) if out.code.is_none() && !out.timed_out => (Status::Warning, "Stopped before DISM finished.".into(), false),
                     Ok(out) => {
@@ -479,19 +494,22 @@ impl Repair {
                     "sfc.exe",
                     &[if repairing { "/scannow" } else { "/verifyonly" }],
                     self.limit,
+                    !repairing,
                 ) {
                     Err(e) => (Status::Failed, e, false),
                     Ok(out) if out.code.is_none() && !out.timed_out => (Status::Warning, "Stopped before SFC finished.".into(), false),
                     Ok(out) => sfc_outcome(out.code, &out.stdout, &parse_cbs(&cbs_since(from)), repairing),
                 }
             }
-            Kind::DiskCheck => match run_with_progress(ctx, "Checking the system drive", "chkdsk.exe", &[&drive, "/scan"], self.limit) {
-                Err(e) => (Status::Failed, e, false),
-                Ok(out) => {
-                    let (s, d) = chkdsk_outcome(out.code, &drive);
-                    (s, d, false)
+            Kind::DiskCheck => {
+                match run_with_progress(ctx, "Checking the system drive", "chkdsk.exe", &[&drive, "/scan"], self.limit, true) {
+                    Err(e) => (Status::Failed, e, false),
+                    Ok(out) => {
+                        let (s, d) = chkdsk_outcome(out.code, &drive);
+                        (s, d, false)
+                    }
                 }
-            },
+            }
             Kind::DiskRepair => match run_hidden("fsutil.exe", &["dirty", "set", &drive], self.limit) {
                 Ok(out) if out.code == Some(0) => (
                     Status::Success,
@@ -638,8 +656,7 @@ impl Action for Repair {
         let mut note = String::new();
         if self.risk == Risk::Repair {
             match ensure_restore_point(ctx, self.title) {
-                Ok(Some(p)) => note = format!(" Restore point {} was made first.", p.sequence),
-                Ok(None) => note = " No restore point was made, as chosen.".into(),
+                Ok(n) => note = n.unwrap_or_default(),
                 Err(e) => {
                     result.status = Status::Failed;
                     result.detail = e;

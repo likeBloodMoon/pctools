@@ -478,3 +478,90 @@ pub mod reg {
         }
     }
 }
+
+/// Repairs that pretend: real titles and previews, a moving progress bar and
+/// believable results, and nothing touched.
+pub mod repair {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+
+    use chrono::{Local, TimeZone};
+    use pctools_core::action::{Action, ActionContext, ActionResult, Mode, Risk, Status};
+    use pctools_core::model::RestorePoint;
+
+    pub fn points() -> Result<Vec<RestorePoint>, String> {
+        let at = |d, h| Local.with_ymd_and_hms(2026, 12, d, h, 12, 0).single();
+        Ok(vec![
+            RestorePoint {
+                sequence: 41,
+                description: "Windows Update".into(),
+                created: at(2, 3),
+            },
+            RestorePoint {
+                sequence: 42,
+                description: "Installed NVIDIA Graphics Driver".into(),
+                created: at(6, 19),
+            },
+        ])
+    }
+
+    struct Fake(Box<dyn Action>);
+
+    pub fn registry() -> Vec<Box<dyn Action>> {
+        pctools_win::repair::registry()
+            .into_iter()
+            .map(|a| Box::new(Fake(a)) as Box<dyn Action>)
+            .collect()
+    }
+
+    impl Action for Fake {
+        fn id(&self) -> &'static str {
+            self.0.id()
+        }
+        fn title(&self) -> &'static str {
+            self.0.title()
+        }
+        fn description(&self) -> &'static str {
+            self.0.description()
+        }
+        fn needs_admin(&self) -> bool {
+            false
+        }
+        fn risk(&self) -> Risk {
+            self.0.risk()
+        }
+        fn execute(&self, mode: Mode, ctx: &ActionContext) -> ActionResult {
+            let mut r = self.0.execute(Mode::Preview, ctx);
+            if mode == Mode::Preview {
+                return r;
+            }
+            r.mode = Mode::Apply;
+            ctx.progress.set_step(self.title());
+            for p in 0..=100u32 {
+                if ctx.cancelled() && self.risk() == Risk::Low {
+                    break;
+                }
+                ctx.progress.permille.store(p * 10, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(120));
+            }
+            let point = if self.id() == "system-image-repair" {
+                " Restore point 43 was made first."
+            } else {
+                ""
+            };
+            (r.status, r.detail, r.restart_required) = match self.id() {
+                "system-files-repair" => (Status::Success, "2 files repaired. Restart Windows to finish.".into(), true),
+                "disk-check" => (Status::Success, "C: is healthy.".into(), false),
+                "restore-point" => (Status::Success, "Restore point 43 created.".into(), false),
+                _ => (
+                    Status::Success,
+                    "The Windows image is repaired or was already healthy.".into(),
+                    false,
+                ),
+            };
+            r.detail.push_str(point);
+            r.changes.clear();
+            r
+        }
+    }
+}

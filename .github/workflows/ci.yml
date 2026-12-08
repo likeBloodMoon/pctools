@@ -63,6 +63,12 @@ jobs:
           .\target\release\pctools-cli.exe tweaks on recall file-extensions --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           .\target\release\pctools-cli.exe services list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe repair --list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe --profile Repair --preview
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          .\target\release\pctools-cli.exe repair --points
           exit 0
 
       - uses: actions/upload-artifact@v5

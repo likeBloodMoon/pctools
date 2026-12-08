@@ -4,7 +4,7 @@
 
 **Windows maintenance and diagnostics in one small native app.**
 
-A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, Windows tweaks you can switch back off, and a security check that reads and never changes anything.
+A health score with the reasons behind it, where your disk space went, a cleanup that shows you every file before it goes, a network check that tells you which part of the connection is broken, Windows tweaks you can switch back off, DISM and SFC repairs behind a restore point, and a security check that reads and never changes anything.
 
 [![CI](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml/badge.svg)](https://github.com/likeBloodMoon/pctools/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/likeBloodMoon/pctools?include_prereleases&label=release)](https://github.com/likeBloodMoon/pctools/releases)
@@ -12,7 +12,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Cleanup](#cleanup) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
+[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Repair](#repair) · [Cleanup](#cleanup) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
 
 </div>
 
@@ -21,7 +21,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 PC Tools is a rewrite in Rust of [pc-powershelltools](https://github.com/likeBloodMoon/pc-powershelltools). You download one `.exe` and run it. There is no installer, no execution policy to change and no PowerShell version to worry about. The window stays responsive while it works, because every check runs on a background thread.
 
 > [!NOTE]
-> Most of PC Tools only reads. Three places change things: Maintenance deletes caches and leftovers, the DNS settings on the Network page switch your DNS server, and the Tweaks page changes Windows settings, startup apps and services. All of them show you a preview first, and everything on the Network and Tweaks pages can be switched back.
+> Most of PC Tools only reads. Four places change things: Maintenance deletes caches and leftovers, Repair runs Windows' own repair tools, the DNS settings on the Network page switch your DNS server, and the Tweaks page changes Windows settings, startup apps and services. All of them show you a plan or a preview first. Repairs make a restore point before they start, and everything on the Network and Tweaks pages can be switched back.
 
 ## Download
 
@@ -132,6 +132,38 @@ Some things are left out on purpose:
 
 **Services** lists 12 optional services, such as telemetry, error reporting, search indexing, SysMain, the print spooler, Xbox services and Fax. Each one says what it does and what stops working without it. You can disable one or set it to start only when needed, after a preview. The first change saves the original setting in `services-backup.json`, and **Restore** puts it back. Nothing outside this list can be changed, and a second list of services that are never touched (security, updates, networking, sign-in, audio and the core of Windows) is checked as well.
 
+## Repair
+
+The Repair page runs the tools Microsoft's own support pages send you to, in the order they recommend.
+
+**Check and repair** does three things one after another: DISM repairs the Windows component store (the copies Windows fixes its own files from), SFC then replaces any damaged system files from that store, and CHKDSK scans the system drive. It shows the plan first, then a progress bar with DISM's and SFC's own percentages. The whole run takes 20 to 45 minutes and you can keep using the PC.
+
+Each tool can also run on its own. The checks change nothing and run straight away:
+
+| Check | What it runs |
+|---|---|
+| Check the Windows image | `DISM /ScanHealth` |
+| Check system files | `SFC /verifyonly` |
+| Check the system drive | `CHKDSK C: /scan` |
+
+The fixes show a plan first:
+
+| Fix | What it does |
+|---|---|
+| Repair the Windows image | `DISM /RestoreHealth`, with good copies from Windows Update |
+| Repair system files | `SFC /scannow` |
+| Repair the system drive at the next restart | Marks the drive so Windows repairs it before anything has files open |
+| Reset Windows Update | Stops the update services, renames the download folder and signature database (nothing is deleted), and starts them again |
+| Clear stuck print jobs | Stops the spooler, empties the queue, starts it again |
+| Sync the clock | `w32tm /resync`; a wrong clock breaks sign-ins and secure websites |
+| Check and repair WMI | Verifies the WMI repository and salvages it only if it is inconsistent |
+
+SFC only says "some files could not be repaired". PC Tools reads the lines SFC wrote to `CBS.log` during this run and lists those files by name, with the next step (repair the image, then run SFC again).
+
+Before any fix that changes Windows, a System Restore point is made. Windows normally allows one restore point a day and silently skips the rest, so PC Tools lifts that limit for the moment it needs and puts your setting back. One point covers every repair in the next hour. If System Protection is off and no restore point can be made, the repair stops and changes nothing. The page then explains how to turn System Protection on, and offers "Repair without a restore point" as a separate tick box (`--no-restore-point` on the command line).
+
+Stop ends a check at once. A repair is never cut off halfway: Stop waits for the step that is running and skips the rest.
+
 ## Cleanup
 
 The Maintenance page lists 16 cleanup actions. Pick some, or start from the Quick or Storage profile, and press **Preview**. Each action then shows what it would delete and how much space that frees. **Clean now** appears only for a preview of exactly what is ticked: change a checkbox and you preview again.
@@ -209,6 +241,13 @@ pctools-cli startup off Spotify              # like Task Manager
 pctools-cli services list
 pctools-cli services disable telemetry --preview
 pctools-cli services restore telemetry
+
+pctools-cli repair --list                    # every check and fix
+pctools-cli --profile Repair --preview       # DISM, then SFC, then CHKDSK
+pctools-cli --profile Repair                 # run it, restore point first
+pctools-cli repair system-files-check        # one at a time, by id
+pctools-cli repair windows-update-reset
+pctools-cli repair --points                  # list restore points
 ```
 
 The exit codes are the same as in the PowerShell CLI, so existing scripts keep working:
@@ -233,7 +272,7 @@ The storage scan reads directories on several threads from one shared queue. A u
 - Nothing is deleted without a preview. In the window, **Clean now** only exists for a finished preview of exactly what is ticked; a preview you stopped halfway doesn't count.
 - Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers, a network reset) are never part of a profile. In the window you also have to tick "I understand this cannot be undone", and on the command line you have to add `--yes`.
 - DNS changes, tweaks and service changes save the previous settings first and can be undone from the same page.
-- Repairs and resets (from v0.5) take a restore point first and stop if one can't be created.
+- Repairs and resets take a restore point first and stop if one can't be created, unless you choose otherwise in a separate tick box or with `--no-restore-point`.
 - Service changes work from an allowlist, with a hard refusal list for services that break Windows. App removal (v0.6) will work the same way.
 - Security settings are reported and never changed. A maintenance tool that turns off your antivirus looks exactly like malware.
 - No telemetry. PC Tools only goes online when you use the Network page: the check contacts the same addresses Windows' own connection test does, plus 1.1.1.1 and 8.8.8.8, and the speed test talks to Cloudflare's speed test servers.
@@ -249,8 +288,8 @@ Riskier features come later, and each version stops for testing before the next 
 | v0.1 | Read-only dashboard, health score, storage analysis, security checks ✅ |
 | v0.2 | Cleanup: 16 actions with a preview of exactly what goes, Quick and Storage profiles ✅ |
 | v0.3 | Network diagnostics that name the failing layer, a speed test with a bufferbloat grade, Wi-Fi advice, DNS comparison and settings, and a Windows 11 style interface ✅ |
-| **v0.4** | A Tweaks page: 44 Windows settings with a preview and an exact undo, startup apps, and optional services from an allowlist ✅ |
-| v0.5 | Repair: DISM, SFC and CHKDSK, behind a restore point |
+| v0.4 | A Tweaks page: 44 Windows settings with a preview and an exact undo, startup apps, and optional services from an allowlist ✅ |
+| **v0.5** | Repair: DISM, SFC and CHKDSK in the right order behind a restore point, with live progress, the files SFC couldn't fix by name, and fixes for Windows Update, the print queue, the clock and WMI ✅ |
 | v0.6 | Windows Update, winget, bloatware from an allowlist, your own profiles, scheduling, HTML/JSON/CSV reports |
 
 ## Building from source
