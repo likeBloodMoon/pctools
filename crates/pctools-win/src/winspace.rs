@@ -122,7 +122,7 @@ pub fn report(is_admin: bool) -> WindowsSpace {
         let r = action.preview(&ctx);
         // Without admin rights these can't look inside their folders, so
         // "0 B" would be a guess.
-        let bytes = if action.needs_admin() && !is_admin {
+        let bytes = if r.detail == pctools_core::cleanup::NEEDS_ADMIN {
             None
         } else {
             r.freed_bytes.or_else(|| r.changes.iter().map(|c| c.bytes).sum())
