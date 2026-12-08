@@ -41,6 +41,8 @@ pub struct Network {
     setting: Option<&'static str>,
     setting_job: Job<ActionResult>,
     accept_reset: bool,
+    /// 1.1.1.1 for Families: 0 none, 1 malware, 2 malware and adult content.
+    cloudflare_filter: usize,
 }
 
 impl Network {
@@ -59,6 +61,7 @@ impl Network {
             setting: None,
             setting_job: Job::Idle,
             accept_reset: false,
+            cloudflare_filter: 0,
         }
     }
 
@@ -653,18 +656,56 @@ fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
     let registry = Arc::clone(&n.settings);
     let mut preview: Option<&'static str> = None;
     let mut apply = false;
+    const CLOUDFLARE: [(&str, &str); 3] = [
+        ("dns-cloudflare", "None"),
+        ("dns-cloudflare-malware", "Block malware"),
+        ("dns-cloudflare-family", "Block malware and adult content"),
+    ];
     for action in registry.iter() {
         let id = action.id();
+        // Cloudflare's filtered variants share its row, picked from a list.
+        if CLOUDFLARE[1..].iter().any(|c| c.0 == id) {
+            continue;
+        }
+        let (id, action) = if id == CLOUDFLARE[0].0 {
+            let chosen = CLOUDFLARE[n.cloudflare_filter.min(2)].0;
+            (chosen, registry.iter().find(|a| a.id() == chosen).unwrap_or(action))
+        } else {
+            (id, action)
+        };
         let glyph = match id {
             "network-reset" => icon::ARROW_COUNTER_CLOCKWISE,
             "dns-restore" => icon::CLOCK_COUNTER_CLOCKWISE,
             "dns-automatic" => icon::WIFI_HIGH,
             _ => icon::GLOBE,
         };
-        ui::settings_row(ui, glyph, action.title(), action.description(), |ui| {
+        let title = if id.starts_with(CLOUDFLARE[0].0) {
+            "Use Cloudflare DNS"
+        } else {
+            action.title()
+        };
+        ui::settings_row(ui, glyph, title, action.description(), |ui| {
             let busy = n.setting_job.is_running();
             if ui::button_enabled(ui, !busy, icon::EYE, "Preview").clicked() {
                 preview = Some(id);
+            }
+            if id.starts_with(CLOUDFLARE[0].0) {
+                let before = n.cloudflare_filter;
+                egui::ComboBox::from_id_salt("cloudflare-filter")
+                    .selected_text(CLOUDFLARE[n.cloudflare_filter.min(2)].1)
+                    .width(230.0)
+                    .show_ui(ui, |ui| {
+                        for (i, (_, label)) in CLOUDFLARE.iter().enumerate() {
+                            ui.selectable_value(&mut n.cloudflare_filter, i, *label);
+                        }
+                    })
+                    .response
+                    .on_hover_text("1.1.1.1 for Families");
+                if n.cloudflare_filter != before && n.setting.is_some_and(|s| s.starts_with(CLOUDFLARE[0].0)) {
+                    // A preview of the old choice no longer applies.
+                    n.setting = None;
+                }
+                ui.label(RichText::new("1.1.1.1 for Families").small().color(p().text2));
             }
         });
         ui.add_space(4.0);

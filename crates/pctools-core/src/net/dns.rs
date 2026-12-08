@@ -149,6 +149,25 @@ const fn v6(a: u16, b: u16, c: u16, h: u16) -> Ipv6Addr {
     Ipv6Addr::new(a, b, c, 0, 0, 0, 0, h)
 }
 
+/// Cloudflare's filtered addresses ("1.1.1.1 for Families"): the same
+/// service, refusing to resolve known malware, or malware and adult sites.
+pub const CLOUDFLARE_FILTERED: [Resolver; 2] = [
+    Resolver {
+        id: "cloudflare-malware",
+        name: "Cloudflare, blocking malware",
+        note: "1.1.1.2",
+        ipv4: [Ipv4Addr::new(1, 1, 1, 2), Ipv4Addr::new(1, 0, 0, 2)],
+        ipv6: [v6(0x2606, 0x4700, 0x4700, 0x1112), v6(0x2606, 0x4700, 0x4700, 0x1002)],
+    },
+    Resolver {
+        id: "cloudflare-family",
+        name: "Cloudflare, blocking malware and adult content",
+        note: "1.1.1.3",
+        ipv4: [Ipv4Addr::new(1, 1, 1, 3), Ipv4Addr::new(1, 0, 0, 3)],
+        ipv6: [v6(0x2606, 0x4700, 0x4700, 0x1113), v6(0x2606, 0x4700, 0x4700, 0x1003)],
+    },
+];
+
 pub const PUBLIC_RESOLVERS: &[Resolver] = &[
     Resolver {
         id: "cloudflare",

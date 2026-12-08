@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use pctools_core::action::{Action, ActionContext, ActionResult, Change, Mode, Risk, Status};
-use pctools_core::net::dns::{PUBLIC_RESOLVERS, Resolver};
+use pctools_core::net::dns::{CLOUDFLARE_FILTERED, PUBLIC_RESOLVERS, Resolver};
 use pctools_core::net::{Adapter, DnsConfig, NetProbe, primary_adapter};
 
 use crate::process::run_hidden;
@@ -66,6 +66,18 @@ pub fn registry() -> Vec<Box<dyn Action>> {
             }) as Box<dyn Action>
         })
         .collect();
+    list.push(Box::new(SetDns {
+        id: "dns-cloudflare-malware",
+        title: "Use Cloudflare DNS, blocking malware",
+        description: "1.1.1.2. Cloudflare's filtered servers refuse to look up known malware and phishing sites.",
+        target: Target::Preset(&CLOUDFLARE_FILTERED[0]),
+    }));
+    list.push(Box::new(SetDns {
+        id: "dns-cloudflare-family",
+        title: "Use Cloudflare DNS, blocking malware and adult content",
+        description: "1.1.1.3. 1.1.1.1 for Families: also refuses adult sites, for every browser and app on this PC.",
+        target: Target::Preset(&CLOUDFLARE_FILTERED[1]),
+    }));
     list.push(Box::new(SetDns {
         id: "dns-automatic",
         title: "Use the router's DNS",
@@ -348,7 +360,7 @@ mod tests {
     #[test]
     fn presets_line_up_with_resolvers() {
         let reg = registry();
-        assert_eq!(reg.len(), PUBLIC_RESOLVERS.len() + 3);
+        assert_eq!(reg.len(), PUBLIC_RESOLVERS.len() + CLOUDFLARE_FILTERED.len() + 3);
         for (action, r) in reg.iter().zip(PUBLIC_RESOLVERS) {
             assert_eq!(action.id(), format!("dns-{}", r.id));
             assert!(action.description().starts_with(&r.ipv4[0].to_string()), "{}", action.id());
