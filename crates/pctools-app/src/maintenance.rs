@@ -48,6 +48,8 @@ pub struct Maintenance {
     new_name: String,
     save_error: Option<String>,
     pub schedules: crate::schedules::Schedules,
+    /// The run in `job` deletes, rather than previews.
+    applying: bool,
 }
 
 impl Maintenance {
@@ -64,6 +66,7 @@ impl Maintenance {
             new_name: String::new(),
             save_error: None,
             schedules: crate::schedules::Schedules::new(),
+            applying: false,
         };
         m.select_profile("Quick");
         m
@@ -105,7 +108,16 @@ impl Maintenance {
         self.job.done().filter(|o| covers(o, &self.selected))
     }
 
+    /// A cleanup is deleting files now.
+    pub fn cleaning(&self) -> bool {
+        self.applying && self.job.is_running()
+    }
+
     fn start(&mut self, mode: Mode, is_admin: bool, logger: &Arc<Logger>, ctx: &egui::Context) {
+        if mode == Mode::Apply && !crate::work::free(ctx) {
+            return;
+        }
+        self.applying = mode == Mode::Apply;
         let ids = self.selected.clone();
         let registry = Arc::clone(&self.registry);
         self.ctx = ActionContext::new(is_admin);
@@ -364,7 +376,7 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                let allowed = by_name.is_empty() || m.accept_irreversible;
+                let allowed = (by_name.is_empty() || m.accept_irreversible) && crate::work::free(ui.ctx());
                 if ui::primary_enabled(ui, allowed, icon::BROOM, "Clean now").clicked() {
                     m.start(Mode::Apply, is_admin, logger, ui.ctx());
                 }
@@ -372,6 +384,7 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                     m.start(Mode::Preview, is_admin, logger, ui.ctx());
                 }
             });
+            crate::work::note(ui);
         } else {
             if let Some(done) = m.job.done().filter(|o| o.mode == Mode::Apply) {
                 let freed = runner::total_freed(&done.results);

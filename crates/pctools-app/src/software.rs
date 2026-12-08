@@ -47,6 +47,9 @@ impl Batch {
     }
 
     fn start(&mut self, ctx: &egui::Context, work: impl FnOnce(&dyn Fn(&str)) -> Vec<ActionResult> + Send + 'static) {
+        if !crate::work::free(ctx) {
+            return;
+        }
         self.plan = None;
         let step = Arc::clone(&self.step);
         self.job = Job::spawn(ctx, move || {
@@ -102,6 +105,19 @@ impl SoftwarePage {
 
     pub fn busy(&self) -> bool {
         self.windows.busy() || self.winget.busy() || self.builtin.busy()
+    }
+
+    /// What this page is changing now, if anything.
+    pub fn changing(&self) -> Option<&'static str> {
+        if self.windows.busy() {
+            Some("the Windows Update install")
+        } else if self.winget.busy() {
+            Some("the app updates")
+        } else if self.builtin.busy() {
+            Some("the app removal")
+        } else {
+            None
+        }
     }
 
     /// Updates Windows has waiting that aren't optional, once checked.
@@ -235,11 +251,13 @@ fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) ->
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                start = ui::primary_enabled(ui, can_start, icon::PLAY, start_label)
-                    .on_disabled_hover_text("Needs administrator rights: use Restart as admin in the sidebar.")
-                    .clicked();
+                start = ui::primary_enabled(ui, can_start && crate::work::free(ui.ctx()), icon::PLAY, start_label).clicked();
                 cancel = ui::button(ui, icon::X, "Cancel").clicked();
             });
+            if !can_start {
+                ui::caption(ui, "Needs administrator rights: use Restart as admin in the sidebar.");
+            }
+            crate::work::note(ui);
         });
         if cancel {
             b.plan = None;

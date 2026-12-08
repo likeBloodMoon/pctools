@@ -405,6 +405,23 @@ impl eframe::App for PcToolsApp {
 }
 
 impl PcToolsApp {
+    /// What is changing Windows now, named as the person would say it.
+    fn system_change(&self) -> Option<&'static str> {
+        if self.repair.repairing() {
+            Some("the repair")
+        } else if let Some(what) = self.software.changing() {
+            Some(what)
+        } else if self.maintenance.cleaning() {
+            Some("the cleanup")
+        } else if self.tweaks.applying() {
+            Some("the tweak")
+        } else if self.history.busy() {
+            Some("the undo")
+        } else {
+            None
+        }
+    }
+
     /// Saves theme, page and window size for the next run.
     fn remember(&self) {
         crate::settings::Settings {
@@ -453,6 +470,7 @@ impl PcToolsApp {
     /// One frame of the whole window.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.shortcuts(ui.ctx());
+        crate::work::set(ui.ctx(), self.system_change());
         ui.ctx().input(|i| {
             let v = i.viewport();
             let maximized = v.maximized.unwrap_or(false);

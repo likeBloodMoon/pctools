@@ -149,7 +149,7 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                     ui::badge(ui, "undone", pal.text3);
                 } else if let Some(u) = &e.undo {
                     if h.confirm == Some(e.seq) {
-                        if ui::primary_enabled(ui, !h.job.is_running(), icon::ARROW_COUNTER_CLOCKWISE, "Undo it")
+                        if ui::primary_enabled(ui, crate::work::free(ui.ctx()), icon::ARROW_COUNTER_CLOCKWISE, "Undo it")
                             .on_hover_text(u.describe())
                             .clicked()
                         {

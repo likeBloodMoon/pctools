@@ -24,6 +24,7 @@ mod tweaks;
 mod ui;
 mod widgets;
 mod winspace;
+mod work;
 
 use eframe::egui;
 

@@ -59,6 +59,11 @@ impl RepairPage {
         self.job.is_running() || self.points.is_running()
     }
 
+    /// A repair or check is running (not just the restore point list).
+    pub fn repairing(&self) -> bool {
+        self.job.is_running()
+    }
+
     fn action(&self, id: &str) -> Option<&dyn Action> {
         self.registry.iter().find(|a| a.id() == id).map(|a| a.as_ref())
     }
@@ -82,6 +87,9 @@ impl RepairPage {
     }
 
     fn start(&mut self, ids: Vec<&'static str>, is_admin: bool, logger: &Arc<Logger>, ctx: &egui::Context) {
+        if !crate::work::free(ctx) {
+            return;
+        }
         self.plan = None;
         self.ctx = ActionContext::new(is_admin);
         self.ctx.allow_no_restore_point = self.without_point;
@@ -167,7 +175,6 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
         );
         ui.add_space(12.0);
     }
-    let running = r.job.is_running();
 
     // --------------------------------------------------- restore points
     ui::section(ui, "Restore points");
@@ -222,7 +229,14 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
                 {
                     open_system_protection();
                 }
-                if ui::button_enabled(ui, is_admin && !running && !point_failed, icon::PLUS, "Create one now").clicked() {
+                if ui::button_enabled(
+                    ui,
+                    is_admin && crate::work::free(ui.ctx()) && !point_failed,
+                    icon::PLUS,
+                    "Create one now",
+                )
+                .clicked()
+                {
                     r.start(vec!["restore-point"], is_admin, logger, ui.ctx());
                 }
             });
@@ -305,7 +319,7 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
             ui.push_id(a.id(), |ui| {
                 ui::settings_row(ui, action_icon(a.id()), a.title(), a.description(), |ui| {
                     let label = if checks { "Run" } else { "Review" };
-                    if ui::button_enabled(ui, is_admin && !running && r.plan.is_none(), "", label).clicked() {
+                    if ui::button_enabled(ui, is_admin && crate::work::free(ui.ctx()) && r.plan.is_none(), "", label).clicked() {
                         if checks {
                             r.start(vec![a.id()], is_admin, logger, ui.ctx());
                         } else {
@@ -361,13 +375,14 @@ fn plan_panel(
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui::primary_enabled(ui, is_admin, icon::PLAY, "Start").clicked() {
+        if ui::primary_enabled(ui, is_admin && crate::work::free(ui.ctx()), icon::PLAY, "Start").clicked() {
             r.start(ids.clone(), is_admin, logger, ui.ctx());
         }
         if ui::button(ui, icon::X, "Cancel").clicked() {
             r.plan = None;
         }
     });
+    crate::work::note(ui);
 }
 
 fn results_panel(r: &RepairPage, ui: &mut Ui, results: &[ActionResult]) {

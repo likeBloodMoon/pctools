@@ -421,6 +421,7 @@ Riskier features come later, and each version stops for testing before the next 
 
 ### v0.9: Prove and protect
 
+- A detail view for every run and every item: each repair step with its full output, timing and what it found; each Windows update with its KB article, what it changes, its download and install progress, the result code in plain words and its history on this PC; the same for app updates, cleanups and tweaks.
 - Before and after receipts: each fix measures boot time, memory, standby drain, free space or latency first, measures again later, and shows whether it helped.
 - An autostart audit that checks signatures and points out unsigned programs, odd locations and anything new since the last snapshot. It reports and never quarantines.
 - Backup readiness: System Restore, File History, folder sync and whether a BitLocker recovery key exists.

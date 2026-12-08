@@ -49,6 +49,8 @@ pub struct TweaksPage {
     explorer_dirty: bool,
     /// The finished run in `job` has been reacted to.
     seen: bool,
+    /// The run in `job` changes something, rather than previews it.
+    applying: bool,
 }
 
 pub(crate) fn registry() -> &'static dyn Registry {
@@ -84,6 +86,7 @@ impl TweaksPage {
             services: Job::Idle,
             explorer_dirty: false,
             seen: true,
+            applying: false,
         }
     }
 
@@ -109,7 +112,16 @@ impl TweaksPage {
         });
     }
 
+    /// A tweak, startup app or service is being changed now.
+    pub fn applying(&self) -> bool {
+        self.applying && self.job.is_running()
+    }
+
     fn start(&mut self, ctx: &egui::Context, pending: Pending, mode: Mode, is_admin: bool, logger: &Arc<Logger>) {
+        if mode == Mode::Apply && !crate::work::free(ctx) {
+            return;
+        }
+        self.applying = mode == Mode::Apply;
         self.pending = Some(pending);
         self.seen = false;
         let logger = Arc::clone(logger);
@@ -240,7 +252,7 @@ fn result_panel(t: &mut TweaksPage, ui: &mut Ui, this: Pending, is_admin: bool, 
         if preview {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let ok = is_admin || !needs_admin;
+                let ok = (is_admin || !needs_admin) && crate::work::free(ui.ctx());
                 apply = ui::primary_enabled(ui, ok, icon::CHECK, "Apply")
                     .on_disabled_hover_text("Needs administrator rights: use Restart as admin in the sidebar.")
                     .clicked();
