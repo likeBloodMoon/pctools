@@ -35,6 +35,19 @@ fn create_list_and_remove_a_task() {
     println!("{t:?}");
     assert!(t.command.contains("cmd.exe"), "{}", t.command);
     assert_eq!(t.last_result, None);
+    // The list shows the command without its quotes; the task itself must
+    // keep them, or a profile name with spaces would split in two.
+    let xml = pctools_win::process::run_hidden(
+        "schtasks.exe",
+        &["/Query", "/TN", r"\PC Tools\PC Tools test", "/XML"],
+        std::time::Duration::from_secs(30),
+    )
+    .unwrap()
+    .stdout;
+    assert!(
+        xml.contains("&quot;PC Tools test&quot;") || xml.contains("\"PC Tools test\""),
+        "{xml}"
+    );
     schedule::remove("PC Tools test").expect("remove");
     assert!(schedule::list().unwrap().iter().all(|t| t.profile != "PC Tools test"));
     assert!(schedule::remove("PC Tools test").is_err(), "removing twice reports it");
