@@ -263,7 +263,7 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
         ui.add_space(8.0);
     }
     let Some(states) = t.states.done().cloned() else {
-        ui::card(ui, |ui| ui::working(ui, "Reading the current settings…"));
+        ui::loading_card(ui, "Reading the current settings…");
         return;
     };
     for category in Category::ALL {
@@ -329,7 +329,7 @@ fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Logger)
     }
     let mut toggle: Option<(usize, bool)> = None;
     match t.startup.done() {
-        None => ui::card(ui, |ui| ui::working(ui, "Reading startup apps…")),
+        None => ui::loading_card(ui, "Reading startup apps…"),
         Some(Err(e)) => ui::info_bar(ui, Level::Caution, "Startup apps could not be read", e),
         Some(Ok(items)) => {
             ui::caption(
@@ -386,7 +386,7 @@ fn services_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Lo
     );
     ui.add_space(8.0);
     let Some(rows) = t.services.done().cloned() else {
-        ui::card(ui, |ui| ui::working(ui, "Reading services…"));
+        ui::loading_card(ui, "Reading services…");
         return;
     };
     let saved = ServiceBackups::load(&ServiceBackups::default_path());

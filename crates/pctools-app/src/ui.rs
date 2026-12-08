@@ -5,6 +5,7 @@ use std::f32::consts::PI;
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
 use egui_phosphor::regular as icon;
 
+use crate::motion;
 use crate::theme::{self, CARD_RADIUS, CONTROL_RADIUS, p};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,20 +42,102 @@ impl Level {
 
 // ------------------------------------------------------------- layout ---
 
+/// The page's icon, set by the window before it draws a page.
+pub fn set_page_glyph(ctx: &egui::Context, glyph: &'static str) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("page-glyph"), glyph));
+}
+
 pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
+    let pal = p();
+    let glyph: Option<&'static str> = ui.ctx().data(|d| d.get_temp(egui::Id::unique("page-glyph")));
     ui.add_space(4.0);
-    ui.label(RichText::new(title).font(theme::semibold(28.0)).color(p().text));
-    if !subtitle.is_empty() {
-        ui.label(RichText::new(subtitle).color(p().text2));
-    }
-    ui.add_space(16.0);
+    ui.horizontal(|ui| {
+        if let Some(glyph) = glyph {
+            // The page's icon on a soft accent tile.
+            let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius::same(10),
+                pal.accent.gamma_multiply(if pal.dark { 0.22 } else { 0.12 }),
+            );
+            ui.painter()
+                .text(rect.center(), Align2::CENTER_CENTER, glyph, theme::icon_fill(24.0), pal.accent_text);
+            ui.add_space(10.0);
+        }
+        ui.vertical(|ui| {
+            ui.label(RichText::new(title).font(theme::semibold(28.0)).color(pal.text));
+            if !subtitle.is_empty() {
+                ui.label(RichText::new(subtitle).color(pal.text2));
+            }
+        });
+    });
+    ui.add_space(18.0);
 }
 
 /// A "Body Strong" heading above a group of cards.
 pub fn section(ui: &mut Ui, title: &str) {
-    ui.add_space(10.0);
-    ui.label(RichText::new(title).font(theme::semibold(14.0)).color(p().text));
-    ui.add_space(2.0);
+    ui.add_space(14.0);
+    ui.label(RichText::new(title).font(theme::semibold(15.0)).color(p().text));
+    ui.add_space(4.0);
+}
+
+/// The soft shadow under cards, as Fluent's "card" elevation.
+fn shadow() -> egui::Shadow {
+    egui::Shadow {
+        offset: [0, 1],
+        blur: 4,
+        spread: 0,
+        color: Color32::from_black_alpha(if p().dark { 50 } else { 16 }),
+    }
+}
+
+/// A page's main card: a wash of `tint` fades in from the left edge.
+pub fn hero_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let pal = p();
+    let background = ui.painter().add(egui::Shape::Noop);
+    let inner = egui::Frame::new()
+        .corner_radius(CARD_RADIUS)
+        .inner_margin(egui::Margin::symmetric(22, 20))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        });
+    let rect = inner.response.rect;
+    let wash = tint.gamma_multiply(if pal.dark { 0.16 } else { 0.12 });
+    let full = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    let r = CornerRadius::same(CARD_RADIUS);
+    let shadow = shadow().as_shape(rect, r);
+    ui.painter().set(
+        background,
+        egui::Shape::Vec(vec![
+            shadow.into(),
+            egui::epaint::RectShape::filled(rect, r, pal.card).into(),
+            egui::epaint::RectShape::filled(rect, r, wash)
+                .with_texture(fade_texture(ui.ctx()), full)
+                .into(),
+            egui::epaint::RectShape::stroke(rect, r, Stroke::new(1.0, pal.card_stroke), egui::StrokeKind::Inside).into(),
+        ]),
+    );
+    inner.inner
+}
+
+/// A white strip that fades out to the right, made once.
+fn fade_texture(ctx: &egui::Context) -> egui::TextureId {
+    let id = egui::Id::unique("fade-texture");
+    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return t.id();
+    }
+    let pixels: Vec<Color32> = (0..128)
+        .map(|x| {
+            let t = 1.0 - x as f32 / 127.0;
+            Color32::from_white_alpha((t * t * 255.0) as u8)
+        })
+        .collect();
+    let image = egui::ColorImage::new([128, 1], pixels);
+    let handle = ctx.load_texture("fade", image, egui::TextureOptions::LINEAR);
+    let tex = handle.id();
+    ctx.data_mut(|d| d.insert_temp(id, handle));
+    tex
 }
 
 /// A rounded card on the base layer.
@@ -64,6 +147,7 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .fill(pal.card)
         .stroke(Stroke::new(1.0, pal.card_stroke))
         .corner_radius(CARD_RADIUS)
+        .shadow(shadow())
         .inner_margin(egui::Margin::symmetric(18, 16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -88,8 +172,10 @@ pub fn settings_row_tinted(
     right: impl FnOnce(&mut Ui),
 ) -> Response {
     let pal = p();
+    let id = ui.next_auto_id();
+    let hover = hover_amount(ui, id);
     let frame = egui::Frame::new()
-        .fill(pal.card)
+        .fill(pal.card.lerp_to_gamma(pal.control_hover, hover * 0.5))
         .stroke(Stroke::new(1.0, pal.card_stroke))
         .corner_radius(CONTROL_RADIUS + 2)
         .inner_margin(egui::Margin::symmetric(16, 12));
@@ -115,6 +201,7 @@ pub fn settings_row_tinted(
             });
         })
         .response;
+    remember_hover(ui, id, &response);
     ui.add_space(-5.0); // rows sit close together, as in Settings
     response
 }
@@ -129,13 +216,17 @@ pub fn primary_button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
     } else {
         format!("{glyph}  {text}")
     };
-    ui.add(
+    let id = ui.next_auto_id();
+    let hover = hover_amount(ui, id);
+    let r = ui.add(
         egui::Button::new(RichText::new(label).color(pal.on_accent))
-            .fill(pal.accent_fill)
+            .fill(pal.accent_fill.lerp_to_gamma(pal.on_accent, hover * 0.12))
             .stroke(Stroke::NONE)
             .corner_radius(CONTROL_RADIUS)
             .min_size(Vec2::new(120.0, 32.0)),
-    )
+    );
+    remember_hover(ui, id, &r);
+    r
 }
 
 pub fn button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
@@ -170,18 +261,16 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool) -> Respon
     let pal = p();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 36.0), Sense::click());
     let painter = ui.painter_at(rect.expand(2.0));
-    let fill = if selected {
-        pal.subtle_strong
-    } else if response.hovered() {
-        pal.subtle
-    } else {
-        Color32::TRANSPARENT
-    };
-    painter.rect_filled(rect, CornerRadius::same(CONTROL_RADIUS), fill);
-    if selected {
-        let pill = Rect::from_center_size(egui::pos2(rect.left() + 1.5, rect.center().y), Vec2::new(3.0, 16.0));
-        painter.rect_filled(pill, CornerRadius::same(2), pal.accent_text);
-    }
+    let hover = motion::toggle(ui.ctx(), response.id.with("hover"), response.hovered() || selected, motion::FAST);
+    let strong = motion::toggle(ui.ctx(), response.id.with("selected"), selected, motion::NORMAL);
+    let fill = pal.subtle.gamma_multiply(hover).lerp_to_gamma(pal.subtle_strong, strong);
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(CONTROL_RADIUS),
+        if hover > 0.0 { fill } else { Color32::TRANSPARENT },
+    );
+    // The icon nudges right a little while hovered, as WinUI's does.
+    let nudge = 2.0 * hover * (1.0 - strong);
     let text_color = pal.text;
     let icon_font = if selected {
         theme::icon_fill(17.0)
@@ -189,20 +278,34 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool) -> Respon
         FontId::proportional(17.0)
     };
     painter.text(
-        egui::pos2(rect.left() + 16.0, rect.center().y),
+        egui::pos2(rect.left() + 16.0 + nudge, rect.center().y),
         Align2::LEFT_CENTER,
         glyph,
         icon_font,
         text_color,
     );
     painter.text(
-        egui::pos2(rect.left() + 46.0, rect.center().y),
+        egui::pos2(rect.left() + 46.0 + nudge, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(14.0),
         text_color,
     );
+    focus_ring(ui, &response, rect);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A visible outline on the control that has keyboard focus.
+pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(2.0),
+            CornerRadius::same(CONTROL_RADIUS + 2),
+            Stroke::new(2.0, p().text),
+            egui::StrokeKind::Outside,
+        );
+    }
 }
 
 /// A small rounded label: "needs admin", "by name only", "v0.4".
@@ -240,31 +343,51 @@ pub fn info_bar(ui: &mut Ui, level: Level, title: &str, message: &str) {
 }
 
 /// A thin rounded bar, as WinUI's ProgressBar and storage meters draw it.
+/// It fills up when it first appears and glides to each new value.
 pub fn meter(ui: &mut Ui, fraction: f32, width: f32, color: Color32) {
+    let id = ui.next_auto_id();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
     let painter = ui.painter_at(rect.expand(1.0));
     painter.rect_filled(rect, CornerRadius::same(3), p().subtle_strong);
-    let filled = Rect::from_min_size(rect.min, Vec2::new(rect.width() * fraction.clamp(0.0, 1.0), rect.height()));
+    let shown =
+        motion::follow(ui.ctx(), id, fraction.clamp(0.0, 1.0), motion::NORMAL) * motion::intro(ui.ctx(), id.with("in"), motion::SLOW);
+    let filled = Rect::from_min_size(rect.min, Vec2::new(rect.width() * shown, rect.height()));
     painter.rect_filled(filled, CornerRadius::same(3), color);
 }
 
 /// A tile for the dashboard grid: icon, label, big value, detail.
 pub fn stat_tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &str, level: Level) -> Response {
     let pal = p();
+    let id = ui.next_auto_id();
+    let hover = hover_amount(ui, id);
+    // A whole number counts up the first time the tile appears.
+    let value = match value.parse::<u64>() {
+        Ok(n) => ((n as f32 * motion::intro(ui.ctx(), id.with("count"), motion::SLOW)).round() as u64).to_string(),
+        Err(_) => value.to_string(),
+    };
     let response = egui::Frame::new()
-        .fill(pal.card)
-        .stroke(Stroke::new(1.0, pal.card_stroke))
+        .fill(pal.card.lerp_to_gamma(pal.control_hover, hover * 0.6))
+        .stroke(Stroke::new(1.0, pal.card_stroke.lerp_to_gamma(pal.text3, hover * 0.5)))
+        .shadow(shadow())
         .corner_radius(CARD_RADIUS)
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(92.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(glyph).size(18.0).color(pal.text2));
+                // The icon sits on a small disc in the tile's status colour.
+                let (disc, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                let tone = if level == Level::Neutral { pal.text2 } else { level.color() };
+                ui.painter()
+                    .circle_filled(disc.center(), 14.0, tone.gamma_multiply(if pal.dark { 0.18 } else { 0.12 }));
+                ui.painter()
+                    .text(disc.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0), tone);
+                ui.add_space(4.0);
                 ui.label(RichText::new(label).color(pal.text2));
             });
+            ui.add_space(2.0);
             ui.label(
-                RichText::new(value).font(theme::semibold(22.0)).color(
+                RichText::new(value).font(theme::semibold(24.0)).color(
                     level
                         .color()
                         .lerp_to_gamma(pal.text, if level == Level::Neutral { 1.0 } else { 0.0 }),
@@ -274,19 +397,36 @@ pub fn stat_tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &st
         })
         .response
         .interact(Sense::click());
+    remember_hover(ui, id, &response);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// How hovered a widget drawn last frame was, eased: 0 to 1. Frames are
+/// drawn before their response exists, so the state is carried over.
+fn hover_amount(ui: &Ui, id: egui::Id) -> f32 {
+    let was = ui.ctx().data(|d| d.get_temp::<bool>(id.with("hovered"))).unwrap_or(false);
+    motion::toggle(ui.ctx(), id.with("hover"), was, motion::FAST)
+}
+
+fn remember_hover(ui: &Ui, id: egui::Id, response: &Response) {
+    let now = response.hovered();
+    ui.ctx().data_mut(|d| d.insert_temp(id.with("hovered"), now));
 }
 
 /// The dashboard's ring, filled to `score` out of 100.
 pub fn score_ring(ui: &mut Ui, score: u8, grade: &str, color: Color32) {
     let pal = p();
     let size = 148.0;
+    let id = ui.next_auto_id();
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let painter = ui.painter_at(rect);
     let center = rect.center();
     let radius = size / 2.0 - 10.0;
     painter.circle_stroke(center, radius, Stroke::new(9.0, pal.subtle_strong));
-    let fraction = f32::from(score) / 100.0;
+    // The ring fills and the number counts up together.
+    let t = motion::intro(ui.ctx(), id, motion::SLOW * 1.4);
+    let fraction = f32::from(score) / 100.0 * t;
+    let score = (f32::from(score) * t).round() as u8;
     if score > 0 {
         let steps = (fraction * 96.0).ceil().max(2.0) as usize;
         let points: Vec<egui::Pos2> = (0..=steps)
@@ -295,6 +435,11 @@ pub fn score_ring(ui: &mut Ui, score: u8, grade: &str, color: Color32) {
                 center + radius * Vec2::new(a.cos(), a.sin())
             })
             .collect();
+        // Round ends, as Fluent's progress ring draws them.
+        if let (Some(a), Some(b)) = (points.first().copied(), points.last().copied()) {
+            painter.circle_filled(a, 4.5, color);
+            painter.circle_filled(b, 4.5, color);
+        }
         painter.add(egui::Shape::line(points, Stroke::new(9.0, color)));
     }
     painter.text(
@@ -350,7 +495,22 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
     }
     let painter = ui.painter_at(rect.expand(1.0));
     let hovered = enabled && response.hovered();
-    if *checked {
+    let t = motion::toggle(ui.ctx(), response.id.with("check"), *checked, motion::FAST);
+    if t > 0.0 && t < 1.0 {
+        // Mid-change: the fill grows from the centre.
+        let fill = if enabled { pal.accent_fill } else { pal.text3 };
+        painter.rect_stroke(
+            rect.shrink(0.5),
+            CornerRadius::same(CONTROL_RADIUS),
+            Stroke::new(1.0, pal.text2),
+            egui::StrokeKind::Inside,
+        );
+        painter.rect_filled(
+            Rect::from_center_size(rect.center(), rect.size() * t),
+            CornerRadius::same(CONTROL_RADIUS),
+            fill,
+        );
+    } else if *checked {
         let fill = if enabled { pal.accent_fill } else { pal.text3 };
         painter.rect_filled(
             rect,
@@ -374,6 +534,8 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
             egui::StrokeKind::Inside,
         );
     }
+    focus_ring(ui, &response, rect);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *checked, ""));
     response.on_hover_cursor(if enabled {
         egui::CursorIcon::PointingHand
     } else {
@@ -391,32 +553,35 @@ pub fn switch(ui: &mut Ui, on: bool, partly: bool, enabled: bool) -> Response {
     let radius = CornerRadius::same(10);
     let filled = on || partly;
     let hovered = enabled && response.hovered();
-    if filled {
-        let fill = if enabled { pal.accent_fill } else { pal.text3 };
-        painter.rect_filled(rect, radius, if hovered { fill.gamma_multiply(0.9) } else { fill });
-    } else {
-        painter.rect_stroke(
-            rect.shrink(0.5),
-            radius,
-            Stroke::new(1.0, if enabled { pal.text2 } else { pal.text3 }),
-            egui::StrokeKind::Inside,
-        );
-    }
-    let x = if partly {
-        rect.center().x
+    // The knob slides and the track fills in step with it.
+    let fill_t = motion::toggle(ui.ctx(), response.id.with("fill"), filled, motion::NORMAL);
+    let target = if partly {
+        0.5
     } else if on {
-        rect.right() - 10.0
+        1.0
     } else {
-        rect.left() + 10.0
+        0.0
     };
-    let knob = if filled {
-        pal.on_accent
-    } else if enabled {
-        pal.text2
-    } else {
-        pal.text3
-    };
-    painter.circle_filled(egui::pos2(x, rect.center().y), if hovered { 6.0 } else { 5.0 }, knob);
+    let pos = motion::follow(ui.ctx(), response.id.with("knob"), target, motion::NORMAL);
+    let grow = motion::toggle(ui.ctx(), response.id.with("grow"), hovered, motion::FAST);
+    let outline = Stroke::new(1.0, if enabled { pal.text2 } else { pal.text3 });
+    painter.rect_stroke(
+        rect.shrink(0.5),
+        radius,
+        Stroke::new(1.0, outline.color.gamma_multiply(1.0 - fill_t)),
+        egui::StrokeKind::Inside,
+    );
+    if fill_t > 0.0 {
+        let fill = if enabled { pal.accent_fill } else { pal.text3 };
+        let fill = if hovered { fill.gamma_multiply(0.9) } else { fill };
+        painter.rect_filled(rect, radius, fill.gamma_multiply(fill_t));
+    }
+    let x = rect.left() + 10.0 + pos * (rect.width() - 20.0);
+    let knob = (if enabled { pal.text2 } else { pal.text3 }).lerp_to_gamma(pal.on_accent, fill_t);
+    painter.circle_filled(egui::pos2(x, rect.center().y), 5.0 + grow, knob);
+    focus_ring(ui, &response, rect);
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::Role::Switch, enabled, on, if partly { "Switch, partly on" } else { "Switch" }));
     response.on_hover_cursor(if enabled {
         egui::CursorIcon::PointingHand
     } else {
@@ -425,19 +590,18 @@ pub fn switch(ui: &mut Ui, on: bool, partly: bool, enabled: bool) -> Response {
 }
 
 /// A row of tabs with the accent underline under the selected one.
+/// The underline slides to the tab you pick, stretching as it goes.
 pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str)]) {
     let pal = p();
+    let id = ui.next_auto_id();
+    let mut under = None;
     ui.horizontal(|ui| {
         for (value, label) in items {
             let selected = *current == *value;
             let text = RichText::new(*label).size(15.0).color(if selected { pal.text } else { pal.text2 });
             let r = ui.add(egui::Label::new(if selected { text.font(theme::semibold(15.0)) } else { text }).sense(Sense::click()));
             if selected {
-                let y = r.rect.bottom() + 4.0;
-                ui.painter().line_segment(
-                    [egui::pos2(r.rect.center().x - 8.0, y), egui::pos2(r.rect.center().x + 8.0, y)],
-                    Stroke::new(3.0, pal.accent),
-                );
+                under = Some(r.rect);
             }
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 *current = *value;
@@ -445,5 +609,43 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str
             ui.add_space(20.0);
         }
     });
+    if let Some(r) = under {
+        let x = motion::follow(ui.ctx(), id.with("x"), r.center().x, motion::NORMAL);
+        let travel = (x - r.center().x).abs();
+        let half = 8.0 + (travel * 0.25).min(24.0);
+        let y = r.bottom() + 4.0;
+        ui.painter()
+            .line_segment([egui::pos2(x - half, y), egui::pos2(x + half, y)], Stroke::new(3.0, pal.accent));
+    }
     ui.add_space(14.0);
+}
+
+/// A card that is still loading: a spinner, a line of text, and soft
+/// placeholder bars with a shimmer passing over them.
+pub fn loading_card(ui: &mut Ui, text: &str) {
+    card(ui, |ui| {
+        working(ui, text);
+        ui.add_space(10.0);
+        let pal = p();
+        let time = ui.input(|i| i.time) as f32;
+        for (i, width) in [0.92f32, 0.74, 0.55].into_iter().enumerate() {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width() * width, 10.0), Sense::hover());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, CornerRadius::same(5), pal.subtle_strong);
+            if motion::enabled() {
+                // A soft band of light, moving left to right every 1.4 s.
+                let phase = ((time / 1.4) + i as f32 * 0.12).fract();
+                let cx = rect.left() - 80.0 + phase * (rect.width() + 160.0);
+                for step in 0..8 {
+                    let w = 10.0;
+                    let x = cx - 40.0 + step as f32 * w;
+                    let strength = 1.0 - ((step as f32 - 3.5).abs() / 4.0);
+                    let band = Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(x + w, rect.bottom()));
+                    painter.rect_filled(band.intersect(rect), CornerRadius::ZERO, pal.text.gamma_multiply(0.05 * strength));
+                }
+                ui.ctx().request_repaint();
+            }
+            ui.add_space(8.0);
+        }
+    });
 }

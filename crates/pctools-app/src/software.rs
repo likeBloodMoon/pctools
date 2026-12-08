@@ -265,7 +265,7 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
     }
     let busy = s.status.is_running() || s.windows.busy();
     if let Some(secs) = s.status.elapsed_secs() {
-        ui::card(ui, |ui| ui::working(ui, &format!("Asking Windows Update… {secs:.0} s")));
+        ui::loading_card(ui, &format!("Asking Windows Update… {secs:.0} s"));
         return;
     }
     let status = match s.status.done() {
@@ -286,7 +286,12 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
         s.pick_updates = status.pending.iter().filter(|u| !u.optional).map(|u| u.id.clone()).collect();
     }
 
-    ui::card(ui, |ui| {
+    let tint = if status.pending.iter().any(|u| !u.optional) {
+        pal.caution
+    } else {
+        pal.good
+    };
+    ui::hero_card(ui, tint, |ui| {
         ui.horizontal(|ui| {
             let (glyph, color) = if status.pending.iter().any(|u| !u.optional) {
                 (icon::ARROW_CIRCLE_DOWN, pal.caution)
@@ -396,7 +401,7 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
     }
     let busy = s.upgrades.is_running() || s.winget.busy();
     if let Some(secs) = s.upgrades.elapsed_secs() {
-        ui::card(ui, |ui| ui::working(ui, &format!("Asking winget… {secs:.0} s")));
+        ui::loading_card(ui, &format!("Asking winget… {secs:.0} s"));
         return;
     }
     let list = match s.upgrades.done() {
@@ -527,7 +532,7 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
             return;
         }
         None => {
-            ui::card(ui, |ui| ui::working(ui, "Reading installed apps…"));
+            ui::loading_card(ui, "Reading installed apps…");
             return;
         }
     };

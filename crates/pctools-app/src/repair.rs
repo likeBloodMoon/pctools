@@ -232,7 +232,7 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
 
     // ------------------------------------------------- one-click repair
     ui::section(ui, "Fix Windows");
-    ui::card(ui, |ui| {
+    ui::hero_card(ui, pal.accent, |ui| {
         if let Some(secs) = r.job.elapsed_secs() {
             let permille = r.ctx.progress.permille.load(Ordering::Relaxed);
             let step = r.ctx.progress.step();

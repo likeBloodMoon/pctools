@@ -71,11 +71,11 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
     match d.tab {
         Tab::Crashes => match d.crashes.done() {
             Some(r) => crashes_tab(ui, r),
-            None => ui::card(ui, |ui| ui::working(ui, "Reading the event logs and crash dumps…")),
+            None => ui::loading_card(ui, "Reading the event logs and crash dumps…"),
         },
         Tab::Boot => match d.boot.done() {
             Some(r) => boot_tab(ui, r),
-            None => ui::card(ui, |ui| ui::working(ui, "Reading Windows' boot measurements…")),
+            None => ui::loading_card(ui, "Reading Windows' boot measurements…"),
         },
     }
     ui.add_space(12.0);
@@ -246,7 +246,7 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
 
 fn boot_tab(ui: &mut Ui, r: &BootReport) {
     let pal = p();
-    ui::card(ui, |ui| {
+    ui::hero_card(ui, pal.accent, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(icon::ROCKET_LAUNCH).size(26.0).color(pal.accent_text));
             ui.vertical(|ui| {
@@ -281,7 +281,11 @@ fn boot_tab(ui: &mut Ui, r: &BootReport) {
             let post: Vec<Bar> = boots
                 .iter()
                 .enumerate()
-                .map(|(i, b)| Bar::new(i as f64, b.post_boot_ms as f64 / 1000.0).width(0.55).fill(pal.caution.gamma_multiply(0.8)))
+                .map(|(i, b)| {
+                    Bar::new(i as f64, b.post_boot_ms as f64 / 1000.0)
+                        .width(0.55)
+                        .fill(pal.caution.gamma_multiply(0.8))
+                })
                 .collect();
             let post_chart = BarChart::new("Until usable", post).color(pal.caution).stack_on(&[&main_chart]);
             Plot::new("boots")

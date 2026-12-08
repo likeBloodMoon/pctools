@@ -30,7 +30,7 @@ fn yes_no(value: Option<bool>) -> String {
 /// Shows a spinner while the health report runs, or the report.
 fn with_report(app: &mut PcToolsApp, ui: &mut Ui, show: impl FnOnce(&mut PcToolsApp, &mut Ui, &HealthReport)) {
     if let Some(secs) = app.health.elapsed_secs() {
-        ui::card(ui, |ui| ui::working(ui, &format!("Checking this PC… {secs:.0} s")));
+        ui::loading_card(ui, &format!("Checking this PC… {secs:.0} s"));
         return;
     }
     // Take the report out so `show` can borrow the app mutably.
@@ -103,7 +103,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
         let pal = p();
 
         // Hero: the score, what it means, the two things to do next.
-        ui::card(ui, |ui| {
+        ui::hero_card(ui, widgets::score_color(report.score), |ui| {
             ui.horizontal(|ui| {
                 ui::score_ring(ui, report.score, report.grade.label(), widgets::score_color(report.score));
                 ui.add_space(24.0);

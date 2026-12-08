@@ -163,6 +163,8 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) -> Palette {
             color: Color32::from_black_alpha(if dark { 80 } else { 30 }),
         };
         v.faint_bg_color = pal.subtle;
+        // egui's own transitions (menus, collapsing parts, scrolling).
+        style.animation_time = if crate::motion::enabled() { 0.18 } else { 0.0 };
         v.extreme_bg_color = if dark {
             Color32::from_rgb(0x1C, 0x1C, 0x1C)
         } else {

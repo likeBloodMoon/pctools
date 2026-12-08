@@ -126,6 +126,8 @@ pub struct ScanState {
 
 pub struct PcToolsApp {
     pub page: Page,
+    /// The page the entrance animation last played for.
+    entered: Option<Page>,
     pub theme: ThemeChoice,
     pub is_admin: bool,
     pub logger: Arc<Logger>,
@@ -167,6 +169,7 @@ impl PcToolsApp {
 
         let mut app = Self {
             page: options.page,
+            entered: None,
             theme: options.theme,
             is_admin,
             logger,
@@ -247,6 +250,7 @@ impl PcToolsApp {
         });
         ui.add_space(14.0);
 
+        let mut selected = None;
         for page in Page::ALL {
             if page == Page::History {
                 ui.add_space(4.0);
@@ -255,9 +259,20 @@ impl PcToolsApp {
                     .hline(rect.x_range().shrink(8.0), rect.center().y, egui::Stroke::new(1.0, pal.divider));
                 ui.add_space(4.0);
             }
-            if ui::nav_item(ui, page.icon(), page.title(), self.page == page).clicked() {
+            let r = ui::nav_item(ui, page.icon(), page.title(), self.page == page);
+            if self.page == page {
+                selected = Some(r.rect);
+            }
+            if r.clicked() {
                 self.page = page;
             }
+        }
+        // The accent pill slides to the selected page, stretching on the way.
+        if let Some(rect) = selected {
+            let y = crate::motion::follow(ui.ctx(), egui::Id::unique("nav-pill"), rect.center().y, crate::motion::NORMAL);
+            let stretch = ((y - rect.center().y).abs() * 0.35).min(22.0);
+            let pill = egui::Rect::from_center_size(egui::pos2(rect.left() + 1.5, y), egui::vec2(3.0, 16.0 + stretch));
+            ui.painter().rect_filled(pill, egui::CornerRadius::same(2), pal.accent_text);
         }
 
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -380,52 +395,64 @@ impl eframe::App for PcToolsApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(pal.base))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    // A readable column, as Windows Settings uses.
-                    let width = ui.available_width().min(1080.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(28.0);
-                        ui.vertical(|ui| {
-                            ui.set_width(width - 56.0);
-                            ui.add_space(24.0);
-                            match self.page {
-                                Page::Dashboard => pages::dashboard(self, ui),
-                                Page::Storage => pages::storage(self, ui),
-                                Page::Health => pages::health(self, ui),
-                                Page::Diagnose => crate::diagnose::page(&mut self.diagnose, ui, self.is_admin),
-                                Page::History => {
-                                    let logger = Arc::clone(&self.logger);
-                                    crate::history::page(&mut self.history, ui, self.is_admin, &logger);
-                                }
-                                Page::Log => pages::log(self, ui),
-                                Page::Maintenance => {
-                                    let logger = Arc::clone(&self.logger);
-                                    if crate::maintenance::page(&mut self.maintenance, ui, self.is_admin, &logger) {
-                                        // Disk space changed; refresh the numbers everywhere.
-                                        self.refresh_health(ui.ctx());
+                // Each page enters with a short fade and rise, and keeps its
+                // own scroll position.
+                if self.entered != Some(self.page) {
+                    self.entered = Some(self.page);
+                    crate::motion::new_page_visit(ui.ctx());
+                }
+                let enter = crate::motion::intro(ui.ctx(), egui::Id::unique("page-enter"), crate::motion::NORMAL);
+                egui::ScrollArea::vertical()
+                    .id_salt(self.page.title())
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.multiply_opacity(enter);
+                        // A readable column, as Windows Settings uses.
+                        let width = ui.available_width().min(1080.0);
+                        ui.horizontal(|ui| {
+                            ui.add_space(28.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(width - 56.0);
+                                ui.add_space(24.0 + 14.0 * (1.0 - enter));
+                                ui::set_page_glyph(ui.ctx(), self.page.icon());
+                                match self.page {
+                                    Page::Dashboard => pages::dashboard(self, ui),
+                                    Page::Storage => pages::storage(self, ui),
+                                    Page::Health => pages::health(self, ui),
+                                    Page::Diagnose => crate::diagnose::page(&mut self.diagnose, ui, self.is_admin),
+                                    Page::History => {
+                                        let logger = Arc::clone(&self.logger);
+                                        crate::history::page(&mut self.history, ui, self.is_admin, &logger);
+                                    }
+                                    Page::Log => pages::log(self, ui),
+                                    Page::Maintenance => {
+                                        let logger = Arc::clone(&self.logger);
+                                        if crate::maintenance::page(&mut self.maintenance, ui, self.is_admin, &logger) {
+                                            // Disk space changed; refresh the numbers everywhere.
+                                            self.refresh_health(ui.ctx());
+                                        }
+                                    }
+                                    Page::Network => {
+                                        let logger = Arc::clone(&self.logger);
+                                        crate::network::page(&mut self.network, ui, self.is_admin, &logger);
+                                    }
+                                    Page::Tweaks => {
+                                        let logger = Arc::clone(&self.logger);
+                                        crate::tweaks::page(&mut self.tweaks, ui, self.is_admin, &logger);
+                                    }
+                                    Page::Repair => {
+                                        let logger = Arc::clone(&self.logger);
+                                        crate::repair::page(&mut self.repair, ui, self.is_admin, &logger);
+                                    }
+                                    Page::Software => {
+                                        let logger = Arc::clone(&self.logger);
+                                        crate::software::page(&mut self.software, ui, self.is_admin, &logger);
                                     }
                                 }
-                                Page::Network => {
-                                    let logger = Arc::clone(&self.logger);
-                                    crate::network::page(&mut self.network, ui, self.is_admin, &logger);
-                                }
-                                Page::Tweaks => {
-                                    let logger = Arc::clone(&self.logger);
-                                    crate::tweaks::page(&mut self.tweaks, ui, self.is_admin, &logger);
-                                }
-                                Page::Repair => {
-                                    let logger = Arc::clone(&self.logger);
-                                    crate::repair::page(&mut self.repair, ui, self.is_admin, &logger);
-                                }
-                                Page::Software => {
-                                    let logger = Arc::clone(&self.logger);
-                                    crate::software::page(&mut self.software, ui, self.is_admin, &logger);
-                                }
-                            }
-                            ui.add_space(32.0);
+                                ui.add_space(32.0);
+                            });
                         });
                     });
-                });
             });
     }
 }

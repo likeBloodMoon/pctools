@@ -40,6 +40,30 @@ pub fn fonts_dir() -> Option<std::path::PathBuf> {
     std::env::var_os("SystemRoot").map(|r| std::path::PathBuf::from(r).join("Fonts"))
 }
 
+/// Windows' "Animation effects" switch (Settings, Accessibility, Visual
+/// effects). Off means the app shouldn't animate either.
+#[cfg(windows)]
+pub fn animations_enabled() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    use windows::core::BOOL;
+    let mut on = BOOL(1);
+    // SAFETY: SPI_GETCLIENTAREAANIMATION writes one BOOL to the pointer.
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&mut on as *mut BOOL).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    ok.is_err() || on.as_bool()
+}
+
+#[cfg(not(windows))]
+pub fn animations_enabled() -> bool {
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

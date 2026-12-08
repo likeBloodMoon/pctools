@@ -10,6 +10,7 @@ mod diagnose;
 mod history;
 mod job;
 mod maintenance;
+mod motion;
 mod network;
 mod pages;
 mod repair;
