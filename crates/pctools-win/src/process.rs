@@ -30,6 +30,33 @@ pub fn windows_tool(name: &str) -> PathBuf {
 
 /// Runs a Windows tool with no window and no input, waiting at most `timeout`.
 pub fn run_hidden(program: &str, args: &[&str], timeout: Duration) -> Result<ProcessOutput, String> {
+    run_streaming(program, args, timeout, &mut |_| {}, &|| false)
+}
+
+/// Console text as Windows tools write it: UTF-8 (or ASCII) from most, but
+/// UTF-16 from SFC and a few others when their output is redirected.
+pub fn decode(bytes: &[u8]) -> String {
+    let odd_zeros = bytes.iter().skip(1).step_by(2).filter(|b| **b == 0).count();
+    if bytes.len() >= 4 && odd_zeros * 3 > bytes.len() / 2 {
+        let wide: Vec<u16> = bytes
+            .chunks(2)
+            .map(|c| u16::from_le_bytes([c[0], *c.get(1).unwrap_or(&0)]))
+            .collect();
+        String::from_utf16_lossy(&wide).replace('\u{feff}', "")
+    } else {
+        String::from_utf8_lossy(bytes).replace('\0', "")
+    }
+}
+
+/// Like [`run_hidden`], but hands the output so far to `on_output` as it
+/// arrives (for progress bars) and stops the tool when `cancelled` says so.
+pub fn run_streaming(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+    on_output: &mut dyn FnMut(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<ProcessOutput, String> {
     let mut command = Command::new(windows_tool(program));
     command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(windows)]
@@ -41,30 +68,70 @@ pub fn run_hidden(program: &str, args: &[&str], timeout: Duration) -> Result<Pro
     let mut child = command.spawn().map_err(|e| format!("could not start {program}: {e}"))?;
 
     // Read stdout on a thread so a chatty tool cannot fill the pipe and stall.
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
     let mut stdout = child.stdout.take();
     let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(out) = stdout.as_mut() {
-            let _ = out.read_to_end(&mut bytes);
+        let mut buf = [0u8; 4096];
+        while let Some(out) = stdout.as_mut() {
+            match out.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let _ = tx.send(buf[..n].to_vec());
+                }
+            }
         }
-        String::from_utf8_lossy(&bytes).into_owned()
     });
 
     let started = Instant::now();
+    let mut bytes = Vec::new();
     let (code, timed_out) = loop {
+        let mut fresh = false;
+        while let Ok(chunk) = rx.try_recv() {
+            bytes.extend_from_slice(&chunk);
+            fresh = true;
+        }
+        if fresh {
+            on_output(&decode(&bytes));
+        }
         match child.try_wait() {
             Ok(Some(status)) => break (status.code(), false),
-            Ok(None) if started.elapsed() > timeout => {
+            Ok(None) if started.elapsed() > timeout || cancelled() => {
                 let _ = child.kill();
                 let _ = child.wait();
-                break (None, true);
+                break (None, started.elapsed() > timeout);
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
             Err(e) => return Err(format!("{program}: {e}")),
         }
     };
-    let stdout = reader.join().unwrap_or_default();
+    // Take what is still in the pipe, but don't wait on it for long: a
+    // child the tool started (DismHost) can hold the pipe open after a kill.
+    let drain_until = Instant::now() + Duration::from_secs(if code.is_some() { 2 } else { 0 });
+    while let Ok(chunk) = rx.recv_timeout(drain_until.saturating_duration_since(Instant::now())) {
+        bytes.extend_from_slice(&chunk);
+    }
+    drop(reader);
+    let stdout = decode(&bytes);
+    on_output(&stdout);
     Ok(ProcessOutput { code, stdout, timed_out })
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::decode;
+
+    #[test]
+    fn utf16_and_utf8_console_output() {
+        let text = "Verification 45% complete.\r\n";
+        let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert_eq!(decode(&wide), text);
+        let mut bom = vec![0xFF, 0xFE];
+        bom.extend(&wide);
+        assert_eq!(decode(&bom), text);
+        assert_eq!(decode(text.as_bytes()), text);
+        assert_eq!(decode("Größe 5%".as_bytes()), "Größe 5%");
+        assert_eq!(decode(b""), "");
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -84,6 +151,24 @@ mod tests {
         let started = Instant::now();
         let out = run_hidden("sleep", &["10"], Duration::from_millis(300)).unwrap();
         assert!(out.timed_out && out.code.is_none());
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn streams_and_cancels() {
+        let mut seen = String::new();
+        let started = Instant::now();
+        let stop = || started.elapsed() > Duration::from_millis(600);
+        let out = run_streaming(
+            "sh",
+            &["-c", "echo one; sleep 0.2; echo two; sleep 5"],
+            Duration::from_secs(10),
+            &mut |t| seen = t.into(),
+            &stop,
+        )
+        .unwrap();
+        assert!(seen.contains("one") && seen.contains("two"), "{seen:?}");
+        assert!(out.code.is_none() && !out.timed_out, "stopped, not timed out");
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 

@@ -638,3 +638,11 @@ mod tests {
         assert!(quiet.verdict.starts_with("1 disk or filesystem error"));
     }
 }
+
+/// A System Restore point.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RestorePoint {
+    pub sequence: u32,
+    pub description: String,
+    pub created: Option<DateTime<Local>>,
+}

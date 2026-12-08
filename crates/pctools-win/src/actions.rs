@@ -769,7 +769,7 @@ mod tests {
 
     #[test]
     fn every_profile_resolves_and_contains_no_by_name_only_action() {
-        let reg = registry();
+        let reg = crate::all_actions();
         for profile in PROFILES {
             let chosen = select(&reg, profile.actions, true).unwrap_or_else(|e| panic!("{}: {e}", profile.name));
             assert_eq!(chosen.len(), profile.actions.len());

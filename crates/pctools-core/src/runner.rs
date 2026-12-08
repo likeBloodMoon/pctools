@@ -44,6 +44,11 @@ pub const PROFILES: &[Profile] = &[
             "windows-logs",
         ],
     },
+    Profile {
+        name: "Repair",
+        description: "Windows' own repair, in the right order: a restore point, DISM, then SFC, then a disk check. 20 to 45 minutes.",
+        actions: &["system-image-repair", "system-files-repair", "disk-check"],
+    },
 ];
 
 pub fn profile(name: &str) -> Option<&'static Profile> {

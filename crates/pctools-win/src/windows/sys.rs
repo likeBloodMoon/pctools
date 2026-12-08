@@ -268,3 +268,13 @@ pub fn start_service(name: &str) -> Result<(), String> {
     // SAFETY: valid handle; no arguments.
     unsafe { StartServiceW(service.0, None) }.map_err(|e| format!("{name}: {e}"))
 }
+
+// ----------------------------------------------------- restore points ---
+
+pub fn restore_points() -> Result<Vec<pctools_core::model::RestorePoint>, String> {
+    super::restore::restore_points().map_err(|e| format!("{e:#}"))
+}
+
+pub fn create_restore_point(description: &str) -> Result<pctools_core::model::RestorePoint, String> {
+    super::restore::create_restore_point(description).map_err(|e| format!("{e:#}"))
+}

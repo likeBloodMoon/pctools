@@ -24,6 +24,24 @@ pub struct ScanProgress {
     pub files: AtomicU64,
     pub bytes: AtomicU64,
     pub cancel: AtomicBool,
+    /// Percent done in tenths (0 to 1000) for tools that report it, such
+    /// as DISM and SFC.
+    pub permille: std::sync::atomic::AtomicU32,
+    /// What is running now, for the progress line.
+    pub step: std::sync::Mutex<String>,
+}
+
+impl ScanProgress {
+    pub fn set_step(&self, step: &str) {
+        if let Ok(mut s) = self.step.lock() {
+            *s = step.to_string();
+        }
+        self.permille.store(0, Ordering::Relaxed);
+    }
+
+    pub fn step(&self) -> String {
+        self.step.lock().map(|s| s.clone()).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

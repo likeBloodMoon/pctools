@@ -343,12 +343,14 @@ pub fn clean(run: &CleanRun) -> String {
             let _ = writeln!(out, "            restart Windows to finish this");
         }
     }
-    let _ = writeln!(
-        out,
-        "\n{} {}",
-        if preview { "Would free" } else { "Freed" },
-        format_bytes(run.total_bytes)
-    );
+    if run.results.iter().any(|r| r.changes.iter().any(|c| c.bytes.is_some())) {
+        let _ = writeln!(
+            out,
+            "\n{} {}",
+            if preview { "Would free" } else { "Freed" },
+            format_bytes(run.total_bytes)
+        );
+    }
     out
 }
 
@@ -463,6 +465,18 @@ pub fn wifi(s: &pctools_core::net::wifi::WifiStatus, a: &pctools_core::net::wifi
     let _ = writeln!(out, "{} networks heard.", s.networks.len());
     for t in &a.tips {
         let _ = writeln!(out, "- {t}");
+    }
+    out
+}
+
+pub fn restore_points(points: &[pctools_core::model::RestorePoint]) -> String {
+    if points.is_empty() {
+        return "No restore points.\n".into();
+    }
+    let mut out = String::new();
+    for p in points {
+        let when = p.created.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        let _ = writeln!(out, "{:>5}  {:<16}  {}", p.sequence, when, p.description);
     }
     out
 }

@@ -98,6 +98,12 @@ pub(crate) mod sys {
     pub fn service_state(_name: &str) -> Option<(pctools_core::services::StartType, bool)> {
         None
     }
+    pub fn restore_points() -> Result<Vec<pctools_core::model::RestorePoint>, String> {
+        Err("System Restore is only on Windows".into())
+    }
+    pub fn create_restore_point(_description: &str) -> Result<pctools_core::model::RestorePoint, String> {
+        Err("System Restore is only on Windows".into())
+    }
     pub fn set_service_start(_name: &str, _start: pctools_core::services::StartType) -> Result<(), String> {
         Err("only available on Windows".into())
     }

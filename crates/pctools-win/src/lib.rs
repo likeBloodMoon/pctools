@@ -10,6 +10,7 @@ pub mod codes;
 pub mod dism;
 pub mod netsettings;
 pub mod process;
+pub mod repair;
 pub mod servicectl;
 
 #[cfg(windows)]
@@ -25,6 +26,13 @@ mod stub;
 pub use crate::stub::{
     WinRegistry, WindowsNet, WindowsProbe, dns_config, is_elevated, relaunch_as_admin, set_startup_enabled, wifi_status,
 };
+
+/// Every action PC Tools can run by id: cleanup first, then repairs.
+pub fn all_actions() -> Vec<Box<dyn pctools_core::action::Action>> {
+    let mut all = actions::registry();
+    all.extend(repair::registry());
+    all
+}
 
 #[cfg(windows)]
 pub(crate) use crate::windows::sys;

@@ -39,7 +39,7 @@ struct Cli {
     #[arg(long, short, global = true)]
     quiet: bool,
 
-    /// Run a profile: Health (read-only), Quick or Storage.
+    /// Run a profile: Health (read-only), Quick, Storage or Repair.
     #[arg(long, value_name = "NAME")]
     profile: Option<String>,
 
@@ -55,6 +55,11 @@ struct Cli {
     /// upgrade leftovers, network reset). Without it they only preview.
     #[arg(long, global = true)]
     yes: bool,
+
+    /// Let repairs run when no restore point can be made (System
+    /// Protection off). Without it they stop and change nothing.
+    #[arg(long, global = true)]
+    no_restore_point: bool,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -111,6 +116,18 @@ enum Command {
         /// List every cleanup action and exit.
         #[arg(long)]
         list: bool,
+    },
+    /// DISM, SFC, CHKDSK and common fixes. A restore point is made first.
+    Repair {
+        /// Repairs to run, by id (see --list). `--profile Repair` runs
+        /// DISM, then SFC, then a disk check.
+        ids: Vec<String>,
+        /// List every repair and exit.
+        #[arg(long)]
+        list: bool,
+        /// List the System Restore points and exit.
+        #[arg(long)]
+        points: bool,
     },
     /// Network diagnosis, speed test, DNS and settings.
     Net {
@@ -302,11 +319,32 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
         }
         Command::Clean { ids, list } => {
             if *list {
-                emit(cli, &action_list(), |l: &Vec<_>| text::action_list(l))?;
+                let list: Vec<ActionInfo> = action_list()
+                    .into_iter()
+                    .filter(|a| !pctools_win::repair::is_repair(a.id))
+                    .collect();
+                emit(cli, &list, |l: &Vec<_>| text::action_list(l))?;
                 return Ok(exit::SUCCESS);
             }
             if ids.is_empty() {
                 anyhow::bail!("name at least one action (see 'pctools-cli clean --list'), or use --profile Quick");
+            }
+            let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            clean(cli, logger, &ids, false)
+        }
+        Command::Repair { list: true, .. } => {
+            let list: Vec<ActionInfo> = action_list().into_iter().filter(|a| pctools_win::repair::is_repair(a.id)).collect();
+            emit(cli, &list, |l: &Vec<_>| text::action_list(l))?;
+            Ok(exit::SUCCESS)
+        }
+        Command::Repair { points: true, .. } => {
+            let points = pctools_win::repair::restore_points().map_err(anyhow::Error::msg)?;
+            emit(cli, &points, |p: &Vec<_>| text::restore_points(p))?;
+            Ok(exit::SUCCESS)
+        }
+        Command::Repair { ids, .. } => {
+            if ids.is_empty() {
+                anyhow::bail!("name at least one repair (see 'pctools-cli repair --list'), or use --profile Repair");
             }
             let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
             clean(cli, logger, &ids, false)
@@ -516,7 +554,7 @@ pub struct ActionInfo {
 }
 
 fn action_list() -> Vec<ActionInfo> {
-    pctools_win::actions::registry()
+    pctools_win::all_actions()
         .iter()
         .map(|a| ActionInfo {
             id: a.id(),
@@ -542,7 +580,7 @@ pub struct CleanRun {
 }
 
 fn clean(cli: &Cli, logger: &Logger, ids: &[&str], from_profile: bool) -> Result<i32> {
-    let registry = pctools_win::actions::registry();
+    let registry = pctools_win::all_actions();
     let chosen = runner::select(&registry, ids, from_profile)?;
     run_actions(cli, logger, chosen)
 }
@@ -556,12 +594,21 @@ fn run_actions(cli: &Cli, logger: &Logger, chosen: Vec<&dyn pctools_core::action
         );
     }
     let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
-    let ctx = ActionContext::new(pctools_win::is_elevated());
+    let mut ctx = ActionContext::new(pctools_win::is_elevated());
+    ctx.allow_no_restore_point = cli.no_restore_point;
     let chatty = !cli.quiet && !cli.json;
-    let results = runner::run(&chosen, mode, &ctx, logger, |i, action| {
-        if chatty {
-            eprintln!("[{}/{}] {}…", i + 1, chosen.len(), action.title());
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let results = std::thread::scope(|s| {
+        if chatty && mode == Mode::Apply {
+            s.spawn(|| progress_lines(&ctx, &done));
         }
+        let results = runner::run(&chosen, mode, &ctx, logger, |i, action| {
+            if chatty {
+                eprintln!("[{}/{}] {}…", i + 1, chosen.len(), action.title());
+            }
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        results
     });
     let run = CleanRun {
         mode,
@@ -571,6 +618,20 @@ fn run_actions(cli: &Cli, logger: &Logger, chosen: Vec<&dyn pctools_core::action
     };
     emit(cli, &run, text::clean)?;
     Ok(exit::from_results(&run.results))
+}
+
+/// Prints DISM and SFC progress to stderr every few seconds while it moves.
+fn progress_lines(ctx: &ActionContext, done: &std::sync::atomic::AtomicBool) {
+    use std::sync::atomic::Ordering;
+    let mut last = (String::new(), u32::MAX);
+    while !done.load(Ordering::Relaxed) {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let now = (ctx.progress.step(), ctx.progress.permille.load(Ordering::Relaxed));
+        if now.1 > 0 && (now.0 != last.0 || now.1 / 50 != last.1 / 50) {
+            eprintln!("      {}: {:.1}%", now.0, now.1 as f32 / 10.0);
+            last = now;
+        }
+    }
 }
 
 #[derive(Serialize)]

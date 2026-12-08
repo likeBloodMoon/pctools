@@ -251,3 +251,20 @@ fn tweaks_and_services_by_id_only() {
             .any(|r| r["id"] == "telemetry")
     );
 }
+
+#[test]
+fn repair_list_and_preview_change_nothing() {
+    let out = cli().args(["repair", "--list", "--json"]).output().unwrap();
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 11);
+    let local = fake_local("repair");
+    let out = cli_in(&local)
+        .args(["--profile", "Repair", "--preview", "--json"])
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let results = json["results"].as_array().unwrap();
+    assert_eq!(results.len(), 3);
+    assert!(results.iter().all(|r| r["mode"] == "Preview"));
+    assert!(results[0]["detail"].as_str().unwrap().contains("restore point"));
+}

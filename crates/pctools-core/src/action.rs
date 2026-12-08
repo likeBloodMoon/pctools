@@ -25,6 +25,9 @@ pub enum Mode {
 pub enum Risk {
     /// Safe to include in a profile.
     Low,
+    /// Changes Windows itself (DISM, SFC, resets): a restore point is
+    /// created first, and the run stops if that fails.
+    Repair,
     /// Never part of a profile; must be chosen by name (Prefetch,
     /// Windows.old, a network reset).
     ByNameOnly,
@@ -67,6 +70,9 @@ pub struct ActionContext {
     /// Files and bytes handled so far, and the cancel flag. Shared with
     /// whoever is watching the run.
     pub progress: Arc<ScanProgress>,
+    /// Repairs go ahead without a restore point. Only ever set by an
+    /// explicit choice: a checkbox in the window, `--no-restore-point`.
+    pub allow_no_restore_point: bool,
 }
 
 impl ActionContext {
@@ -74,6 +80,7 @@ impl ActionContext {
         Self {
             is_admin,
             progress: Arc::new(ScanProgress::default()),
+            allow_no_restore_point: false,
         }
     }
 

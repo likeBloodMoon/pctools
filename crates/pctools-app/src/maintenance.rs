@@ -165,7 +165,12 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
 
     ui.horizontal(|ui| {
         ui.label(RichText::new("Start from a profile").color(pal.text2));
-        for profile in PROFILES {
+        // The Repair profile lives on the Repair page.
+        let registry = Arc::clone(&m.registry);
+        for profile in PROFILES
+            .iter()
+            .filter(|p| p.actions.iter().all(|id| registry.iter().any(|a| a.id() == *id)))
+        {
             if ui::button_enabled(ui, !running, "", profile.name)
                 .on_hover_text(profile.description)
                 .clicked()

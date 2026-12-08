@@ -9,6 +9,7 @@ mod events;
 mod hardware;
 mod net;
 mod registry;
+mod restore;
 mod security;
 mod startup;
 pub(crate) mod sys;
