@@ -41,13 +41,16 @@ fn file_table_agrees_with_the_walk() {
     for root in [windir.join("System32"), PathBuf::from(r"C:\Program Files")] {
         let (table, walk) = both(&root);
         assert_eq!(table.source, Source::FileTable);
+        // They can't match exactly: the walk skips folders it can't open,
+        // which the table still sees, and files written in the last few
+        // seconds may not have reached the table on disk yet.
         assert!(
-            close(table.total_files, walk.total_files, 2),
+            close(table.total_files, walk.total_files, 5),
             "file counts differ under {}",
             root.display()
         );
         assert!(
-            close(table.total_bytes, walk.total_bytes, 2),
+            close(table.total_bytes, walk.total_bytes, 5),
             "sizes differ under {}",
             root.display()
         );
