@@ -309,7 +309,7 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                         clicked = ui::switch(ui, *s == State::On, *s == State::Partly, !blocked && !t.job.is_running())
                             .on_disabled_hover_text("Windows Home ignores this policy.")
                             .clicked();
-                        ui.label(RichText::new(label).color(pal.text2));
+                        ui::fixed(ui, 48.0, egui::Align::Max, |ui| ui.label(RichText::new(label).color(pal.text2)));
                     }
                     Err(e) => {
                         ui.label(RichText::new(format!("Could not read: {e}")).small().color(pal.caution));

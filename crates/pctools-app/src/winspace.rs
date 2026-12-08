@@ -1,6 +1,6 @@
 //! "What Windows itself uses" on the Storage page.
 
-use eframe::egui::{RichText, Ui};
+use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 
 use pctools_core::format::format_bytes;
@@ -81,8 +81,8 @@ pub fn section(w: &mut WinSpace, ui: &mut Ui, is_admin: bool) -> Option<Wish> {
         let help: &'static str = pctools_core::help::topic(&i.kind.help_id()).map_or("", |t| t.id);
         ui::settings_row(ui, glyph, i.kind.title(), &text, |ui| {
             ui::help_button(ui, help);
-            ui::badge(ui, badge, color);
-            ui.add_space(8.0);
+            ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, badge, color));
+            ui.add_space(4.0);
             match i.bytes {
                 Some(b) => {
                     ui.label(RichText::new(format_bytes(b)).strong());

@@ -386,6 +386,21 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
     }
 }
 
+/// A slot of fixed width in a row, so what sits beside it lines up from
+/// row to row whatever is inside: a badge, a size, a percentage.
+pub fn fixed<R>(ui: &mut Ui, width: f32, align: Align, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let height = ui.spacing().interact_size.y;
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, height),
+        Layout::left_to_right(Align::Center).with_main_align(align),
+        |ui| {
+            ui.set_min_size(Vec2::new(width, height));
+            add(ui)
+        },
+    )
+    .inner
+}
+
 /// A small rounded label: "needs admin", "by name only", "v0.4".
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
     let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(11.0), color);

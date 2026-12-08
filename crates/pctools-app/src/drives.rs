@@ -96,7 +96,7 @@ pub fn rows(d: &mut Drives, ui: &mut Ui, report: &HealthReport, history: &[Sampl
             let row = ui::settings_row(ui, icon::HARD_DRIVE, &title(disk), &describe(disk, history), |ui| {
                 ui.label(RichText::new(if open { icon::CARET_UP } else { icon::CARET_DOWN }).color(p().text2));
                 let level = widgets::pressure_level(disk.pressure);
-                ui::badge(ui, disk.pressure.label(), level.color());
+                ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, disk.pressure.label(), level.color()));
                 let used = if disk.size > 0 { disk.used as f32 / disk.size as f32 } else { 0.0 };
                 ui::meter(ui, used, 180.0, widgets::pressure_color(disk.pressure));
             });

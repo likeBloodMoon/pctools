@@ -8,6 +8,7 @@
 - **Drive details**: on Storage, a drive's row opens downwards into what is under the letter: SSD or hard disk and on which bus, the model and serial number, disk and partition number, whether TRIM is on, the disk's health, wear, temperature and hours powered on, the file system and cluster size, the page and hibernation files, and when Windows last optimised it.
 - **TRIM and defragmenting**: each drive's details have a button that runs Windows' own optimiser on it, which TRIMs an SSD and defragments a hard disk, with live progress and the optimiser's output in the steps. USB sticks, network drives and FAT drives are left alone. It counts as a change to Windows, so it waits for any other.
 - **A step that can't say how far it is shows a sweeping bar** instead of an empty one. Windows Update gives no install percentage for many updates (the Malicious Software Removal Tool scans the PC while it "installs" and jumps from 0 to 100% at the end), and the step now says so, and why that update takes a while.
+- **Things on the right of a row line up**: badges ("Tight", "Critical", "Comfortable", "Leave alone"), sizes and On/Off labels sit in fixed-width slots, so meters and values no longer shift from row to row with the length of the text beside them.
 - **Checking for updates shows something at once**: while Microsoft's servers are asked, which Windows Update can take minutes over, the page shows what was waiting at Windows Update's last check.
 
 ## 0.8.0

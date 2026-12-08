@@ -257,7 +257,7 @@ fn drive_rows(ui: &mut Ui, report: &HealthReport, history: &[pctools_core::diskh
         ui.push_id(&disk.drive, |ui| {
             ui::settings_row(ui, icon::HARD_DRIVE, &title, &desc, |ui| {
                 let level = widgets::pressure_level(disk.pressure);
-                ui::badge(ui, disk.pressure.label(), level.color());
+                ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, disk.pressure.label(), level.color()));
                 let used = if disk.size > 0 { disk.used as f32 / disk.size as f32 } else { 0.0 };
                 ui::meter(ui, used, 180.0, widgets::pressure_color(disk.pressure));
             });
@@ -573,7 +573,9 @@ fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], tot
                         {
                             widgets::reveal_in_explorer(&entry.path);
                         }
-                        ui.label(RichText::new(format_bytes(entry.size)).color(pal.text2));
+                        ui::fixed(ui, 72.0, egui::Align::Max, |ui| {
+                            ui.label(RichText::new(format_bytes(entry.size)).color(pal.text2))
+                        });
                         let share = if total > 0 { entry.size as f32 / total as f32 } else { 0.0 };
                         ui::meter(ui, share, 50.0, pal.accent_fill);
                     });
