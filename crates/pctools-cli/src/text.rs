@@ -651,3 +651,93 @@ pub fn snapshot_diff(
     }
     out
 }
+
+pub fn crashes(r: &pctools_core::crashes::CrashReport) -> String {
+    use pctools_core::crashes::{Kind, bugcheck, worst_apps};
+    let mut out = String::new();
+    let system: Vec<_> = r
+        .crashes
+        .iter()
+        .filter(|c| !matches!(c.kind, Kind::AppCrash | Kind::AppHang))
+        .collect();
+    let _ = writeln!(
+        out,
+        "Last {} days: {}.",
+        r.days,
+        if system.is_empty() {
+            "no blue screens, sudden restarts or hardware errors".to_string()
+        } else {
+            pctools_core::format::count(system.len() as u64, "system event")
+        }
+    );
+    if let Some(s) = r.stability {
+        let _ = writeln!(out, "Windows' stability index: {s:.1} of 10.");
+    }
+    if !r.leads.is_empty() {
+        out.push_str("\nWhat it points at\n");
+        for l in &r.leads {
+            let _ = writeln!(out, "  [{:?}] {}\n      {}", l.confidence, l.title, l.detail);
+        }
+    }
+    if !system.is_empty() {
+        out.push_str("\nTimeline\n");
+        for c in system.iter().take(30) {
+            let when = c.time.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+            let code = c.code.map(|code| format!(" {:#x} {}", code, bugcheck(code).0)).unwrap_or_default();
+            let module = c.module.as_ref().map(|m| format!(", points at {m}")).unwrap_or_default();
+            let subject = if c.subject.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", c.subject)
+            };
+            let _ = writeln!(out, "  {when}  {}{code}{subject}{module}", c.kind.label());
+        }
+    }
+    let apps = worst_apps(&r.crashes);
+    if !apps.is_empty() {
+        out.push_str("\nApps that crashed or hung\n");
+        for (app, crashes, hangs, module) in apps.iter().take(10) {
+            let m = module.as_ref().map(|m| format!(", usually in {m}")).unwrap_or_default();
+            let _ = writeln!(out, "  {app}: {crashes} crashed, {hangs} hung{m}");
+        }
+    }
+    for n in &r.notes {
+        let _ = writeln!(out, "\nNote: {n}");
+    }
+    out
+}
+
+pub fn boot(r: &pctools_core::boot::BootReport) -> String {
+    use pctools_core::boot::{top_slow, verdict};
+    let mut out = format!("{}\n", verdict(r));
+    if !r.boots.is_empty() {
+        out.push_str("\nStarts (to desktop + until usable = total)\n");
+        for b in &r.boots {
+            let when = b.time.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+            let slow = if b.degraded { "  slower than usual" } else { "" };
+            let _ = writeln!(
+                out,
+                "  {when}  {:>5.1} s + {:>5.1} s = {:>5.1} s{slow}",
+                b.main_path_ms as f64 / 1000.0,
+                b.post_boot_ms as f64 / 1000.0,
+                b.total_ms as f64 / 1000.0
+            );
+        }
+    }
+    let top = top_slow(r);
+    if !top.is_empty() {
+        out.push_str("\nWhat slowed starts down\n");
+        for (kind, name, times, extra) in top.iter().take(10) {
+            let _ = writeln!(
+                out,
+                "  {:<8} {name}: {times}x, up to {:.1} s extra",
+                kind.label(),
+                *extra as f64 / 1000.0
+            );
+        }
+    }
+    for n in &r.notes {
+        let _ = writeln!(out, "\nNote: {n}");
+    }
+    out
+}

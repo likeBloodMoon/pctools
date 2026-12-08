@@ -5,6 +5,7 @@
 //! opens its own connection rather than sharing one.
 
 mod elevation;
+pub(crate) mod eventlog;
 mod events;
 mod hardware;
 mod net;

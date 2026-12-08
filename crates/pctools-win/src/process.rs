@@ -122,6 +122,36 @@ pub fn run_streaming(
     Ok(ProcessOutput { code, stdout, timed_out })
 }
 
+/// The CompanyName in a file's version information.
+#[cfg(windows)]
+pub fn file_company(path: &std::path::Path) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    use windows::core::{HSTRING, PCWSTR};
+    let wide = HSTRING::from(path.as_os_str());
+    // SAFETY: the buffer is sized by the first call and outlives every
+    // pointer VerQueryValueW hands back into it.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&wide, None);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        GetFileVersionInfoW(&wide, None, size, buf.as_mut_ptr().cast()).ok()?;
+        let mut ptr = std::ptr::null_mut();
+        let mut len = 0u32;
+        if !VerQueryValueW(buf.as_ptr().cast(), &HSTRING::from(r"\VarFileInfo\Translation"), &mut ptr, &mut len).as_bool() || len < 4 {
+            return None;
+        }
+        let pair = std::slice::from_raw_parts(ptr as *const u16, 2);
+        let key = HSTRING::from(format!(r"\StringFileInfo\{:04x}{:04x}\CompanyName", pair[0], pair[1]));
+        if !VerQueryValueW(buf.as_ptr().cast(), &key, &mut ptr, &mut len).as_bool() || len == 0 {
+            return None;
+        }
+        let s = PCWSTR(ptr as *const u16).to_string().ok()?;
+        Some(s.trim().to_string())
+    }
+}
+
 #[cfg(test)]
 mod decode_tests {
     use super::decode;

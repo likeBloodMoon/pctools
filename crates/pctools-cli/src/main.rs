@@ -97,6 +97,18 @@ enum Command {
         #[command(subcommand)]
         what: AppCommand,
     },
+    /// Blue screens, sudden restarts, hardware errors and app crashes, with
+    /// the driver each points at. Reading crash dumps needs admin rights.
+    Crashes {
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=365))]
+        days: u32,
+    },
+    /// How long Windows took to start, and what slowed it down.
+    Boot {
+        /// How many starts to show.
+        #[arg(long, default_value_t = 10)]
+        last: usize,
+    },
     /// Record how this PC is set up, and show what changed since the last
     /// time: services, drivers, tasks, autostarts, programs and more.
     Snapshot {
@@ -416,6 +428,16 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
         }
         Command::Updates { what } => updates_command(cli, logger, what.as_ref().unwrap_or(&UpdateCommand::List)),
         Command::Apps { what } => apps_command(cli, logger, what),
+        Command::Crashes { days } => {
+            let r = pctools_win::crashes::report(*days);
+            emit(cli, &r, text::crashes)?;
+            Ok(exit::SUCCESS)
+        }
+        Command::Boot { last } => {
+            let r = pctools_win::boot::report(*last);
+            emit(cli, &r, text::boot)?;
+            Ok(exit::SUCCESS)
+        }
         Command::Snapshot { what } => snapshot_command(cli, logger, what.as_ref().unwrap_or(&SnapshotCommand::Take)),
         Command::History { what } => history_command(cli, logger, what.as_ref().unwrap_or(&HistoryCommand::List { all: false })),
         Command::Profiles { what } => profiles_command(cli, what.as_ref().unwrap_or(&ProfileCommand::List)),

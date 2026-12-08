@@ -10,8 +10,23 @@ use pctools_core::snapshot::{Kind, diff};
 fn snapshot_reads_and_two_in_a_row_barely_differ() {
     let t = Instant::now();
     let a = pctools_win::snapshot::take().unwrap();
-    println!("snapshot: {} items in {:.1} s, unread {:?}", a.items.len(), t.elapsed().as_secs_f32(), a.unread);
-    for k in [Kind::Autostart, Kind::Service, Kind::Driver, Kind::Task, Kind::Program, Kind::App, Kind::Network, Kind::Hook, Kind::Certificate] {
+    println!(
+        "snapshot: {} items in {:.1} s, unread {:?}",
+        a.items.len(),
+        t.elapsed().as_secs_f32(),
+        a.unread
+    );
+    for k in [
+        Kind::Autostart,
+        Kind::Service,
+        Kind::Driver,
+        Kind::Task,
+        Kind::Program,
+        Kind::App,
+        Kind::Network,
+        Kind::Hook,
+        Kind::Certificate,
+    ] {
         println!("  {:<26} {}", k.label(), a.items.iter().filter(|i| i.kind == k).count());
     }
     assert!(a.items.iter().filter(|i| i.kind == Kind::Service).count() > 50);

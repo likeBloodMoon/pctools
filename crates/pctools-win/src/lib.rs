@@ -7,7 +7,9 @@
 pub mod actions;
 pub mod appearance;
 pub mod apps;
+pub mod boot;
 pub mod codes;
+pub mod crashes;
 pub mod dism;
 pub mod journal;
 pub mod netsettings;
