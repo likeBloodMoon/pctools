@@ -195,6 +195,7 @@ fn error_codes_map_to_fixes() {
     assert_eq!(update_error(0x8007_0070).1, Some(Go::Storage));
     assert_eq!(update_error(0x800F_081F).1, Some(Go::Repair));
     assert_eq!(update_error(0x8024_0034).1, Some(Go::Maintenance));
+    assert!(update_error(0x8024_2016).0.contains("restart"));
     assert!(update_error(0xC190_0101).0.contains("driver"));
     assert!(update_error(0x1234).0.contains("didn't say"));
 }

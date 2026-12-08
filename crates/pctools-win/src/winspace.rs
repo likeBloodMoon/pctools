@@ -120,7 +120,13 @@ pub fn report(is_admin: bool) -> WindowsSpace {
             continue;
         };
         let r = action.preview(&ctx);
-        let bytes = r.freed_bytes.or_else(|| r.changes.iter().map(|c| c.bytes).sum());
+        // Without admin rights these can't look inside their folders, so
+        // "0 B" would be a guess.
+        let bytes = if action.needs_admin() && !is_admin {
+            None
+        } else {
+            r.freed_bytes.or_else(|| r.changes.iter().map(|c| c.bytes).sum())
+        };
         // A plain "would free" adds nothing; a reason it can't be cleaned does.
         let note = (r.status != Status::Success && !r.detail.is_empty()).then(|| r.detail.clone());
         items.push(item(kind, bytes, note));

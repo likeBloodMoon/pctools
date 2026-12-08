@@ -372,6 +372,8 @@ pub fn stat_tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &st
         .corner_radius(CARD_RADIUS)
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
+            // Selectable text would take clicks meant for the tile.
+            ui.style_mut().interaction.selectable_labels = false;
             ui.set_width(ui.available_width());
             ui.set_min_height(92.0);
             ui.horizontal(|ui| {

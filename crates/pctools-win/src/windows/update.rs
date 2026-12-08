@@ -32,6 +32,10 @@ fn search(searcher: &IUpdateSearcher) -> Result<Vec<IUpdate>> {
     }
 }
 
+/// Above this, Windows Update's "maximum download size" isn't what the PC
+/// will fetch.
+const MAX_PLAUSIBLE: u64 = 8 << 30;
+
 fn describe(u: &IUpdate) -> Result<WinUpdate> {
     // SAFETY: plain COM calls on a live interface; DECIMAL's low 64 bits are
     // the whole value for any real download size.
@@ -41,7 +45,11 @@ fn describe(u: &IUpdate) -> Result<WinUpdate> {
             .filter_map(|i| kbs.get_Item(i).ok())
             .map(|k| format!("KB{k}"))
             .collect();
+        // For a cumulative update the maximum counts every variant of the
+        // package (90 GB has been seen) while a PC downloads well under one
+        // of them, so a figure that large is left out as unknown.
         let size = u.MaxDownloadSize().map(|d| d.Anonymous2.Lo64).unwrap_or(0);
+        let size = if size > MAX_PLAUSIBLE { 0 } else { size };
         Ok(WinUpdate {
             id: u.Identity()?.UpdateID()?.to_string(),
             title: u.Title()?.to_string(),

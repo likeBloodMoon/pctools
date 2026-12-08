@@ -64,6 +64,29 @@ pub fn animations_enabled() -> bool {
     true
 }
 
+/// Lines to scroll per notch of the mouse wheel (Settings, Bluetooth &
+/// devices, Mouse). A setting of "one screen at a time" counts as 10.
+#[cfg(windows)]
+pub fn wheel_scroll_lines() -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW};
+    let mut lines = 3u32;
+    // SAFETY: SPI_GETWHEELSCROLLLINES writes one UINT to the pointer.
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWHEELSCROLLLINES,
+            0,
+            Some((&mut lines as *mut u32).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if lines == u32::MAX { 10 } else { lines.clamp(1, 20) }
+}
+
+#[cfg(not(windows))]
+pub fn wheel_scroll_lines() -> u32 {
+    3
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

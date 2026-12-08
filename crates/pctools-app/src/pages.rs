@@ -357,14 +357,15 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
     ui::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(icon::FOLDER_OPEN).size(18.0));
+            let drives = app.health.done().map_or(0, |r| r.disk_space.len());
             ui.add_enabled(
                 !running,
                 egui::TextEdit::singleline(&mut app.scan.path)
-                    .desired_width((ui.available_width() - 300.0).max(200.0))
+                    .desired_width((ui.available_width() - 190.0 - 44.0 * drives as f32).max(200.0))
                     .margin(egui::vec2(8.0, 6.0)),
             );
             if let Some(report) = app.health.done() {
-                for disk in report.disk_space.iter().take(3) {
+                for disk in &report.disk_space {
                     if ui::button_enabled(ui, !running, "", &disk.drive)
                         .on_hover_text("Scan the whole drive")
                         .clicked()
@@ -438,10 +439,18 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
         }
     });
 
-    if let Some(Ok(usage)) = app.scan.job.done() {
-        let usage = usage.clone();
+    let usage = match app.scan.job.done() {
+        Some(Ok(usage)) => Some(usage.clone()),
+        _ if running => app.scan.previous.clone(),
+        _ => None,
+    };
+    if let Some(usage) = usage {
         ui.add_space(8.0);
         let mut open = None;
+        // The previous result stays, dimmed, while the next scan runs.
+        if running {
+            ui.disable();
+        }
         ui.columns(2, |cols| {
             open = usage_list(
                 &mut cols[0],
@@ -469,6 +478,9 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
 
 fn start_scan(app: &mut PcToolsApp, ctx: &egui::Context) {
     let root = PathBuf::from(app.scan.path.trim());
+    if let Job::Done(Ok(usage)) = std::mem::take(&mut app.scan.job) {
+        app.scan.previous = Some(usage);
+    }
     app.scan.progress = Arc::new(ScanProgress::default());
     let progress = Arc::clone(&app.scan.progress);
     let logger = Arc::clone(&app.logger);
@@ -509,12 +521,18 @@ fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], tot
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or_else(|| entry.path.display().to_string());
-                    let response = ui.add_sized(
-                        [(ui.available_width() - if folders { 180.0 } else { 150.0 }).max(80.0), 20.0],
-                        egui::Label::new(RichText::new(name).color(pal.text))
-                            .truncate()
-                            .sense(egui::Sense::click()),
-                    );
+                    // Left-aligned in a fixed width (add_sized would centre it).
+                    let width = (ui.available_width() - if folders { 180.0 } else { 150.0 }).max(80.0);
+                    let response = ui
+                        .allocate_ui_with_layout(egui::vec2(width, 20.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.set_min_width(width);
+                            ui.add(
+                                egui::Label::new(RichText::new(name).color(pal.text))
+                                    .truncate()
+                                    .sense(egui::Sense::click()),
+                            )
+                        })
+                        .inner;
                     let hint = if folders {
                         "Click to look inside"
                     } else {
@@ -586,7 +604,15 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
                         ("Memory", format_bytes(system.memory_bytes)),
                         (
                             "Firmware",
-                            format!("{}, Secure Boot {}", system.firmware, yes_no(system.secure_boot).to_lowercase()),
+                            format!(
+                                "{}, Secure Boot {}",
+                                system.firmware,
+                                match system.secure_boot {
+                                    Some(true) => "on",
+                                    Some(false) => "off",
+                                    None => "unknown",
+                                }
+                            ),
                         ),
                         ("BIOS", system.bios_version.clone()),
                         ("Up for", system.uptime_secs.map(format_duration_secs).unwrap_or_default()),
@@ -725,7 +751,12 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
                     DiskVerdict::Attention => Level::Bad,
                     DiskVerdict::Unknown => Level::Neutral,
                 };
-                let mut details = vec![format!("{} {} · {}", disk.bus_type, disk.media_type, format_bytes(disk.size))];
+                let kind = if disk.media_type == "Unspecified" {
+                    format!("{} drive", disk.bus_type)
+                } else {
+                    format!("{} {}", disk.bus_type, disk.media_type)
+                };
+                let mut details = vec![format!("{kind} · {}", format_bytes(disk.size))];
                 if let Some(w) = disk.wear {
                     details.push(format!("{w}% worn"));
                 }

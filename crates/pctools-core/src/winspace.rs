@@ -139,12 +139,13 @@ impl WindowsSpace {
         self.items.iter().filter_map(|i| i.bytes).sum()
     }
 
-    /// What the safe cleanups would free now. A cleanup item with a note
-    /// can't run yet (Windows.old in its first 10 days, no admin).
+    /// What the safe cleanups would free now. Their sizes are what each
+    /// cleanup's preview would remove, so Windows.old in its first 10 days
+    /// counts as nothing and a cleanup that needs admin isn't measured.
     pub fn cleanable(&self) -> u64 {
         self.items
             .iter()
-            .filter(|i| matches!(i.kind.advice(), Advice::Clean(_)) && i.note.is_none())
+            .filter(|i| matches!(i.kind.advice(), Advice::Clean(_)))
             .filter_map(|i| i.bytes)
             .sum()
     }

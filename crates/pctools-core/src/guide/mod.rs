@@ -407,6 +407,10 @@ pub fn update_error(code: u32) -> (&'static str, Option<Go>) {
         ),
         0x8007_0422 => ("The Windows Update service is turned off.", Some(Go::Software)),
         0x8007_0005 => ("Access was denied, usually by security software.", None),
+        0x8024_2016 => (
+            "It was cut off during the restart that finishes it, for example by holding the power button. Windows offers it again; let that restart finish.",
+            None,
+        ),
         0x8007_05B4 | 0x8024_A105 => ("It timed out or hit a passing error. Restart and try again.", None),
         c if c & 0xFFFF_0000 == 0xC190_0000 => (
             "A feature update was rolled back, most often because of a driver. Update storage and graphics drivers and unplug extra USB devices, then try again.",

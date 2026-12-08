@@ -122,6 +122,9 @@ pub struct ScanState {
     pub path: String,
     pub progress: Arc<ScanProgress>,
     pub job: Job<Result<DiskUsage, String>>,
+    /// The previous result, kept on screen while the next scan runs so the
+    /// page doesn't collapse and lose its scroll position.
+    pub previous: Option<DiskUsage>,
 }
 
 pub struct PcToolsApp {
@@ -157,6 +160,11 @@ impl PcToolsApp {
     pub fn with_context(ctx: &egui::Context, options: LaunchOptions) -> Self {
         theme::install_fonts(ctx);
         theme::apply(ctx, options.theme);
+        // egui moves 40 points per wheel notch whatever Windows is set to,
+        // which felt slow next to other apps. Browsers move about 33 px per
+        // line of the Windows setting (100 px at the default of 3).
+        let lines = pctools_win::appearance::wheel_scroll_lines() as f32;
+        ctx.options_mut(|o| o.input_options.line_scroll_speed = lines * 33.0);
         let logger = Arc::new(if crate::demo::enabled() {
             Logger::new().with_journal(Some(crate::demo::journal()))
         } else {
@@ -186,6 +194,7 @@ impl PcToolsApp {
                 path: default_scan,
                 progress: Arc::new(ScanProgress::default()),
                 job: Job::Idle,
+                previous: None,
             },
             maintenance: crate::maintenance::Maintenance::new(),
             network: crate::network::Network::new(),

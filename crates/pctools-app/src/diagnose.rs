@@ -172,6 +172,8 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
             for (col, &problem) in cols.iter_mut().zip(row) {
                 let chosen = d.problem == Some(problem);
                 let tint = if chosen { pal.accent_text } else { pal.text2 };
+                // Selectable text would take clicks meant for the card.
+                col.style_mut().interaction.selectable_labels = false;
                 let r = ui::settings_row_tinted(col, problem_glyph(problem), tint, problem.title(), problem.what(), |ui| {
                     if chosen {
                         ui.label(RichText::new(icon::CHECK_CIRCLE).size(18.0).color(pal.accent_text));
