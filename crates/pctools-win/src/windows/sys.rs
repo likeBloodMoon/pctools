@@ -15,8 +15,8 @@ use windows::Win32::System::Services::{
     QUERY_SERVICE_CONFIGW, QueryServiceConfig2W, QueryServiceConfigW, QueryServiceStatus, SC_HANDLE, SC_MANAGER_CONNECT,
     SERVICE_AUTO_START, SERVICE_CHANGE_CONFIG, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, SERVICE_CONTROL_STOP,
     SERVICE_DELAYED_AUTO_START_INFO, SERVICE_DEMAND_START, SERVICE_DISABLED, SERVICE_ERROR, SERVICE_NO_CHANGE, SERVICE_QUERY_CONFIG,
-    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_TYPE, SERVICE_STATUS, SERVICE_STOP, SERVICE_STOP_PENDING,
-    SERVICE_STOPPED, StartServiceW,
+    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_START_PENDING, SERVICE_START_TYPE, SERVICE_STATUS, SERVICE_STOP,
+    SERVICE_STOP_PENDING, SERVICE_STOPPED, StartServiceW,
 };
 use windows::Win32::UI::Shell::{
     SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW, SHQUERYRBINFO, SHQueryRecycleBinW,
@@ -94,6 +94,11 @@ impl Drop for PausedService {
         for _ in 0..3 {
             // SAFETY: valid handle; no arguments.
             if unsafe { StartServiceW(service.0, None) }.is_ok() || state(&service) == Some(SERVICE_RUNNING.0) {
+                // Wait until it's really up, so "running again" is true when said.
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while state(&service) == Some(SERVICE_START_PENDING.0) && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
                 return;
             }
             std::thread::sleep(Duration::from_secs(1));
