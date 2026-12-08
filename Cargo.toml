@@ -20,3 +20,10 @@ opt-level = 3
 # keep opt-level 3 because scanning and cleanup are the hot paths.
 [profile.release.package."*"]
 opt-level = "s"
+
+# CI's smoke test: optimized like a release, minus the slow whole-program
+# link. Shipped builds always use `release`.
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16

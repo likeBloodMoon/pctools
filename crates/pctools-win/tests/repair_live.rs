@@ -3,6 +3,8 @@
 //! Only the checks run everywhere (as administrator); they change nothing.
 //! The rest needs `PCTOOLS_DESTRUCTIVE_TESTS=1`, which CI sets on its
 //! throwaway runner, so `cargo test` never repairs your own PC.
+//! SFC and CHKDSK take minutes, so they run only with `PCTOOLS_SLOW_TESTS=1`
+//! (the weekly "Slow checks" workflow).
 
 #![cfg(windows)]
 
@@ -20,6 +22,10 @@ fn action(id: &str) -> Box<dyn Action> {
 
 fn destructive() -> bool {
     std::env::var("PCTOOLS_DESTRUCTIVE_TESTS").as_deref() == Ok("1")
+}
+
+fn slow() -> bool {
+    std::env::var("PCTOOLS_SLOW_TESTS").as_deref() == Ok("1")
 }
 
 fn admin() -> Option<ActionContext> {
@@ -45,7 +51,7 @@ fn dism_check_health_reads_as_healthy() {
 
 #[test]
 fn chkdsk_scan_runs_and_reports() {
-    let Some(ctx) = admin() else { return };
+    let Some(ctx) = admin().filter(|_| slow()) else { return };
     let t = Instant::now();
     let r = action("disk-check").run(&ctx);
     println!("disk-check: {:?} {} in {:.1} s", r.status, r.detail, t.elapsed().as_secs_f32());
@@ -54,7 +60,7 @@ fn chkdsk_scan_runs_and_reports() {
 
 #[test]
 fn sfc_verify_streams_progress_and_reads_its_log() {
-    let Some(ctx) = admin() else { return };
+    let Some(ctx) = admin().filter(|_| slow()) else { return };
     let t = Instant::now();
     let r = action("system-files-check").run(&ctx);
     println!(

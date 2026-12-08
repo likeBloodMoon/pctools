@@ -470,7 +470,7 @@ cargo build --release
 .\target\release\pctools.exe
 ```
 
-`cargo test --workspace` runs the unit tests and, on Windows, live tests that call every check and preview every cleanup on your own machine. Those only read. The tests that really delete run only when `PCTOOLS_DESTRUCTIVE_TESTS=1` is set, which CI does on its throwaway GitHub Windows runner, so running the tests on your own PC never cleans anything.
+`cargo test --workspace` runs the unit tests and, on Windows, live tests that call every check and preview every cleanup on your own machine. Those only read. The tests that really delete run only when `PCTOOLS_DESTRUCTIVE_TESTS=1` is set, which CI does on its throwaway GitHub Windows runner, so running the tests on your own PC never cleans anything. SFC, CHKDSK and the component store analysis take minutes each, so they run only with `PCTOOLS_SLOW_TESTS=1`, which a separate workflow sets once a week and whenever the repair code changes.
 
 ```
 crates/

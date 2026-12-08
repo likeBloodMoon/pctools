@@ -38,7 +38,9 @@ fn ctx() -> ActionContext {
 fn every_preview_runs_and_changes_nothing_measurable() {
     let _serial = serial();
     let ctx = ctx();
-    for a in registry() {
+    // The component store's analysis takes about two minutes on its own.
+    let slow = std::env::var("PCTOOLS_SLOW_TESTS").as_deref() == Ok("1");
+    for a in registry().into_iter().filter(|a| slow || a.id() != "component-store") {
         let started = Instant::now();
         let r = a.preview(&ctx);
         println!(

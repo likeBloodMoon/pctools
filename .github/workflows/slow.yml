@@ -1,0 +1,31 @@
+name: Slow checks
+
+# SFC, CHKDSK and the component store analysis take 2 to 10 minutes each,
+# so they run weekly, by hand, or when the code behind them changes.
+on:
+  schedule:
+    - cron: "17 3 * * 0"
+  workflow_dispatch:
+  push:
+    paths:
+      - crates/pctools-win/src/repair.rs
+      - crates/pctools-win/src/dism.rs
+      - crates/pctools-win/src/actions.rs
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  slow:
+    name: Windows (SFC, CHKDSK, component store)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Slow live tests
+        env:
+          PCTOOLS_DESTRUCTIVE_TESTS: "1"
+          PCTOOLS_SLOW_TESTS: "1"
+        run: cargo test -p pctools-win --locked --test repair_live --test actions_live -- --nocapture

@@ -2,14 +2,21 @@ name: CI
 
 on:
   push:
+    paths-ignore: ["**.md", "docs/**", "packaging/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**", "packaging/**", "LICENSE"]
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   windows:
-    name: Windows (build, lint, live tests)
+    name: Windows (lint, live tests)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -33,65 +40,73 @@ jobs:
           PCTOOLS_DESTRUCTIVE_TESTS: "1"
         run: cargo test --workspace --locked --no-fail-fast -- --nocapture
 
-      - name: Release build
-        run: cargo build --release --workspace --locked
+  smoke:
+    name: Windows (optimized build, CLI smoke test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Optimized build
+        run: cargo build --profile ci --workspace --locked
 
       - name: Smoke test the CLI
         shell: pwsh
         run: |
           $sw = [Diagnostics.Stopwatch]::StartNew()
-          .\target\release\pctools-cli.exe health
+          .\target\ci\pctools-cli.exe health
           $code = $LASTEXITCODE
           "health exited $code after $($sw.ElapsedMilliseconds) ms"
           if ($code -gt 1) { exit $code }
-          .\target\release\pctools-cli.exe storage --path $env:USERPROFILE --top 5
+          .\target\ci\pctools-cli.exe storage --path $env:USERPROFILE --top 5
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe --profile Storage --preview
+          .\target\ci\pctools-cli.exe --profile Storage --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe clean shader-cache dev-caches component-store --preview
+          .\target\ci\pctools-cli.exe clean shader-cache dev-caches --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           $sw.Restart()
-          .\target\release\pctools-cli.exe --diagnose
+          .\target\ci\pctools-cli.exe --diagnose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "diagnose took $($sw.ElapsedMilliseconds) ms"
-          .\target\release\pctools-cli.exe net dns
+          .\target\ci\pctools-cli.exe net dns
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe net set dns-cloudflare --preview
+          .\target\ci\pctools-cli.exe net set dns-cloudflare --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe tweaks list
+          .\target\ci\pctools-cli.exe tweaks list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe tweaks on recall file-extensions --preview
+          .\target\ci\pctools-cli.exe tweaks on recall file-extensions --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe services list
+          .\target\ci\pctools-cli.exe services list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe repair --list
+          .\target\ci\pctools-cli.exe repair --list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe --profile Repair --preview
+          .\target\ci\pctools-cli.exe --profile Repair --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe repair --points
-          .\target\release\pctools-cli.exe report $env:RUNNER_TEMP
+          .\target\ci\pctools-cli.exe repair --points
+          .\target\ci\pctools-cli.exe report $env:RUNNER_TEMP
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe schedule list
+          .\target\ci\pctools-cli.exe schedule list
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\target\release\pctools-cli.exe apps removable
+          .\target\ci\pctools-cli.exe apps removable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sw.Restart()
-          .\target\release\pctools-cli.exe apps updates
+          .\target\ci\pctools-cli.exe apps updates
           "apps updates exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
           $sw.Restart()
-          .\target\release\pctools-cli.exe updates
+          .\target\ci\pctools-cli.exe updates
           "updates exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
           $sw.Restart()
-          .\target\release\pctools-cli.exe crashes
+          .\target\ci\pctools-cli.exe crashes
           "crashes exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
           $sw.Restart()
-          .\target\release\pctools-cli.exe boot
+          .\target\ci\pctools-cli.exe boot
           "boot exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"
           $sw.Restart()
-          .\target\release\pctools-cli.exe snapshot
-          .\target\release\pctools-cli.exe snapshot
+          .\target\ci\pctools-cli.exe snapshot
+          .\target\ci\pctools-cli.exe snapshot
           "two snapshots and their diff after $($sw.ElapsedMilliseconds) ms"
-          .\target\release\pctools-cli.exe history
+          .\target\ci\pctools-cli.exe history
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           exit 0
 
@@ -99,8 +114,8 @@ jobs:
         with:
           name: pctools-${{ github.sha }}
           path: |
-            target/release/pctools.exe
-            target/release/pctools-cli.exe
+            target/ci/pctools.exe
+            target/ci/pctools-cli.exe
 
   linux:
     name: Linux (core logic)
