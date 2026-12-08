@@ -7,6 +7,7 @@
 - **Windows Update shows real progress**: the download shows which update, how much of how much and when it is checking the files; the install shows each update's percentage. Each update's result is listed with its error code in plain words. Stop works during the download; an install that has begun is let finish.
 - **Drive details**: on Storage, a drive's row opens downwards into what is under the letter: SSD or hard disk and on which bus, the model and serial number, disk and partition number, whether TRIM is on, the disk's health, wear, temperature and hours powered on, the file system and cluster size, the page and hibernation files, and when Windows last optimised it.
 - **TRIM and defragmenting**: each drive's details have a button that runs Windows' own optimiser on it, which TRIMs an SSD and defragments a hard disk, with live progress and the optimiser's output in the steps. USB sticks, network drives and FAT drives are left alone. It counts as a change to Windows, so it waits for any other.
+- **A step that can't say how far it is shows a sweeping bar** instead of an empty one. Windows Update gives no install percentage for many updates (the Malicious Software Removal Tool scans the PC while it "installs" and jumps from 0 to 100% at the end), and the step now says so, and why that update takes a while.
 - **Checking for updates shows something at once**: while Microsoft's servers are asked, which Windows Update can take minutes over, the page shows what was waiting at Windows Update's last check.
 
 ## 0.8.0

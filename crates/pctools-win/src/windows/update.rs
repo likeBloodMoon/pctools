@@ -195,6 +195,17 @@ mod quiet {
 
 const POLL: Duration = Duration::from_millis(500);
 
+/// Why an update known to take a while installs slowly, in a line.
+fn slow_install(title: &str) -> Option<&'static str> {
+    if title.contains("Malicious Software Removal Tool") {
+        Some("This one scans the PC for known malware while it installs, which takes a few minutes.")
+    } else if title.contains("Cumulative Update") || title.contains("Security Update") || title.contains("Feature update") {
+        Some("A cumulative update replaces many system files; most of the work happens now, the rest during the restart.")
+    } else {
+        None
+    }
+}
+
 fn title(u: &IUpdate) -> String {
     // SAFETY: a plain COM call on a live interface.
     unsafe { u.Title() }.map(|t| t.to_string()).unwrap_or_default()
@@ -287,10 +298,8 @@ fn download(
                     String::new()
                 };
                 let percent = p.PercentComplete().unwrap_or(0);
-                steps.progress(
-                    Some(percent as f32 / 100.0),
-                    format!("{} of {}: {name}, {phase}{bytes}", index + 1, chosen.len()),
-                );
+                let fraction = (percent > 0 || done > 0).then_some(percent as f32 / 100.0);
+                steps.progress(fraction, format!("{} of {}: {name}, {phase}{bytes}", index + 1, chosen.len()));
             }
             std::thread::sleep(POLL);
         }
@@ -351,12 +360,23 @@ pub fn install(ids: &[String], steps: &Steps, cancelled: &dyn Fn() -> bool) -> R
                 if index != current {
                     current = index;
                     steps.line(&format!("Installing {name}"));
+                    if let Some(why) = slow_install(&name) {
+                        steps.line(why);
+                    }
                 }
                 let this = p.CurrentUpdatePercentComplete().unwrap_or(0);
-                steps.progress(
-                    Some(p.PercentComplete().unwrap_or(0) as f32 / 100.0),
-                    format!("{} of {}: {name}, {this}%", index + 1, chosen.len()),
-                );
+                let all = p.PercentComplete().unwrap_or(0);
+                let of = format!("{} of {}: {name}", index + 1, chosen.len());
+                // Many updates report nothing until they are done; a bar
+                // stuck at 0 would look frozen, so it shows as working.
+                if this == 0 && all == 0 {
+                    steps.progress(
+                        None,
+                        format!("{of}. Windows Update gives no percentage for this one until it finishes; it is working."),
+                    );
+                } else {
+                    steps.progress(Some(all as f32 / 100.0), format!("{of}, {this}%"));
+                }
             }
             std::thread::sleep(POLL);
         }

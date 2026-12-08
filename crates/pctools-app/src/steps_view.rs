@@ -117,6 +117,8 @@ fn row(ui: &mut Ui, id: egui::Id, step: &Step, now: u64, last: bool) {
                         crate::ui::meter(ui, fraction, (ui.available_width() - 48.0).max(60.0), pal.accent_fill);
                         ui.label(RichText::new(format!("{:.0}%", fraction * 100.0)).small().color(pal.text2));
                     });
+                } else if step.outcome == Outcome::Running {
+                    working_bar(ui, (ui.available_width() - 48.0).max(60.0));
                 }
                 if !step.detail.is_empty() {
                     let detail_color = match step.outcome {
@@ -182,6 +184,29 @@ fn output(ui: &mut Ui, id: egui::Id, step: &Step) {
             ui.data_mut(|d| d.insert_temp(all_id, !all));
         }
     }
+}
+
+/// A bar with a segment sweeping across it, for a step that is working but
+/// can't say how far along it is (WinUI's indeterminate ProgressBar).
+fn working_bar(ui: &mut Ui, width: f32) {
+    let pal = p();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 6.0), Sense::hover());
+    let painter = ui.painter_at(rect.expand(1.0));
+    painter.rect_filled(rect, CornerRadius::same(3), pal.subtle_strong);
+    if !motion::enabled() {
+        return;
+    }
+    let t = (ui.input(|i| i.time) as f32 / 1.6).fract();
+    let segment = rect.width() * 0.3;
+    let x = rect.left() - segment + t * (rect.width() + segment);
+    let bar = egui::Rect::from_min_max(
+        egui::pos2(x.max(rect.left()), rect.top()),
+        egui::pos2((x + segment).min(rect.right()), rect.bottom()),
+    );
+    if bar.width() > 0.0 {
+        painter.rect_filled(bar, CornerRadius::same(3), pal.accent_fill);
+    }
+    ui.ctx().request_repaint_after(motion::TICK);
 }
 
 /// A small turning arc for the step that is running.
