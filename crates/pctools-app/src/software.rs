@@ -2,6 +2,7 @@
 //! apps to remove. Each tab lists, then shows a plan, then runs it.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eframe::egui::{self, RichText, Ui};
@@ -13,6 +14,7 @@ use pctools_core::log::Logger;
 use pctools_core::software::apps::{InstalledApp, RemovedApps};
 use pctools_core::software::updates::UpdateStatus;
 use pctools_core::software::winget::AppUpgrade;
+use pctools_core::steps::{Outcome, Steps};
 
 use crate::demo;
 use crate::job::Job;
@@ -31,7 +33,9 @@ enum Tab {
 struct Batch {
     plan: Option<Vec<ActionResult>>,
     job: Job<Vec<ActionResult>>,
-    step: Arc<Mutex<String>>,
+    /// The run's steps, for the detail view.
+    steps: Arc<Steps>,
+    cancel: Arc<AtomicBool>,
     /// Bring the plan into view once, since Review sits under the list.
     scroll: bool,
 }
@@ -46,19 +50,16 @@ impl Batch {
         self.scroll = true;
     }
 
-    fn start(&mut self, ctx: &egui::Context, work: impl FnOnce(&dyn Fn(&str)) -> Vec<ActionResult> + Send + 'static) {
+    fn start(&mut self, ctx: &egui::Context, work: impl FnOnce(&Steps, &dyn Fn() -> bool) -> Vec<ActionResult> + Send + 'static) {
         if !crate::work::free(ctx) {
             return;
         }
         self.plan = None;
-        let step = Arc::clone(&self.step);
-        self.job = Job::spawn(ctx, move || {
-            work(&|s: &str| {
-                if let Ok(mut x) = step.lock() {
-                    *x = s.to_string();
-                }
-            })
-        });
+        self.steps = Arc::new(Steps::new());
+        self.cancel = Arc::new(AtomicBool::new(false));
+        let steps = Arc::clone(&self.steps);
+        let cancel = Arc::clone(&self.cancel);
+        self.job = Job::spawn(ctx, move || work(&steps, &|| cancel.load(Ordering::Relaxed)));
     }
 }
 
@@ -71,6 +72,9 @@ impl SoftwarePage {
 pub struct SoftwarePage {
     tab: Tab,
     status: Job<Result<UpdateStatus, String>>,
+    /// Windows Update's own list from its last check, read in seconds while
+    /// the online check in `status` runs.
+    on_pc: Arc<Mutex<Option<UpdateStatus>>>,
     upgrades: Job<Result<Vec<AppUpgrade>, String>>,
     apps: Job<Result<Vec<InstalledApp>, String>>,
     removed: RemovedApps,
@@ -90,6 +94,7 @@ impl SoftwarePage {
         Self {
             tab: Tab::Windows,
             status: Job::Idle,
+            on_pc: Arc::new(Mutex::new(None)),
             upgrades: Job::Idle,
             apps: Job::Idle,
             removed: RemovedApps::load(&RemovedApps::default_path()),
@@ -130,12 +135,19 @@ impl SoftwarePage {
 
     fn check_windows(&mut self, ctx: &egui::Context) {
         self.ticked = false;
-        self.status = Job::spawn(ctx, || {
+        let on_pc = Arc::clone(&self.on_pc);
+        let ctx2 = ctx.clone();
+        self.status = Job::spawn(ctx, move || {
             if demo::enabled() {
-                Ok(demo::software::status())
-            } else {
-                pctools_win::updates::status()
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                *on_pc.lock().unwrap_or_else(|e| e.into_inner()) = Some(demo::software::status());
+                return Ok(demo::software::status());
             }
+            if let Ok(st) = pctools_win::updates::status_on_pc() {
+                *on_pc.lock().unwrap_or_else(|e| e.into_inner()) = Some(st);
+                ctx2.request_repaint();
+            }
+            pctools_win::updates::status()
         });
     }
 
@@ -218,9 +230,24 @@ fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) ->
     let pal = p();
     let mut start = false;
     if let Some(secs) = b.job.elapsed_secs() {
-        let step = b.step.lock().map(|s| s.clone()).unwrap_or_default();
+        let step = b.steps.current().unwrap_or_else(|| "Starting".into());
+        let stopping = b.cancel.load(Ordering::Relaxed);
         ui::card(ui, |ui| {
-            ui::working(ui, &format!("{} · {secs:.0} s", if step.is_empty() { "Starting" } else { &step }))
+            ui.horizontal(|ui| {
+                ui::working(ui, &format!("{step} · {}", pctools_core::steps::clock((secs * 1000.0) as u64)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui::button_enabled(ui, !stopping, icon::STOP, if stopping { "Stopping…" } else { "Stop" })
+                        .on_hover_text(
+                            "Stops before the next item. An install that has begun is let finish, so Windows isn't left half updated.",
+                        )
+                        .clicked()
+                    {
+                        b.cancel.store(true, Ordering::Relaxed);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            crate::steps_view::show(ui, start_label, &b.steps);
         });
         ui.add_space(12.0);
         return false;
@@ -278,6 +305,8 @@ fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) ->
                 ui.add_space(4.0);
                 ui::info_bar(ui, Level::Info, "", "Restart Windows to finish.");
             }
+            ui.add_space(6.0);
+            crate::steps_view::show(ui, start_label, &b.steps);
         });
         ui.add_space(12.0);
     }
@@ -297,7 +326,23 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
     }
     let busy = s.status.is_running() || s.windows.busy();
     if let Some(secs) = s.status.elapsed_secs() {
-        ui::loading_card(ui, &format!("Asking Windows Update… {secs:.0} s"));
+        let known = s.on_pc.lock().map(|k| k.clone()).unwrap_or(None);
+        ui::loading_card(
+            ui,
+            &format!(
+                "Asking Microsoft's servers for anything new… {secs:.0} s. Windows Update decides how long this takes; a few minutes is normal."
+            ),
+        );
+        if let Some(known) = known {
+            ui.add_space(8.0);
+            ui::card(ui, |ui| {
+                ui.label(RichText::new(format!("At Windows Update's last check: {}", known.summary())).color(pal.text));
+                for u in &known.pending {
+                    ui.label(RichText::new(format!("  {}", u.title)).small().color(pal.text2));
+                }
+                ui::caption(ui, "You can pick and install once the check is done.");
+            });
+        }
         return;
     }
     let status = match s.status.done() {
@@ -359,11 +404,11 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
     if batch_card(ui, &mut s.windows, "Install", is_admin) {
         let logger = Arc::clone(logger);
         let demo = demo::enabled();
-        s.windows.start(ui.ctx(), move |step| {
+        s.windows.start(ui.ctx(), move |steps, cancelled| {
             let r = if demo {
-                demo::software::install(&chosen, step)
+                demo::software::install(&chosen, steps)
             } else {
-                pctools_win::updates::install(&chosen, Mode::Apply, is_admin, step)
+                pctools_win::updates::install(&chosen, Mode::Apply, is_admin, steps, cancelled)
             };
             logger.info(format!("windows-update {:?}: {}", r.status, r.detail));
             logger.record(&r, "Installed Windows updates", None);
@@ -413,8 +458,13 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
     ui.horizontal(|ui| {
         let chosen: Vec<_> = status.pending.iter().filter(|u| s.pick_updates.contains(&u.id)).cloned().collect();
         if ui::primary_enabled(ui, !chosen.is_empty() && !busy, icon::MAGNIFYING_GLASS, "Review install").clicked() {
-            s.windows
-                .propose(vec![pctools_win::updates::install(&chosen, Mode::Preview, is_admin, &|_| {})]);
+            s.windows.propose(vec![pctools_win::updates::install(
+                &chosen,
+                Mode::Preview,
+                is_admin,
+                &Steps::new(),
+                &|| false,
+            )]);
         }
         ui::caption(ui, &format!("{} selected", s.pick_updates.len()));
     });
@@ -453,17 +503,26 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
     if batch_card(ui, &mut s.winget, "Update", true) {
         let logger = Arc::clone(logger);
         let demo = demo::enabled();
-        s.winget.start(ui.ctx(), move |step| {
+        s.winget.start(ui.ctx(), move |steps, cancelled| {
             chosen
                 .iter()
-                .enumerate()
-                .map(|(i, a)| {
-                    step(&format!("Updating {} ({} of {})", a.name, i + 1, chosen.len()));
+                .map(|a| {
+                    if cancelled() {
+                        steps.note(Outcome::Skipped, format!("Update {}", a.name), "Stopped before it started.");
+                        return ActionResult::simple(
+                            &a.id,
+                            Mode::Apply,
+                            Status::Skipped,
+                            format!("{}: stopped before it started.", a.name),
+                        );
+                    }
+                    steps.begin(format!("Update {} from {} to {}", a.name, a.version, a.available));
                     let r = if demo {
                         demo::software::upgrade(a)
                     } else {
                         pctools_win::winget::upgrade(a, Mode::Apply, &|| false)
                     };
+                    steps.finish(r.status.into(), r.detail.clone());
                     logger.info(format!("winget {} {:?}: {}", a.id, r.status, r.detail));
                     logger.record(&r, &format!("Updated {} to {}", a.name, a.available), None);
                     ActionResult {
@@ -574,13 +633,22 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
         let logger = Arc::clone(logger);
         let demo = demo::enabled();
         let chosen = chosen.clone();
-        s.builtin.start(ui.ctx(), move |step| {
+        s.builtin.start(ui.ctx(), move |steps, cancelled| {
             let path = RemovedApps::default_path();
             let mut removed = RemovedApps::load(&path);
             let results = chosen
                 .iter()
                 .map(|a| {
-                    step(&format!("Removing {}", a.title));
+                    if cancelled() {
+                        steps.note(Outcome::Skipped, format!("Remove {}", a.title), "Stopped before it started.");
+                        return ActionResult::simple(
+                            a.id,
+                            Mode::Apply,
+                            Status::Skipped,
+                            format!("{}: stopped before it started.", a.title),
+                        );
+                    }
+                    steps.begin(format!("Remove {}", a.title));
                     let r = if demo {
                         ActionResult::simple(
                             a.id,
@@ -594,6 +662,7 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                     logger.info(format!("app {} {:?}: {}", a.id, r.status, r.detail));
                     let (title, undo) = pctools_core::journal::app_removed(a);
                     logger.record(&r, &title, undo);
+                    steps.finish(r.status.into(), r.detail.clone());
                     r
                 })
                 .collect();

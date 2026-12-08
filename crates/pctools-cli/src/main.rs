@@ -934,11 +934,12 @@ fn updates_command(cli: &Cli, logger: &Logger, what: &UpdateCommand) -> Result<i
                 .cloned()
                 .collect();
             let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
-            let r = pctools_win::updates::install(&chosen, mode, pctools_win::is_elevated(), &|s| {
-                if !cli.quiet {
-                    eprintln!("{s}…");
-                }
-            });
+            let steps = if cli.quiet {
+                pctools_core::steps::Steps::new()
+            } else {
+                pctools_core::steps::Steps::echoing()
+            };
+            let r = pctools_win::updates::install(&chosen, mode, pctools_win::is_elevated(), &steps, &|| false);
             logger.info(format!("windows-update {:?}: {}", r.status, r.detail));
             logger.record(&r, "Installed Windows updates", None);
             finish(cli, vec![r])

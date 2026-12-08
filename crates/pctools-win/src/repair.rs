@@ -181,6 +181,7 @@ fn ensure_restore_point(ctx: &ActionContext, title: &str) -> Result<Option<Strin
         return Ok(None);
     }
     ctx.progress.set_step("Creating a restore point");
+    ctx.steps.progress(None, "Creating a restore point first");
     match create_restore_point(&format!("PC Tools: before {title}")) {
         Ok(p) => Ok(Some(format!(" Restore point {} was made first.", p.sequence))),
         Err(_) if ctx.allow_no_restore_point => Ok(Some(" No restore point was made, as chosen.".into())),
@@ -347,14 +348,25 @@ fn run_with_progress(
     stoppable: bool,
 ) -> Result<ProcessOutput, String> {
     ctx.progress.set_step(step);
+    ctx.steps.line(&format!("{step}: {program} {}", args.join(" ")));
     let progress = &ctx.progress;
     run_streaming(
         program,
         args,
         limit,
         &mut |text| {
-            if let Some(p) = self::progress(text) {
-                progress.permille.store((p * 10.0) as u32, Ordering::Relaxed);
+            // Tools redraw their progress with carriage returns; a piece with
+            // a percentage moves the bar, anything else is a line to keep.
+            for piece in text.split(['\r', '\n']).map(str::trim).filter(|p| !p.is_empty()) {
+                match self::progress(piece) {
+                    Some(p) => {
+                        progress.permille.store((p * 10.0) as u32, Ordering::Relaxed);
+                        let words = !piece.starts_with('[');
+                        ctx.steps
+                            .progress(Some(p / 100.0), if words { format!("{step}: {piece}") } else { format!("{step}…") });
+                    }
+                    None => ctx.steps.line(piece),
+                }
             }
         },
         &|| stoppable && ctx.cancelled(),

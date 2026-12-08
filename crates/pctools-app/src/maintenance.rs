@@ -337,6 +337,8 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                     }
                 });
             });
+            ui.add_space(6.0);
+            crate::steps_view::show(ui, "maintenance", &m.ctx.steps);
             return;
         }
 
@@ -405,6 +407,8 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                         ui::caption(ui, "   Restart Windows to finish this.");
                     }
                 }
+                ui.add_space(6.0);
+                crate::steps_view::show(ui, "maintenance", &m.ctx.steps);
                 ui.add_space(8.0);
             }
             if needs_admin {

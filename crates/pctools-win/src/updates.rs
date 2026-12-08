@@ -3,16 +3,28 @@
 use pctools_core::action::{ActionResult, Change, Mode, Status};
 use pctools_core::format::format_bytes;
 use pctools_core::software::updates::{UpdateStatus, WinUpdate};
+use pctools_core::steps::Steps;
 
+/// What is waiting, asking Microsoft's servers. Can take minutes.
 pub fn status() -> Result<UpdateStatus, String> {
     #[cfg(windows)]
-    return crate::windows::update::status().map_err(|e| format!("{e:#}"));
+    return crate::windows::update::status(true).map_err(|e| format!("{e:#}"));
     #[cfg(not(windows))]
     Err("Windows Update is only on Windows".into())
 }
 
-/// Previews or installs `chosen`. Installing needs administrator rights.
-pub fn install(chosen: &[WinUpdate], mode: Mode, is_admin: bool, step: &dyn Fn(&str)) -> ActionResult {
+/// What was waiting at Windows Update's last check, from the list it keeps
+/// on the PC. Takes seconds; shown while [`status`] runs.
+pub fn status_on_pc() -> Result<UpdateStatus, String> {
+    #[cfg(windows)]
+    return crate::windows::update::status(false).map_err(|e| format!("{e:#}"));
+    #[cfg(not(windows))]
+    Err("Windows Update is only on Windows".into())
+}
+
+/// Previews or installs `chosen`, writing each step to `steps`. Installing
+/// needs administrator rights; `cancelled` can stop it during the download.
+pub fn install(chosen: &[WinUpdate], mode: Mode, is_admin: bool, steps: &Steps, cancelled: &dyn Fn() -> bool) -> ActionResult {
     let total: u64 = chosen.iter().map(|u| u.size).sum();
     let mut r = ActionResult::simple(
         "windows-update",
@@ -52,7 +64,7 @@ pub fn install(chosen: &[WinUpdate], mode: Mode, is_admin: bool, step: &dyn Fn(&
     #[cfg(windows)]
     {
         let ids: Vec<String> = chosen.iter().map(|u| u.id.clone()).collect();
-        match crate::windows::update::install(&ids, step) {
+        match crate::windows::update::install(&ids, steps, cancelled) {
             Ok((code, installed, failed, restart)) => {
                 (r.status, r.detail) = pctools_core::software::updates::install_outcome(code, installed, &failed, restart);
                 r.restart_required = restart;
@@ -65,7 +77,7 @@ pub fn install(chosen: &[WinUpdate], mode: Mode, is_admin: bool, step: &dyn Fn(&
     }
     #[cfg(not(windows))]
     {
-        let _ = step;
+        let _ = (steps, cancelled);
         r.status = Status::Failed;
         r.detail = "Windows Update is only on Windows".into();
     }

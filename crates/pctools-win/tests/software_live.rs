@@ -37,12 +37,25 @@ fn windows_update_reports() {
             for u in &s.pending {
                 println!("  {} {:?} {} optional={}", u.title, u.kb, u.size, u.optional);
             }
-            let r = pctools_win::updates::install(&s.pending, Mode::Preview, true, &|_| {});
+            let r = pctools_win::updates::install(&s.pending, Mode::Preview, true, &pctools_core::steps::Steps::new(), &|| false);
             assert_ne!(r.status, Status::Failed);
         }
         // A runner can have the service disabled or no route to Microsoft.
         Err(e) => println!("Windows Update unavailable after {:.1} s: {e}", t.elapsed().as_secs_f32()),
     }
+    // The list kept on the PC, shown while the online check runs, comes
+    // back quickly; it may be empty on a runner that never checked.
+    let t = Instant::now();
+    let on_pc = pctools_win::updates::status_on_pc();
+    println!(
+        "On the PC in {:.1} s: {:?}",
+        t.elapsed().as_secs_f32(),
+        on_pc.as_ref().map(|s| s.summary())
+    );
+    assert!(
+        t.elapsed().as_secs() < 60,
+        "reading the kept list shouldn't take as long as asking online"
+    );
 }
 
 #[test]

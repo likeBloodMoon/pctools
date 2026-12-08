@@ -681,6 +681,7 @@ pub mod software {
     use pctools_core::software::apps::{InstalledApp, REMOVABLE};
     use pctools_core::software::updates::{UpdateStatus, WinUpdate};
     use pctools_core::software::winget::AppUpgrade;
+    use pctools_core::steps::Steps;
 
     pub fn status() -> UpdateStatus {
         let u = |id: &str, title: &str, kb: &str, size: u64, severity: &str, driver: bool, optional: bool| WinUpdate {
@@ -738,17 +739,46 @@ pub mod software {
         }
     }
 
-    pub fn install(chosen: &[WinUpdate], step: &dyn Fn(&str)) -> ActionResult {
-        step(&format!(
+    /// Walks through what a real install shows, a little faster.
+    pub fn install(chosen: &[WinUpdate], steps: &Steps) -> ActionResult {
+        use pctools_core::steps::Outcome;
+        let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        steps.begin("Finding the chosen updates");
+        pause(600);
+        steps.finish(Outcome::Done, format!("Found {0} of {0}.", chosen.len()));
+        steps.begin(format!(
             "Downloading {}",
             pctools_core::format::count(chosen.len() as u64, "update")
         ));
-        std::thread::sleep(std::time::Duration::from_secs(4));
-        step(&format!(
-            "Installing {}",
-            pctools_core::format::count(chosen.len() as u64, "update")
-        ));
-        std::thread::sleep(std::time::Duration::from_secs(4));
+        for (i, u) in chosen.iter().enumerate() {
+            steps.line(&format!("Downloading {}", u.title));
+            for p in 0..=10 {
+                steps.progress(
+                    Some((i as f32 + p as f32 / 10.0) / chosen.len() as f32),
+                    format!("{} of {}: {}, downloading", i + 1, chosen.len(), u.title),
+                );
+                pause(150);
+            }
+        }
+        steps.finish(Outcome::Done, "Downloaded.");
+        steps.begin(format!("Installing {}", pctools_core::format::count(chosen.len() as u64, "update")));
+        for (i, u) in chosen.iter().enumerate() {
+            steps.line(&format!("Installing {}", u.title));
+            for p in 0..=10 {
+                steps.progress(
+                    Some((i as f32 + p as f32 / 10.0) / chosen.len() as f32),
+                    format!("{} of {}: {}, {}%", i + 1, chosen.len(), u.title, p * 10),
+                );
+                pause(150);
+            }
+            steps.line(&format!("Installed: {}", u.title));
+        }
+        steps.finish(Outcome::Done, format!("{0} of {0} installed.", chosen.len()));
+        steps.note(
+            Outcome::Warning,
+            "Restart needed",
+            "Windows finishes these updates while it restarts.",
+        );
         let mut r = ActionResult::simple(
             "windows-update",
             Mode::Apply,

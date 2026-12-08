@@ -284,6 +284,8 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
                     ui::caption(ui, "Stopping after this step…");
                 }
             });
+            ui.add_space(6.0);
+            crate::steps_view::show(ui, "repair", &r.ctx.steps);
             return;
         }
         if let Some((ids, plan)) = r.plan.clone() {
@@ -292,6 +294,8 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
         }
         if let Some((_, results)) = r.job.done() {
             results_panel(r, ui, results);
+            ui.add_space(6.0);
+            crate::steps_view::show(ui, "repair", &r.ctx.steps);
             ui.add_space(8.0);
         }
         ui.label(

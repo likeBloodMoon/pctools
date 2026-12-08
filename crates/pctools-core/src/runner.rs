@@ -98,6 +98,7 @@ pub fn run(
             continue;
         }
         on_start(i, *action);
+        ctx.steps.begin(action.title());
         let verb = if mode == Mode::Preview { "Previewing" } else { "Running" };
         logger.info(format!("{verb} {}", action.id()));
         let started = Instant::now();
@@ -110,6 +111,7 @@ pub fn run(
             Status::Warning => logger.warn(line),
             _ => logger.info(line),
         }
+        ctx.steps.finish(result.status.into(), result.detail.clone());
         logger.record(&result, action.title(), action.undo());
         results.push(result);
     }
@@ -211,12 +213,17 @@ mod tests {
         let reg = registry();
         let chosen = select(&reg, &["crashy", "temp"], false).unwrap();
         let mut started = Vec::new();
-        let results = run(&chosen, Mode::Apply, &ActionContext::new(false), &quiet_logger(), |i, a| {
-            started.push((i, a.id()))
-        });
+        let ctx = ActionContext::new(false);
+        let results = run(&chosen, Mode::Apply, &ctx, &quiet_logger(), |i, a| started.push((i, a.id())));
         assert_eq!(started, vec![(0, "crashy"), (1, "temp")]);
         assert_eq!(results[0].status, Status::Failed);
         assert_eq!(results[1].status, Status::Success);
+        // Each action is a step, ended the way its result ended.
+        let steps = ctx.steps.snapshot();
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].outcome, crate::steps::Outcome::Failed);
+        assert_eq!(steps[0].detail, results[0].detail);
+        assert_eq!(steps[1].outcome, crate::steps::Outcome::Done);
         assert_eq!(crate::exit::from_results(&results), crate::exit::FAILED);
     }
 

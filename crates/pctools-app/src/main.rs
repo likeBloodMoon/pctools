@@ -19,6 +19,7 @@ mod schedules;
 mod settings;
 mod sleeptab;
 mod software;
+mod steps_view;
 mod theme;
 mod tweaks;
 mod ui;

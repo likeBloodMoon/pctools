@@ -179,4 +179,49 @@ fn render() {
         }
         canvas.save(&dir.join(format!("{}.ppm", page.title().to_lowercase())));
     }
+
+    // The detail view under a run, open, part way through.
+    let steps = pctools_core::steps::Steps::new();
+    use pctools_core::steps::Outcome;
+    steps.note(Outcome::Done, "Creating a restore point", "Restore point 41 was made first.");
+    steps.begin("Repair the Windows image");
+    steps.line("Repairing the Windows image: dism.exe /Online /Cleanup-Image /RestoreHealth");
+    steps.line("Deployment Image Servicing and Management tool");
+    steps.line("Version: 10.0.26100.1");
+    steps.line("Image Version: 10.0.26300.7171");
+    steps.finish(Outcome::Done, "The image is healthy now.");
+    steps.begin("Check and repair system files");
+    steps.line("Beginning system scan.  This process will take some time.");
+    steps.line("Beginning verification phase of system scan.");
+    steps.progress(Some(0.62), "Checking system files: Verification 62% complete.");
+    let mut last = None;
+    for _ in 0..60 {
+        time += 1.0 / 60.0;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.add_space(40.0);
+                crate::ui::card(ui, |ui| {
+                    let id = ui.make_persistent_id(("steps", "shot"));
+                    ui.data_mut(|d| d.insert_temp(id, true));
+                    crate::steps_view::show(ui, "shot", &steps);
+                });
+            });
+        });
+        canvas.apply(&out.textures_delta);
+        out.textures_delta.clear();
+        last = Some(out);
+    }
+    let out = last.unwrap();
+    canvas.px = vec![[0.0, 0.0, 0.0, 1.0]; canvas.w * canvas.h];
+    for prim in ctx.tessellate(out.shapes, ppp) {
+        if let epaint::Primitive::Mesh(mesh) = &prim.primitive {
+            canvas.mesh(prim.clip_rect, mesh, ppp);
+        }
+    }
+    canvas.save(&dir.join("steps.ppm"));
 }

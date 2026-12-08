@@ -29,6 +29,7 @@ pub mod services;
 pub mod sleep;
 pub mod snapshot;
 pub mod software;
+pub mod steps;
 pub mod tweaks;
 pub mod usage;
 pub mod winspace;

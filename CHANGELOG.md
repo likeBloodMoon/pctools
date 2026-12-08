@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 (in progress)
+
+- **Step by step**: every Windows Update install, app update, app removal, repair and cleanup has a small arrow under it that opens its steps as a timeline: what ran, for how long, how far along it is, what it found and what the tool printed. It opens by itself when a step fails, and "Copy all" puts the whole run on the clipboard.
+- **Windows Update installs start straight away.** Installing used to ask Microsoft's servers for the whole list again before downloading anything, which can take several minutes with nothing on screen but "Looking up the updates". It now reads the list Windows Update keeps on the PC, in seconds, and only goes online for an update that isn't in it.
+- **Windows Update shows real progress**: the download shows which update, how much of how much and when it is checking the files; the install shows each update's percentage. Each update's result is listed with its error code in plain words. Stop works during the download; an install that has begun is let finish.
+- **Checking for updates shows something at once**: while Microsoft's servers are asked, which Windows Update can take minutes over, the page shows what was waiting at Windows Update's last check.
+
 ## 0.8.0
 
 - **Storage** reads an NTFS drive's file table directly as administrator, so a whole drive takes seconds instead of minutes. Folders are walked first and switch to the table if the walk takes more than 3 seconds: on a CI runner, Program Files took 113 s to walk and 6 s from the table, with totals within 0.2%. A file with several hard links counts once, under its first name inside what you scanned. Without admin rights, on FAT or exFAT drives and on network shares it walks the folders as before, and the result says which way it was read.

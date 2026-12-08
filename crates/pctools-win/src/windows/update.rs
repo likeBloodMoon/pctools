@@ -1,13 +1,19 @@
 //! Windows Update through the Windows Update Agent's COM API: what is
 //! waiting, the last install, and installing chosen updates.
 
+use std::time::Duration;
+
 use anyhow::{Context, Result};
+use pctools_core::format::{count, format_bytes};
 use pctools_core::software::updates::{UpdateStatus, WinUpdate, from_ole_date};
+use pctools_core::steps::{Outcome, Steps};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::System::UpdateAgent::{
     ISystemInformation, IUpdate, IUpdate3, IUpdateCollection, IUpdateSearcher, IUpdateSession, SystemInformation, UpdateCollection,
-    UpdateSession, irbNeverReboots, orcSucceeded, uoInstallation, utDriver,
+    UpdateSession, dphInitializing, dphVerifying, irbNeverReboots, orcAborted, orcFailed, orcSucceeded, orcSucceededWithErrors,
+    uoInstallation, utDriver,
 };
+use windows::Win32::System::Variant::VARIANT;
 use windows::core::{BSTR, Interface};
 
 /// Not installed and not hidden: what Settings shows, optional ones included.
@@ -63,11 +69,15 @@ fn describe(u: &IUpdate) -> Result<WinUpdate> {
     }
 }
 
-pub fn status() -> Result<UpdateStatus> {
+/// What is waiting. `online` asks Microsoft's servers, which can take
+/// minutes; otherwise the list Windows Update kept from its last check is
+/// read, in seconds.
+pub fn status(online: bool) -> Result<UpdateStatus> {
     let session = session()?;
     // SAFETY: plain COM calls on live interfaces.
     unsafe {
         let searcher = session.CreateUpdateSearcher()?;
+        searcher.SetOnline(online.into())?;
         let pending = search(&searcher)?.iter().filter_map(|u| describe(u).ok()).collect();
         let restart_pending = CoCreateInstance::<_, ISystemInformation>(&SystemInformation, None, CLSCTX_INPROC_SERVER)
             .and_then(|s| s.RebootRequired())
@@ -103,53 +113,287 @@ fn paused_until() -> Option<String> {
     (t > chrono::Utc::now()).then(|| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string())
 }
 
-/// Downloads and installs the updates with these ids. `step` is told what is
-/// happening. Returns (result code, installed, failed titles, restart).
-pub fn install(ids: &[String], step: &dyn Fn(&str)) -> Result<(i32, usize, Vec<String>, bool)> {
-    let session = session()?;
-    // SAFETY: plain COM calls on live interfaces.
-    unsafe {
-        step("Looking up the updates");
-        let chosen: Vec<IUpdate> = search(&session.CreateUpdateSearcher()?)?
-            .into_iter()
-            .filter(|u| {
-                u.Identity()
-                    .and_then(|i| i.UpdateID())
-                    .is_ok_and(|id| ids.contains(&id.to_string()))
-            })
-            .collect();
-        if chosen.is_empty() {
-            anyhow::bail!("none of these updates is waiting any more");
+/// Windows Update's asynchronous download and install want a progress and
+/// a "finished" callback. PC Tools asks the job how far it is instead, every
+/// half second, so all four callbacks are one static object that does
+/// nothing: they share the layout IUnknown plus `Invoke(job, args)`.
+mod quiet {
+    use std::ffi::c_void;
+
+    use windows::Win32::Foundation::{E_NOINTERFACE, S_OK};
+    use windows::Win32::System::UpdateAgent::{
+        IDownloadCompletedCallback, IDownloadProgressChangedCallback, IInstallationCompletedCallback, IInstallationProgressChangedCallback,
+    };
+    use windows::core::{GUID, HRESULT, IUnknown, Interface};
+
+    #[repr(C)]
+    struct Vtable {
+        query: unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HRESULT,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        invoke: unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void) -> HRESULT,
+    }
+
+    #[repr(C)]
+    struct Object {
+        vtable: &'static Vtable,
+    }
+
+    unsafe extern "system" fn query(this: *mut c_void, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+        // SAFETY: COM passes a valid IID and out pointer.
+        unsafe {
+            let iid = *iid;
+            let ours = [
+                IUnknown::IID,
+                IDownloadProgressChangedCallback::IID,
+                IDownloadCompletedCallback::IID,
+                IInstallationProgressChangedCallback::IID,
+                IInstallationCompletedCallback::IID,
+            ];
+            if ours.contains(&iid) {
+                *out = this;
+                S_OK
+            } else {
+                *out = std::ptr::null_mut();
+                E_NOINTERFACE
+            }
         }
+    }
+
+    // A static object: counting references would change nothing.
+    unsafe extern "system" fn add_ref(_: *mut c_void) -> u32 {
+        1
+    }
+    unsafe extern "system" fn release(_: *mut c_void) -> u32 {
+        1
+    }
+    unsafe extern "system" fn invoke(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> HRESULT {
+        S_OK
+    }
+
+    static VTABLE: Vtable = Vtable {
+        query,
+        add_ref,
+        release,
+        invoke,
+    };
+    static OBJECT: Object = Object { vtable: &VTABLE };
+
+    /// The object's address, shareable between threads: it never changes.
+    struct Address(*mut c_void);
+    // SAFETY: the address of an immutable static, never written through.
+    unsafe impl Sync for Address {}
+    static ADDRESS: Address = Address(&OBJECT as *const Object as *mut c_void);
+
+    /// The callback, as the IUnknown the Begin calls take.
+    pub fn callback() -> &'static IUnknown {
+        // SAFETY: OBJECT is a valid COM object for the life of the process,
+        // and a borrowed interface is never released.
+        unsafe { IUnknown::from_raw_borrowed(&ADDRESS.0) }.expect("a static object is never null")
+    }
+}
+
+const POLL: Duration = Duration::from_millis(500);
+
+fn title(u: &IUpdate) -> String {
+    // SAFETY: a plain COM call on a live interface.
+    unsafe { u.Title() }.map(|t| t.to_string()).unwrap_or_default()
+}
+
+/// "0x80240022: Its downloaded files were incomplete. …"
+fn explain(hresult: i32) -> String {
+    let code = hresult as u32;
+    format!("0x{code:08X}: {}", pctools_core::guide::update_error(code).0)
+}
+
+/// The waiting updates with these ids. The list Windows Update keeps on the
+/// PC is read first, which takes seconds; only if an update isn't in it is
+/// Windows Update asked online, which can take minutes.
+fn find(session: &IUpdateSession, ids: &[String], steps: &Steps) -> Result<Vec<IUpdate>> {
+    let wanted = |u: &IUpdate| {
+        // SAFETY: plain COM calls on a live interface.
+        unsafe { u.Identity().and_then(|i| i.UpdateID()) }.is_ok_and(|id| ids.contains(&id.to_string()))
+    };
+    steps.begin("Finding the chosen updates");
+    // SAFETY: plain COM calls on live interfaces.
+    let searcher = unsafe { session.CreateUpdateSearcher()? };
+    unsafe { searcher.SetOnline(false.into())? };
+    let mut found: Vec<IUpdate> = search(&searcher)
+        .map(|all| all.into_iter().filter(wanted).collect())
+        .unwrap_or_default();
+    if found.len() < ids.len() {
+        steps.progress(
+            None,
+            "Not all on the PC's own list; asking Windows Update online, which can take a few minutes",
+        );
+        // SAFETY: as above.
+        unsafe { searcher.SetOnline(true.into())? };
+        found = search(&searcher)?.into_iter().filter(wanted).collect();
+    }
+    if found.is_empty() {
+        steps.finish(Outcome::Failed, "None of them is waiting any more.");
+        anyhow::bail!("none of these updates is waiting any more");
+    }
+    steps.finish(Outcome::Done, format!("Found {} of {}.", found.len(), ids.len()));
+    Ok(found)
+}
+
+fn download(
+    session: &IUpdateSession,
+    list: &IUpdateCollection,
+    chosen: &[IUpdate],
+    steps: &Steps,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    // SAFETY: plain COM calls on live interfaces; the callbacks live as long
+    // as the job, which ends before this returns.
+    unsafe {
+        let waiting: Vec<&IUpdate> = chosen.iter().filter(|u| !u.IsDownloaded().is_ok_and(|d| d.as_bool())).collect();
+        if waiting.is_empty() {
+            steps.note(Outcome::Done, "Download", "Already downloaded.");
+            return Ok(());
+        }
+        steps.begin(format!("Downloading {}", count(waiting.len() as u64, "update")));
+        let downloader = session.CreateUpdateDownloader()?;
+        downloader.SetUpdates(list)?;
+        let job = downloader
+            .BeginDownload(quiet::callback(), quiet::callback(), &VARIANT::default())
+            .context("starting the download")?;
+        let mut current = -1;
+        let mut aborted = false;
+        while !job.IsCompleted()?.as_bool() {
+            if cancelled() && !aborted {
+                job.RequestAbort()?;
+                aborted = true;
+                steps.line("Stopping the download");
+            }
+            if let Ok(p) = job.GetProgress() {
+                let index = p.CurrentUpdateIndex().unwrap_or(0);
+                let name = chosen.get(index as usize).map(title).unwrap_or_default();
+                if index != current {
+                    current = index;
+                    steps.line(&format!("Downloading {name}"));
+                }
+                let phase = match p.CurrentUpdateDownloadPhase() {
+                    Ok(x) if x == dphInitializing => "starting",
+                    Ok(x) if x == dphVerifying => "checking the download",
+                    _ => "downloading",
+                };
+                let done = p.TotalBytesDownloaded().map(|d| d.Anonymous2.Lo64).unwrap_or(0);
+                let total = p.TotalBytesToDownload().map(|d| d.Anonymous2.Lo64).unwrap_or(0);
+                let bytes = if total > 0 {
+                    format!(" · {} of {}", format_bytes(done), format_bytes(total))
+                } else {
+                    String::new()
+                };
+                let percent = p.PercentComplete().unwrap_or(0);
+                steps.progress(
+                    Some(percent as f32 / 100.0),
+                    format!("{} of {}: {name}, {phase}{bytes}", index + 1, chosen.len()),
+                );
+            }
+            std::thread::sleep(POLL);
+        }
+        let result = downloader.EndDownload(&job).context("downloading")?;
+        let _ = job.CleanUp();
+        let mut failed = 0;
+        for (i, u) in chosen.iter().enumerate() {
+            if let Ok(r) = result.GetUpdateResult(i as i32)
+                && matches!(r.ResultCode(), Ok(c) if c == orcFailed || c == orcAborted)
+            {
+                failed += 1;
+                steps.line(&format!("Not downloaded: {}: {}", title(u), explain(r.HResult().unwrap_or(0))));
+            }
+        }
+        if aborted {
+            steps.finish(Outcome::Skipped, "Stopped.");
+            anyhow::bail!("stopped during the download");
+        }
+        match (result.ResultCode()?, failed) {
+            (c, 0) if c == orcSucceeded || c == orcSucceededWithErrors => steps.finish(Outcome::Done, "Downloaded."),
+            (_, 0) => steps.finish(Outcome::Failed, explain(result.HResult().unwrap_or(0))),
+            (_, n) => steps.finish(Outcome::Warning, format!("{} couldn't be downloaded.", count(n as u64, "update"))),
+        }
+        Ok(())
+    }
+}
+
+/// Downloads and installs the updates with these ids, writing each step to
+/// `steps`. Stopping is honoured during the download; an install is never
+/// cut off. Returns (result code, installed, failed titles, restart).
+pub fn install(ids: &[String], steps: &Steps, cancelled: &dyn Fn() -> bool) -> Result<(i32, usize, Vec<String>, bool)> {
+    let session = session()?;
+    let chosen = find(&session, ids, steps)?;
+    // SAFETY: plain COM calls on live interfaces; the callbacks live as long
+    // as the job, which ends before this returns.
+    unsafe {
         let list: IUpdateCollection = CoCreateInstance(&UpdateCollection, None, CLSCTX_INPROC_SERVER)?;
         for u in &chosen {
             if !u.EulaAccepted()?.as_bool() {
                 u.AcceptEula()?;
+                steps.note(Outcome::Done, format!("Accepted the licence terms of {}", title(u)), "");
             }
             list.Add(u)?;
         }
-        step(&format!(
-            "Downloading {}",
-            pctools_core::format::count(chosen.len() as u64, "update")
-        ));
-        let downloader = session.CreateUpdateDownloader()?;
-        downloader.SetUpdates(&list)?;
-        downloader.Download().context("downloading")?;
-        step(&format!(
-            "Installing {}",
-            pctools_core::format::count(chosen.len() as u64, "update")
-        ));
+        download(&session, &list, &chosen, steps, cancelled)?;
+
+        steps.begin(format!("Installing {}", count(chosen.len() as u64, "update")));
         let installer = session.CreateUpdateInstaller()?;
         installer.SetUpdates(&list)?;
-        let result = installer.Install().context("installing")?;
+        let job = installer
+            .BeginInstall(quiet::callback(), quiet::callback(), &VARIANT::default())
+            .context("starting the install")?;
+        let mut current = -1;
+        while !job.IsCompleted()?.as_bool() {
+            if let Ok(p) = job.GetProgress() {
+                let index = p.CurrentUpdateIndex().unwrap_or(0);
+                let name = chosen.get(index as usize).map(title).unwrap_or_default();
+                if index != current {
+                    current = index;
+                    steps.line(&format!("Installing {name}"));
+                }
+                let this = p.CurrentUpdatePercentComplete().unwrap_or(0);
+                steps.progress(
+                    Some(p.PercentComplete().unwrap_or(0) as f32 / 100.0),
+                    format!("{} of {}: {name}, {this}%", index + 1, chosen.len()),
+                );
+            }
+            std::thread::sleep(POLL);
+        }
+        let result = installer.EndInstall(&job).context("installing")?;
+        let _ = job.CleanUp();
         let mut installed = 0;
         let mut failed = Vec::new();
         for (i, u) in chosen.iter().enumerate() {
-            match result.GetUpdateResult(i as i32).and_then(|r| r.ResultCode()) {
-                Ok(c) if c == orcSucceeded || c.0 == 3 => installed += 1,
-                _ => failed.push(u.Title().map(|t| t.to_string()).unwrap_or_default()),
+            let name = title(u);
+            match result.GetUpdateResult(i as i32) {
+                Ok(r) => match r.ResultCode() {
+                    Ok(c) if c == orcSucceeded => {
+                        installed += 1;
+                        steps.line(&format!("Installed: {name}"));
+                    }
+                    Ok(c) if c == orcSucceededWithErrors => {
+                        installed += 1;
+                        steps.line(&format!("Installed with errors: {name}"));
+                    }
+                    _ => {
+                        steps.line(&format!("Failed: {name}: {}", explain(r.HResult().unwrap_or(0))));
+                        failed.push(name);
+                    }
+                },
+                Err(_) => failed.push(name),
             }
         }
-        Ok((result.ResultCode()?.0, installed, failed, result.RebootRequired()?.as_bool()))
+        let restart = result.RebootRequired()?.as_bool();
+        let summary = format!("{} of {} installed.", installed, chosen.len());
+        steps.finish(if failed.is_empty() { Outcome::Done } else { Outcome::Warning }, summary);
+        if restart {
+            steps.note(
+                Outcome::Warning,
+                "Restart needed",
+                "Windows finishes these updates while it restarts.",
+            );
+        }
+        Ok((result.ResultCode()?.0, installed, failed, restart))
     }
 }

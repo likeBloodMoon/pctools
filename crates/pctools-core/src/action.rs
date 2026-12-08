@@ -73,6 +73,8 @@ pub struct ActionContext {
     /// Repairs go ahead without a restore point. Only ever set by an
     /// explicit choice: a checkbox in the window, `--no-restore-point`.
     pub allow_no_restore_point: bool,
+    /// The run's steps, shown under it in the window.
+    pub steps: Arc<crate::steps::Steps>,
 }
 
 impl ActionContext {
@@ -81,6 +83,7 @@ impl ActionContext {
             is_admin,
             progress: Arc::new(ScanProgress::default()),
             allow_no_restore_point: false,
+            steps: Arc::new(crate::steps::Steps::new()),
         }
     }
 
