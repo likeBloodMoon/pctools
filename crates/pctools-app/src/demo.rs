@@ -46,7 +46,7 @@ impl SystemProbe for DemoProbe {
         Ok(vec![
             DiskHealth {
                 friendly_name: "WD_BLACK SN850X 2000GB".into(),
-                serial_number: String::new(),
+                serial_number: "WD-DEMO-0001".into(),
                 media_type: "SSD".into(),
                 bus_type: "NVMe".into(),
                 size: 2_000_000_000_000,
@@ -129,6 +129,44 @@ impl SystemProbe for DemoProbe {
 
 /// Canned network results, shaped like a home Wi-Fi with a busy channel
 /// and a cable modem with bufferbloat.
+/// Two months of samples matching the demo drives: C: filling about 3 GB
+/// a day with one cleanup, D: steady, the NVMe drive slowly wearing.
+pub fn disk_history() -> Vec<pctools_core::diskhistory::Sample> {
+    use pctools_core::diskhistory::{DiskSample, Sample, VolumeSample};
+    let now = chrono::Local::now();
+    (0..=60)
+        .rev()
+        .map(|d: i64| {
+            let day = 60 - d;
+            let mut c = 1_688e9 - d as f64 * 3.1e9 + ((day * 7) % 5) as f64 * 1.5e9;
+            if day < 25 {
+                c += 30e9;
+            }
+            Sample {
+                time: now - chrono::Duration::days(d) - chrono::Duration::hours(2),
+                volumes: vec![
+                    VolumeSample {
+                        drive: "C:".into(),
+                        size: 2_000_000_000_000,
+                        used: c as u64,
+                    },
+                    VolumeSample {
+                        drive: "D:".into(),
+                        size: 1_000_000_000_000,
+                        used: 939_000_000_000 + (day % 3) as u64 * 400_000_000,
+                    },
+                ],
+                disks: vec![DiskSample {
+                    serial: "WD-DEMO-0001".into(),
+                    name: "WD_BLACK SN850X 2000GB".into(),
+                    wear: Some(1 + day as u32 / 30),
+                    temperature_c: Some(41),
+                }],
+            }
+        })
+        .collect()
+}
+
 pub fn winspace() -> pctools_core::winspace::WindowsSpace {
     use pctools_core::winspace::{Item, Kind, WindowsSpace};
     const GB: u64 = 1 << 30;

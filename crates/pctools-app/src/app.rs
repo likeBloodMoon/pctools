@@ -141,6 +141,9 @@ pub struct PcToolsApp {
     pub history: crate::history::HistoryPage,
     pub diagnose: crate::diagnose::DiagnosePage,
     pub winspace: crate::winspace::WinSpace,
+    /// Drive space and wear over time, reread after each health check.
+    pub disk_history: Vec<pctools_core::diskhistory::Sample>,
+    disk_history_for: Option<chrono::DateTime<chrono::Local>>,
     /// Where the last exported report went, or why it could not be saved.
     pub saved_report: Option<Result<PathBuf, String>>,
     pub status: Option<String>,
@@ -188,6 +191,8 @@ impl PcToolsApp {
             history: crate::history::HistoryPage::default(),
             diagnose: crate::diagnose::DiagnosePage::default(),
             winspace: crate::winspace::WinSpace::default(),
+            disk_history: Vec::new(),
+            disk_history_for: None,
             saved_report: None,
             status: None,
         };
@@ -208,6 +213,12 @@ impl PcToolsApp {
             } else {
                 build_report(&WindowsProbe, &ReportOptions::default())
             };
+            if !crate::demo::enabled() {
+                let sample = pctools_core::diskhistory::Sample::from_report(&report);
+                if let Err(e) = pctools_core::diskhistory::History::at(pctools_core::diskhistory::History::default_path()).record(&sample) {
+                    logger.warn(format!("Disk history not saved: {e}"));
+                }
+            }
             logger.info(format!(
                 "Health report: score {} ({}), {}, {} of {} checks read, {} ms",
                 report.score,
@@ -342,6 +353,16 @@ impl PcToolsApp {
 impl eframe::App for PcToolsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.health.poll();
+        if let Some(r) = self.health.done()
+            && self.disk_history_for != Some(r.generated)
+        {
+            self.disk_history_for = Some(r.generated);
+            self.disk_history = if crate::demo::enabled() {
+                crate::demo::disk_history()
+            } else {
+                pctools_core::diskhistory::History::at(pctools_core::diskhistory::History::default_path()).read()
+            };
+        }
         self.scan.job.poll();
         self.maintenance.job.poll();
         if self.health.is_running()

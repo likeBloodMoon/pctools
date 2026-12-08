@@ -332,6 +332,8 @@ fn speed_lines(ui: &mut Ui, points: &[(f64, f64, Phase)], latency: &[(f64, Optio
             unit: "Mbit/s",
             x_min_span: if live { 18.0 } else { 0.0 },
             height,
+            x_label: None,
+            zoom: false,
         },
     );
     ui.add_space(10.0);
@@ -365,6 +367,8 @@ fn speed_lines(ui: &mut Ui, points: &[(f64, f64, Phase)], latency: &[(f64, Optio
             unit: "ms",
             x_min_span: if live { 18.0 } else { 0.0 },
             height: height * 0.75,
+            x_label: None,
+            zoom: false,
         },
     );
 }

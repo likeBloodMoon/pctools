@@ -60,6 +60,11 @@ pub struct LineChart<'a> {
     /// every half second.
     pub x_min_span: f64,
     pub height: f32,
+    /// How x values read on the axis and in the hover; seconds if `None`.
+    pub x_label: Option<Box<dyn Fn(f64) -> String>>,
+    /// Fit the y axis to the data instead of starting at zero, for slow
+    /// trends like a drive filling up.
+    pub zoom: bool,
 }
 
 /// A rounded "nice" maximum and its step, with at most `ticks` steps:
@@ -158,14 +163,25 @@ pub fn line_chart(ui: &mut Ui, chart: LineChart) -> Response {
 
     let all = chart.series.iter().flat_map(|s| s.points.iter());
     let x_max = all.clone().map(|p| p.0).fold(chart.x_min_span, f64::max);
-    let y_data = all.filter_map(|p| p.1).fold(0.0, f64::max);
-    let (y_max, y_step) = nice_scale(y_data * 1.08, 4);
+    let y_data = all.clone().filter_map(|p| p.1).fold(0.0, f64::max);
+    let (y_lo, y_max, y_step) = if chart.zoom {
+        let low = all.filter_map(|p| p.1).fold(f64::MAX, f64::min).min(y_data);
+        let (span, step) = nice_scale(((y_data - low) * 1.4).max(1.0), 4);
+        let mut lo = ((low - (span - (y_data - low)) / 2.0) / step).floor().max(0.0) * step;
+        if chart.unit == "%" && lo + span > 100.0 {
+            lo = (100.0 - span).max(0.0);
+        }
+        (lo, lo + span, step)
+    } else {
+        let (max, step) = nice_scale(y_data * 1.08, 4);
+        (0.0, if chart.unit == "%" { max.min(100.0) } else { max }, step)
+    };
     let label_w = painter.layout_no_wrap(number(y_max), font.clone(), pal.text3).size().x + 10.0;
     let plot = Rect::from_min_max(rect.min + Vec2::new(label_w, 6.0), rect.max - Vec2::new(4.0, 18.0));
     let to_screen = |x: f64, y: f64| {
         Pos2::new(
             plot.left() + (x / x_max) as f32 * plot.width(),
-            plot.bottom() - (y / y_max) as f32 * plot.height(),
+            plot.bottom() - ((y - y_lo) / (y_max - y_lo)) as f32 * plot.height(),
         )
     };
 
@@ -189,11 +205,33 @@ pub fn line_chart(ui: &mut Ui, chart: LineChart) -> Response {
         }
     }
 
+    // Without bands, a few dates or times along the bottom.
+    if chart.bands.is_empty()
+        && let Some(label) = &chart.x_label
+    {
+        let n = ((plot.width() / 140.0) as usize).clamp(2, 6);
+        for k in 0..n {
+            let x = x_max * k as f64 / (n - 1) as f64;
+            let align = match k {
+                0 => Align2::LEFT_BOTTOM,
+                k if k == n - 1 => Align2::RIGHT_BOTTOM,
+                _ => Align2::CENTER_BOTTOM,
+            };
+            painter.text(
+                Pos2::new(to_screen(x, 0.0).x, rect.bottom() - 2.0),
+                align,
+                label(x),
+                font.clone(),
+                pal.text3,
+            );
+        }
+    }
+
     // Grid: a few quiet horizontal lines with their values.
-    let mut y = 0.0;
+    let mut y = y_lo;
     while y <= y_max + 1e-9 {
         let at = to_screen(0.0, y).y;
-        if y == 0.0 {
+        if y == y_lo {
             painter.line_segment(
                 [Pos2::new(plot.left(), at), Pos2::new(plot.right(), at)],
                 Stroke::new(1.0, pal.divider),
@@ -278,7 +316,7 @@ pub fn line_chart(ui: &mut Ui, chart: LineChart) -> Response {
             painter.text(
                 bubble.min + Vec2::new(10.0, 6.0),
                 Align2::LEFT_TOP,
-                format!("{x:.1} s"),
+                chart.x_label.as_ref().map_or_else(|| format!("{x:.1} s"), |l| l(x)),
                 font.clone(),
                 pal.text3,
             );

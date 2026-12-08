@@ -119,6 +119,9 @@ pub fn storage(r: &StorageReport) -> String {
             format_bytes(d.size),
             d.pressure.label()
         );
+        if let Some((_, f)) = r.forecasts.iter().find(|(drive, _)| drive == &d.drive) {
+            let _ = writeln!(out, "      {}", pctools_core::diskhistory::describe_space(f));
+        }
     }
     if let Some(u) = &r.usage {
         let _ = writeln!(

@@ -239,7 +239,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
         }
 
         ui::section(ui, "Drives");
-        drive_rows(ui, report);
+        drive_rows(ui, report, &app.disk_history);
         if let Some(freed) = app.maintenance.last_freed {
             ui.add_space(6.0);
             ui::caption(ui, &format!("Your last cleanup freed {}.", format_bytes(freed)));
@@ -247,7 +247,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
     });
 }
 
-fn drive_rows(ui: &mut Ui, report: &HealthReport) {
+fn drive_rows(ui: &mut Ui, report: &HealthReport, history: &[pctools_core::diskhistory::Sample]) {
     if report.disk_space.is_empty() {
         ui::info_bar(ui, Level::Neutral, "", "The drive list could not be read.");
     }
@@ -257,12 +257,16 @@ fn drive_rows(ui: &mut Ui, report: &HealthReport) {
         } else {
             format!("{}  {}", disk.drive, disk.label)
         };
-        let desc = format!(
+        let mut desc = format!(
             "{} free of {} · {}",
             format_bytes(disk.free),
             format_bytes(disk.size),
             disk.file_system
         );
+        if let Some(f) = pctools_core::diskhistory::space(history, &disk.drive) {
+            desc.push('\n');
+            desc.push_str(&pctools_core::diskhistory::describe_space(&f));
+        }
         ui.push_id(&disk.drive, |ui| {
             ui::settings_row(ui, icon::HARD_DRIVE, &title, &desc, |ui| {
                 let level = widgets::pressure_level(disk.pressure);
@@ -272,6 +276,59 @@ fn drive_rows(ui: &mut Ui, report: &HealthReport) {
             });
         });
     }
+}
+
+/// Each drive's used space as a share of its size, over the recorded days.
+fn space_over_time(ui: &mut Ui, history: &[pctools_core::diskhistory::Sample]) {
+    let (Some(first), Some(last)) = (history.first(), history.last()) else {
+        return;
+    };
+    if (last.time - first.time).num_hours() < 24 || history.len() < 3 {
+        return;
+    }
+    let mut drives: Vec<String> = history.iter().flat_map(|s| s.volumes.iter().map(|v| v.drive.clone())).collect();
+    drives.sort();
+    drives.dedup();
+    let day = |t: chrono::DateTime<chrono::Local>| (t - first.time).num_seconds() as f64 / 86_400.0;
+    let series = drives
+        .iter()
+        .take(5)
+        .enumerate()
+        .map(|(i, d)| crate::charts::Series {
+            name: d.as_str(),
+            color: crate::charts::color(i),
+            points: history
+                .iter()
+                .map(|s| {
+                    let v = s.volumes.iter().find(|v| &v.drive == d).filter(|v| v.size > 0);
+                    (day(s.time), v.map(|v| v.used as f64 * 100.0 / v.size as f64))
+                })
+                .collect(),
+            fill: i == 0,
+        })
+        .collect();
+    let start = first.time;
+    ui.add_space(6.0);
+    ui::card(ui, |ui| {
+        ui.label(RichText::new("Space used over time").color(p().text2));
+        crate::charts::line_chart(
+            ui,
+            crate::charts::LineChart {
+                id: "space-history",
+                series,
+                bands: Vec::new(),
+                unit: "%",
+                x_min_span: 0.0,
+                height: (ui.available_width() * 0.14).clamp(120.0, 200.0),
+                x_label: Some(Box::new(move |x| {
+                    (start + chrono::Duration::seconds((x * 86_400.0) as i64))
+                        .format("%-d %b")
+                        .to_string()
+                })),
+                zoom: true,
+            },
+        );
+    });
 }
 
 // ----------------------------------------------------------------- storage ---
@@ -286,7 +343,8 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
     if let Some(report) = app.health.done() {
         let report = report.clone();
         ui::section(ui, "Drives");
-        drive_rows(ui, &report);
+        drive_rows(ui, &report, &app.disk_history);
+        space_over_time(ui, &app.disk_history);
     }
 
     if let Some(crate::winspace::Wish::OpenMaintenance) = crate::winspace::section(&mut app.winspace, ui, app.is_admin) {
@@ -647,6 +705,9 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
                     );
                 }
                 details.extend(disk.concerns.iter().cloned());
+                if let Some(f) = pctools_core::diskhistory::wear(&app.disk_history, disk.serial_number.trim()) {
+                    details.push(pctools_core::diskhistory::describe_wear(&f));
+                }
                 ui.push_id(("disk", i), |ui| {
                     ui::settings_row(ui, icon::HARD_DRIVE, &disk.friendly_name, &details.join(" · "), |ui| {
                         ui::badge(ui, &disk.health_status, level.color());

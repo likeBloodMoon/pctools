@@ -420,6 +420,10 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 report.grade.label(),
                 pctools_core::format::count(report.findings.len() as u64, "finding")
             ));
+            let sample = pctools_core::diskhistory::Sample::from_report(&report);
+            if let Err(e) = pctools_core::diskhistory::History::at(pctools_core::diskhistory::History::default_path()).record(&sample) {
+                logger.warn(format!("Disk history not saved: {e}"));
+            }
             emit(cli, &report, text::health)?;
             // The report itself succeeded; a section it could not read is a warning.
             Ok(if report.unavailable.is_empty() {
@@ -496,7 +500,12 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 logger.info(format!("Scanned {} in {} ms", root.display(), usage.duration_ms));
                 Some(usage)
             };
-            let report = StorageReport { drives, usage };
+            let history = pctools_core::diskhistory::History::at(pctools_core::diskhistory::History::default_path()).read();
+            let forecasts = drives
+                .iter()
+                .filter_map(|d| Some((d.drive.clone(), pctools_core::diskhistory::space(&history, &d.drive)?)))
+                .collect();
+            let report = StorageReport { drives, usage, forecasts };
             emit(cli, &report, text::storage)?;
             let skipped = report.usage.as_ref().is_some_and(|u| u.skipped_folders > 0);
             Ok(if skipped { exit::WARNING } else { exit::SUCCESS })
@@ -1234,6 +1243,8 @@ fn report_path(report: &pctools_core::health::HealthReport, path: Option<&std::p
 pub struct StorageReport {
     pub drives: Vec<pctools_core::model::DiskSpace>,
     pub usage: Option<pctools_core::usage::DiskUsage>,
+    /// Where each drive's use is heading, from the recorded history.
+    pub forecasts: Vec<(String, pctools_core::diskhistory::Forecast)>,
 }
 
 fn emit<T: Serialize + ?Sized>(cli: &Cli, value: &T, render: impl Fn(&T) -> String) -> Result<()> {
