@@ -7,7 +7,6 @@ use std::time::Duration;
 use eframe::egui::{self, RichText, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
-use egui_plot::{Bar, BarChart, Legend, Line, Plot, PlotPoints};
 
 use pctools_core::action::{Action, ActionContext, ActionResult, Mode, Risk, Status};
 use pctools_core::format::format_bytes;
@@ -18,6 +17,7 @@ use pctools_core::net::wifi::{self, Band, WifiStatus};
 use pctools_core::net::{self as net, Diagnosis, Hop, MtuResult, PingStats, Targets};
 use pctools_win::WindowsNet;
 
+use crate::charts;
 use crate::demo;
 use crate::job::Job;
 use crate::theme::{self, p};
@@ -239,8 +239,137 @@ fn verdict(n: &mut Network, ui: &mut Ui) {
     }
 }
 
-fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
+/// The live speed and ping charts: one time axis, with the idle, download
+/// and upload stretches marked behind both.
+fn speed_charts(
+    ui: &mut Ui,
+    points: &[(f64, f64, Phase)],
+    latency: &[(f64, Option<f64>, Phase)],
+    live: Option<Phase>,
+    download: Option<f64>,
+) {
+    let wide = ui.available_width() >= 820.0;
+    if wide {
+        let size = (ui.available_width() * 0.22).clamp(200.0, 280.0);
+        ui.horizontal_top(|ui| {
+            speed_gauge(ui, points, live, download, size);
+            ui.add_space(16.0);
+            ui.vertical(|ui| speed_lines(ui, points, latency, live.is_some()));
+        });
+    } else {
+        ui.vertical_centered(|ui| speed_gauge(ui, points, live, download, 220.0));
+        speed_lines(ui, points, latency, live.is_some());
+    }
+}
+
+fn speed_gauge(ui: &mut Ui, points: &[(f64, f64, Phase)], live: Option<Phase>, download: Option<f64>, size: f32) {
+    let (value, caption, color) = match live {
+        Some(Phase::Upload) => (points.last().map_or(0.0, |p| p.1), "Uploading", charts::color(1)),
+        Some(Phase::Download) => (points.last().map_or(0.0, |p| p.1), "Downloading", charts::color(0)),
+        Some(_) => (0.0, "Measuring ping", charts::color(0)),
+        None => (download.unwrap_or(0.0), "Download", charts::color(0)),
+    };
+    charts::gauge(ui, "speed-gauge", value, caption, color, size);
+}
+
+fn speed_lines(ui: &mut Ui, points: &[(f64, f64, Phase)], latency: &[(f64, Option<f64>, Phase)], live: bool) {
     let pal = p();
+    let height = (ui.available_width() * 0.16).clamp(110.0, 220.0);
+    let span = |phase: Phase| {
+        let times = points
+            .iter()
+            .filter(|p| p.2 == phase)
+            .map(|p| p.0)
+            .chain(latency.iter().filter(|l| l.2 == phase).map(|l| l.0));
+        times.fold(None, |r: Option<(f64, f64)>, t| {
+            Some(r.map_or((t, t), |(a, b)| (a.min(t), b.max(t))))
+        })
+    };
+    let mut bands = Vec::new();
+    let mut from = 0.0;
+    for (phase, label) in [
+        (Phase::Idle, "Idle"),
+        (Phase::Download, "Downloading"),
+        (Phase::Upload, "Uploading"),
+    ] {
+        if let Some((_, end)) = span(phase) {
+            bands.push(charts::Band {
+                from,
+                to: end + 0.25,
+                label,
+            });
+            from = end + 0.25;
+        }
+    }
+    let speed = |phase: Phase| points.iter().filter(|p| p.2 == phase).map(|p| (p.0, Some(p.1))).collect::<Vec<_>>();
+    ui.label(RichText::new("Speed").color(pal.text2));
+    charts::line_chart(
+        ui,
+        charts::LineChart {
+            id: "speed",
+            series: vec![
+                charts::Series {
+                    name: "Download",
+                    color: charts::color(0),
+                    points: speed(Phase::Download),
+                    fill: true,
+                },
+                charts::Series {
+                    name: "Upload",
+                    color: charts::color(1),
+                    points: speed(Phase::Upload),
+                    fill: true,
+                },
+            ],
+            bands: bands
+                .iter()
+                .map(|b| charts::Band {
+                    from: b.from,
+                    to: b.to,
+                    label: b.label,
+                })
+                .collect(),
+            unit: "Mbit/s",
+            x_min_span: if live { 18.0 } else { 0.0 },
+            height,
+        },
+    );
+    ui.add_space(10.0);
+    let ping = |phase: Phase| latency.iter().filter(|l| l.2 == phase).map(|l| (l.0, l.1)).collect::<Vec<_>>();
+    ui.label(RichText::new("Ping").color(pal.text2));
+    charts::line_chart(
+        ui,
+        charts::LineChart {
+            id: "ping",
+            series: vec![
+                charts::Series {
+                    name: "Idle",
+                    color: pal.text2,
+                    points: ping(Phase::Idle),
+                    fill: false,
+                },
+                charts::Series {
+                    name: "While downloading",
+                    color: charts::color(0),
+                    points: ping(Phase::Download),
+                    fill: false,
+                },
+                charts::Series {
+                    name: "While uploading",
+                    color: charts::color(1),
+                    points: ping(Phase::Upload),
+                    fill: false,
+                },
+            ],
+            bands,
+            unit: "ms",
+            x_min_span: if live { 18.0 } else { 0.0 },
+            height: height * 0.75,
+        },
+    );
+}
+
+fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
     ui::section(ui, "Speed and lag under load");
     let mut start = false;
     let mut stop = false;
@@ -265,50 +394,11 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
         });
         let points = n.progress.throughput.lock().map(|t| t.clone()).unwrap_or_default();
         let latency = n.progress.latency.lock().map(|t| t.clone()).unwrap_or_default();
-        if !points.is_empty() {
-            ui.add_space(8.0);
-            let series = |phase| PlotPoints::from(points.iter().filter(|p| p.2 == phase).map(|p| [p.0, p.1]).collect::<Vec<_>>());
-            ui.columns(2, |cols| {
-                Plot::new("throughput")
-                    .height(150.0)
-                    .legend(Legend::default())
-                    .allow_drag(false)
-                    .allow_zoom(false)
-                    .allow_scroll(false)
-                    .include_y(0.0)
-                    .y_axis_label("Mbit/s")
-                    .show(&mut cols[0], |plot| {
-                        plot.line(
-                            Line::new("Download", series(Phase::Download))
-                                .color(pal.accent)
-                                .width(2.0)
-                                .fill(0.0),
-                        );
-                        plot.line(Line::new("Upload", series(Phase::Upload)).color(pal.good).width(2.0).fill(0.0));
-                    });
-                let lat = |phase| {
-                    PlotPoints::from(
-                        latency
-                            .iter()
-                            .filter(|l| l.2 == phase)
-                            .filter_map(|l| l.1.map(|v| [l.0, v]))
-                            .collect::<Vec<_>>(),
-                    )
-                };
-                Plot::new("latency")
-                    .height(150.0)
-                    .legend(Legend::default())
-                    .allow_drag(false)
-                    .allow_zoom(false)
-                    .allow_scroll(false)
-                    .include_y(0.0)
-                    .y_axis_label("Ping, ms")
-                    .show(&mut cols[1], |plot| {
-                        plot.line(Line::new("Idle", lat(Phase::Idle)).color(pal.text3).width(2.0));
-                        plot.line(Line::new("While downloading", lat(Phase::Download)).color(pal.accent).width(2.0));
-                        plot.line(Line::new("While uploading", lat(Phase::Upload)).color(pal.good).width(2.0));
-                    });
-            });
+        if !points.is_empty() || !latency.is_empty() {
+            ui.add_space(10.0);
+            let live = n.speed.is_running().then(|| n.progress.phase());
+            let download = n.speed.done().map(|r| r.download_mbps);
+            speed_charts(ui, &points, &latency, live, download);
         }
     });
     if let Some(r) = n.speed.done() {
@@ -325,16 +415,28 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
                 &mut cols[0],
                 icon::DOWNLOAD_SIMPLE,
                 "Download",
-                &mbit(r.download_mbps),
-                "Steady speed after ramp-up",
+                &if r.download_mbps > 0.0 {
+                    mbit(r.download_mbps)
+                } else {
+                    "–".into()
+                },
+                if r.download_mbps > 0.0 {
+                    "Steady speed after ramp-up"
+                } else {
+                    "Not measured"
+                },
                 Level::Neutral,
             );
             ui::stat_tile(
                 &mut cols[1],
                 icon::UPLOAD_SIMPLE,
                 "Upload",
-                &mbit(r.upload_mbps),
-                "Steady speed after ramp-up",
+                &if r.upload_mbps > 0.0 { mbit(r.upload_mbps) } else { "–".into() },
+                if r.upload_mbps > 0.0 {
+                    "Steady speed after ramp-up"
+                } else {
+                    "Not measured"
+                },
                 Level::Neutral,
             );
             ui::stat_tile(
@@ -462,43 +564,38 @@ fn wifi_section(n: &mut Network, ui: &mut Ui) {
                     })
                     .collect::<Vec<_>>()
             };
-            let bars = |band: Band| {
-                shown(band)
-                    .iter()
-                    .enumerate()
-                    .map(|(i, l)| {
-                        let color = if Some(l.channel) == own && own_band == Some(band) {
-                            pal.accent
-                        } else {
-                            pal.text3
-                        };
-                        Bar::new(i as f64, l.score)
-                            .name(format!("Channel {}", l.channel))
-                            .fill(color)
-                            .width(0.6)
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let labels = |band: Band| shown(band).iter().map(|l| l.channel).collect::<Vec<_>>();
+            let height = (ui.available_width() * 0.09).clamp(90.0, 150.0);
             ui.columns(2, |cols| {
                 for (col, band) in cols.iter_mut().zip([Band::Ghz2_4, Band::Ghz5]) {
-                    let names = labels(band);
-                    Plot::new(format!("channels-{band:?}"))
-                        .height(110.0)
-                        .allow_drag(false)
-                        .allow_zoom(false)
-                        .allow_scroll(false)
-                        .show_grid(false)
-                        .include_y(0.0)
-                        .y_axis_label(band.label())
-                        .x_axis_formatter(move |m, _| {
-                            names
-                                .get(m.value as usize)
-                                .filter(|_| m.value.fract() == 0.0)
-                                .map(|c| c.to_string())
-                                .unwrap_or_default()
+                    let groups = shown(band)
+                        .iter()
+                        .map(|l| {
+                            let yours = own_band == Some(band) && Some(l.channel) == own;
+                            charts::BarGroup {
+                                label: l.channel.to_string(),
+                                segments: vec![(l.score, if yours { charts::color(0) } else { pal.text3.gamma_multiply(0.7) })],
+                                highlight: yours,
+                                tip: format!(
+                                    "Channel {}{}\n{} on this channel",
+                                    l.channel,
+                                    if yours { " (yours)" } else { "" },
+                                    pctools_core::format::count(l.networks as u64, "network")
+                                ),
+                            }
                         })
-                        .show(col, |plot| plot.bar_chart(BarChart::new(band.label(), bars(band))));
+                        .collect();
+                    col.label(RichText::new(band.label()).small().color(pal.text2));
+                    charts::bar_chart(
+                        col,
+                        charts::BarChart {
+                            id: if band == Band::Ghz2_4 { "ch24" } else { "ch5" },
+                            groups,
+                            legend: Vec::new(),
+                            unit: "",
+                            height,
+                            reference: None,
+                        },
+                    );
                 }
             });
             ui::caption(ui, "Lower is quieter. Your channel is highlighted.");

@@ -5,6 +5,7 @@
 
 mod app;
 mod changes;
+mod charts;
 mod demo;
 mod diagnose;
 mod history;

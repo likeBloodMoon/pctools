@@ -2,11 +2,11 @@
 
 use eframe::egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
-use egui_plot::{Bar, BarChart, Legend, Plot};
 
 use pctools_core::boot::{BootReport, top_slow, verdict};
 use pctools_core::crashes::{Confidence, CrashReport, Kind, bugcheck, worst_apps};
 
+use crate::charts;
 use crate::demo;
 use crate::job::Job;
 use crate::theme::{self, p};
@@ -267,48 +267,38 @@ fn boot_tab(ui: &mut Ui, r: &BootReport) {
         ui::section(ui, "Each start, oldest to newest");
         ui::card(ui, |ui| {
             let boots: Vec<_> = r.boots.iter().rev().collect();
-            let top = boots.iter().map(|b| b.total_ms).max().unwrap_or(0) as f64 / 1000.0;
-            let labels: Vec<String> = boots
+            let secs = |ms: u64| ms as f64 / 1000.0;
+            let average = boots.iter().map(|b| secs(b.total_ms)).sum::<f64>() / boots.len().max(1) as f64;
+            let groups = boots
                 .iter()
-                .map(|b| b.time.map(|t| t.format("%-d %b").to_string()).unwrap_or_default())
-                .collect();
-            let main: Vec<Bar> = boots
-                .iter()
-                .enumerate()
-                .map(|(i, b)| Bar::new(i as f64, b.main_path_ms as f64 / 1000.0).width(0.55).fill(pal.accent))
-                .collect();
-            let main_chart = BarChart::new("To the desktop", main).color(pal.accent);
-            let post: Vec<Bar> = boots
-                .iter()
-                .enumerate()
-                .map(|(i, b)| {
-                    Bar::new(i as f64, b.post_boot_ms as f64 / 1000.0)
-                        .width(0.55)
-                        .fill(pal.caution.gamma_multiply(0.8))
+                .map(|b| {
+                    let when = b.time.map(|t| t.format("%-d %b, %H:%M").to_string()).unwrap_or_default();
+                    charts::BarGroup {
+                        label: b.time.map(|t| t.format("%-d %b").to_string()).unwrap_or_default(),
+                        segments: vec![(secs(b.main_path_ms), charts::color(0)), (secs(b.post_boot_ms), charts::color(1))],
+                        highlight: b.degraded,
+                        tip: format!(
+                            "{when}\nDesktop after {:.1} s\nUsable after {:.1} s{}",
+                            secs(b.main_path_ms),
+                            secs(b.total_ms),
+                            if b.degraded { "\nWindows marked this start as slow" } else { "" }
+                        ),
+                    }
                 })
                 .collect();
-            let post_chart = BarChart::new("Until usable", post).color(pal.caution).stack_on(&[&main_chart]);
-            Plot::new("boots")
-                .height(180.0)
-                .allow_drag(false)
-                .allow_zoom(false)
-                .allow_scroll(false)
-                .show_grid([false, true])
-                .include_y(0.0)
-                .include_y(top * 1.3)
-                .y_axis_label("seconds")
-                .legend(Legend::default().position(egui_plot::Corner::LeftTop))
-                .x_axis_formatter(move |m, _| {
-                    labels
-                        .get(m.value as usize)
-                        .filter(|_| m.value.fract() == 0.0)
-                        .cloned()
-                        .unwrap_or_default()
-                })
-                .show(ui, |plot| {
-                    plot.bar_chart(main_chart);
-                    plot.bar_chart(post_chart);
-                });
+            let height = (ui.available_width() * 0.2).clamp(160.0, 280.0);
+            charts::bar_chart(
+                ui,
+                charts::BarChart {
+                    id: "boots",
+                    groups,
+                    legend: vec![("To the desktop", charts::color(0)), ("Until usable", charts::color(1))],
+                    unit: "s",
+                    height,
+                    reference: Some((average, "average")),
+                },
+            );
+            ui::caption(ui, "Seconds from power on. A dot marks a start Windows itself called slow.");
         });
     }
 

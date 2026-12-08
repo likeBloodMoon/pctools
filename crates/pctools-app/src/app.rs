@@ -409,12 +409,16 @@ impl eframe::App for PcToolsApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.multiply_opacity(enter);
-                        // A readable column, as Windows Settings uses.
-                        let width = ui.available_width().min(1080.0);
+                        // A readable column that grows with the window up to
+                        // 1440 px, then stays centred, with wider margins on
+                        // big screens.
+                        let full = ui.available_width();
+                        let margin = (full * 0.03).clamp(24.0, 56.0);
+                        let width = (full - 2.0 * margin).min(1440.0);
                         ui.horizontal(|ui| {
-                            ui.add_space(28.0);
+                            ui.add_space(((full - width) / 2.0).max(margin));
                             ui.vertical(|ui| {
-                                ui.set_width(width - 56.0);
+                                ui.set_width(width);
                                 ui.add_space(24.0 + 14.0 * (1.0 - enter));
                                 ui::set_page_glyph(ui.ctx(), self.page.icon());
                                 match self.page {

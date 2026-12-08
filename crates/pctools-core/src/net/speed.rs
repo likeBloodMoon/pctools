@@ -112,7 +112,8 @@ impl Default for SpeedTargets {
             latency_target: Ipv4Addr::new(1, 1, 1, 1),
             streams: 4,
             phase_secs: 8.0,
-            request_bytes: 100_000_000,
+            // Cloudflare refuses 100 MB and more with 403 Forbidden.
+            request_bytes: 50_000_000,
             curl: default_curl(),
         }
     }
@@ -137,7 +138,7 @@ pub struct SpeedProgress {
     pub cancel: AtomicBool,
     phase: Mutex<Option<Phase>>,
     bytes: AtomicU64,
-    /// (seconds since phase start, Mbit/s over the last half second, phase)
+    /// (seconds since test start, Mbit/s over the last half second, phase)
     pub throughput: Mutex<Vec<(f64, f64, Phase)>>,
     /// (seconds since test start, ms, phase); `None` when a ping was lost.
     pub latency: Mutex<Vec<(f64, Option<f64>, Phase)>>,
@@ -237,8 +238,11 @@ fn ping_loop(
     got
 }
 
-/// Samples the shared byte counter twice a second until `stop`.
-fn sampler(phase: Phase, start: Instant, stop: &AtomicBool, progress: &SpeedProgress) {
+/// Samples the shared byte counter twice a second until `stop`. Times are
+/// stored from the start of the whole test, like the pings, so both share
+/// one time axis.
+fn sampler(phase: Phase, start: Instant, test_start: Instant, stop: &AtomicBool, progress: &SpeedProgress) {
+    let offset = start.saturating_duration_since(test_start).as_secs_f64();
     let mut last = (0.0f64, progress.bytes.load(Ordering::Relaxed));
     while !stop.load(Ordering::Relaxed) && !progress.cancelled() {
         std::thread::sleep(Duration::from_millis(100));
@@ -246,7 +250,7 @@ fn sampler(phase: Phase, start: Instant, stop: &AtomicBool, progress: &SpeedProg
         if t - last.0 >= 0.5 {
             let b = progress.bytes.load(Ordering::Relaxed);
             if let Ok(mut s) = progress.throughput.lock() {
-                s.push((t, mbps(b - last.1, t - last.0), phase));
+                s.push((offset + t, mbps(b - last.1, t - last.0), phase));
             }
             last = (t, b);
         }
@@ -282,7 +286,7 @@ fn run_phase(probe: &dyn NetProbe, targets: &SpeedTargets, phase: Phase, test_st
 
     let loaded = std::thread::scope(|s| {
         let pinger = s.spawn(|| ping_loop(probe, targets.latency_target, test_start, phase, &stop, progress));
-        let sample = s.spawn(|| sampler(phase, start, &stop, progress));
+        let sample = s.spawn(|| sampler(phase, start, test_start, &stop, progress));
         let marker = s.spawn(|| {
             while !stop.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(100));

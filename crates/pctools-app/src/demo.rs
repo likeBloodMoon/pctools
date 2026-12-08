@@ -382,6 +382,16 @@ pub mod net {
     /// Plays a believable test into `progress` over about three seconds.
     pub fn speed(progress: &SpeedProgress) -> SpeedResult {
         let mut t = 0.0;
+        progress.set_phase(Phase::Idle);
+        for i in 0..4 {
+            std::thread::sleep(Duration::from_millis(80));
+            t += 0.5;
+            progress
+                .latency
+                .lock()
+                .unwrap()
+                .push((t, Some(12.5 + (i % 2) as f64 * 1.4), Phase::Idle));
+        }
         for (phase, top, ping) in [(Phase::Download, 312.0, 64.0), (Phase::Upload, 48.0, 140.0)] {
             progress.set_phase(phase);
             for i in 1..=12 {
@@ -395,7 +405,7 @@ pub mod net {
                     .throughput
                     .lock()
                     .unwrap()
-                    .push((x, top * ramp + (i % 3) as f64 * top * 0.02, phase));
+                    .push((t + 0.5, top * ramp + (i % 3) as f64 * top * 0.02, phase));
                 t += 0.5;
                 progress
                     .latency

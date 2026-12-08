@@ -20,6 +20,5 @@ chrono = "0.4.45"
 eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "wgpu", "x11"] }
 egui-phosphor = { version = "0.15.0", features = ["regular", "fill"] }
 egui_extras = "0.38"
-egui_plot = "0.39"
 pctools-core = { path = "../pctools-core" }
 pctools-win = { path = "../pctools-win" }
