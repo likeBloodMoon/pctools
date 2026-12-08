@@ -31,4 +31,13 @@ fn optimising_runs_with_steps() {
     let r = pctools_win::drives::optimise(&d, Mode::Apply, true, &steps, &|| false);
     println!("{}", steps.as_text());
     assert_ne!(r.status, Status::Failed, "{}", r.detail);
+    // The optimiser logs its run; the details read it back.
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    println!(
+        "last optimised after the run: {:?}",
+        pctools_win::drives::details("C:").last_optimised
+    );
+    for xml in pctools_win::drives::optimiser_events(4) {
+        println!("{xml}");
+    }
 }

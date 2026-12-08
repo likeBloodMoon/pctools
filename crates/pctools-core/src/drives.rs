@@ -126,7 +126,7 @@ fn data_values(xml: &str) -> Vec<String> {
 /// the event is about `drive` ("C:").
 pub fn parse_optimised(xml: &str, drive: &str) -> Option<Optimised> {
     let (id, time) = crate::boot::header(xml);
-    if id != 258 || !xml.contains("Defrag") {
+    if id != 258 || !xml.to_ascii_lowercase().contains("defrag") {
         return None;
     }
     let values = data_values(xml);

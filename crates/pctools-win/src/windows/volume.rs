@@ -163,7 +163,7 @@ pub fn details(drive: &str) -> VolumeDetails {
 /// Windows' optimiser's last successful run on `drive`, from the
 /// Application log (event 258).
 fn last_optimised(drive: &str) -> Option<pctools_core::drives::Optimised> {
-    let xpath = "*[System[Provider[@Name='Microsoft-Windows-Defrag'] and EventID=258]]";
+    let xpath = "*[System[Provider[@Name='Microsoft-Windows-Defrag' or @Name='defrag'] and EventID=258]]";
     let events = super::eventlog::query("Application", xpath, 200).ok()?;
     events
         .iter()

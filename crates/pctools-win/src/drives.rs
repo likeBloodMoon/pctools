@@ -18,6 +18,23 @@ pub fn details(drive: &str) -> VolumeDetails {
     }
 }
 
+/// The newest events Windows' optimiser wrote, as XML, for checking what it
+/// records on a given Windows build.
+pub fn optimiser_events(max: usize) -> Vec<String> {
+    #[cfg(windows)]
+    return crate::windows::eventlog::query(
+        "Application",
+        "*[System[Provider[@Name='Microsoft-Windows-Defrag' or @Name='defrag']]]",
+        max,
+    )
+    .unwrap_or_default();
+    #[cfg(not(windows))]
+    {
+        let _ = max;
+        Vec::new()
+    }
+}
+
 /// The optimiser is given this long; a large, badly fragmented hard disk
 /// can take hours.
 const LIMIT: Duration = Duration::from_secs(6 * 3600);
