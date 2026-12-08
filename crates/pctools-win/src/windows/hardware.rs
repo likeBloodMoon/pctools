@@ -47,6 +47,8 @@ pub fn disk_space() -> Result<Vec<DiskSpace>> {
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct PhysicalDisk {
+    #[serde(rename = "__PATH")]
+    path: Option<String>,
     device_id: Option<String>,
     friendly_name: Option<String>,
     serial_number: Option<String>,
@@ -73,9 +75,13 @@ pub fn disk_health() -> Result<Vec<DiskHealth>> {
     let storage = connect("ROOT\\Microsoft\\Windows\\Storage")?;
     let disks: Vec<PhysicalDisk> = query(
         &storage,
-        "SELECT DeviceId, FriendlyName, SerialNumber, MediaType, BusType, Size, HealthStatus FROM MSFT_PhysicalDisk",
+        "SELECT __PATH, ObjectId, DeviceId, FriendlyName, SerialNumber, MediaType, BusType, Size, HealthStatus \
+         FROM MSFT_PhysicalDisk",
     )?;
-    let counters: HashMap<String, ReliabilityCounter> = query::<ReliabilityCounter>(
+    // Listing the counters directly works on some builds; elsewhere the
+    // provider only answers through each disk's association, which is the
+    // route Get-StorageReliabilityCounter takes.
+    let mut counters: HashMap<String, ReliabilityCounter> = query::<ReliabilityCounter>(
         &storage,
         "SELECT DeviceId, Wear, ReadErrorsUncorrected, Temperature, PowerOnHours FROM MSFT_StorageReliabilityCounter",
     )
@@ -83,6 +89,18 @@ pub fn disk_health() -> Result<Vec<DiskHealth>> {
     .into_iter()
     .filter_map(|c| Some((c.device_id.clone()?, c)))
     .collect();
+    for d in &disks {
+        let (Some(id), Some(path)) = (&d.device_id, &d.path) else {
+            continue;
+        };
+        if counters.contains_key(id) {
+            continue;
+        }
+        let wql = format!("ASSOCIATORS OF {{{path}}} WHERE AssocClass = MSFT_PhysicalDiskToStorageReliabilityCounter");
+        if let Some(c) = query::<ReliabilityCounter>(&storage, &wql).ok().and_then(|v| v.into_iter().next()) {
+            counters.insert(id.clone(), c);
+        }
+    }
 
     Ok(disks
         .into_iter()

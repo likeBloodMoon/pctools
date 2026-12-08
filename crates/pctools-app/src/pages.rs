@@ -625,7 +625,14 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
                     details.push(format!("{h} h powered on"));
                 }
                 if !disk.counters_readable {
-                    details.push("wear and errors need admin".into());
+                    details.push(
+                        if app.is_admin {
+                            "doesn't report wear or errors"
+                        } else {
+                            "wear and errors need admin"
+                        }
+                        .into(),
+                    );
                 }
                 details.extend(disk.concerns.iter().cloned());
                 ui.push_id(("disk", i), |ui| {
