@@ -1,7 +1,8 @@
 name: Slow checks
 
-# SFC, CHKDSK and the component store analysis take 2 to 10 minutes each,
-# so they run weekly, by hand, or when the code behind them changes.
+# SFC, CHKDSK, the component store analysis and a full walk of C: take
+# minutes each, so they run weekly, by hand, or when the code behind them
+# changes.
 on:
   schedule:
     - cron: "17 3 * * 0"
@@ -11,6 +12,8 @@ on:
       - crates/pctools-win/src/repair.rs
       - crates/pctools-win/src/dism.rs
       - crates/pctools-win/src/actions.rs
+      - crates/pctools-win/src/windows/mft.rs
+      - crates/pctools-core/src/ntfs.rs
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,4 +31,4 @@ jobs:
         env:
           PCTOOLS_DESTRUCTIVE_TESTS: "1"
           PCTOOLS_SLOW_TESTS: "1"
-        run: cargo test -p pctools-win --locked --test repair_live --test actions_live -- --nocapture
+        run: cargo test -p pctools-win --locked --test repair_live --test actions_live --test storage_live -- --nocapture

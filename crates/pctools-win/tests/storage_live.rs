@@ -82,4 +82,15 @@ fn whole_drive_in_seconds() {
     }
     assert!(u.total_files > 10_000);
     assert!(t.elapsed().as_secs() < 30, "the file table scan should take seconds");
+    if std::env::var("PCTOOLS_SLOW_TESTS").as_deref() == Ok("1") {
+        let t = Instant::now();
+        let walk = usage::scan(Path::new(r"C:\"), &ScanOptions::default(), &ScanProgress::default()).unwrap();
+        println!(
+            "C:\\ walked: {} files, {} bytes in {:.2} s, {} folders skipped",
+            walk.total_files,
+            walk.total_bytes,
+            t.elapsed().as_secs_f32(),
+            walk.skipped_folders
+        );
+    }
 }

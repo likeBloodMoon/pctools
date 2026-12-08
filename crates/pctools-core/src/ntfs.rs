@@ -10,7 +10,9 @@
 //!
 //! Sizes are the logical size of each file's main data stream, the same
 //! number Explorer and the folder walk show. A file with several hard links
-//! is counted once, under its first name.
+//! is counted once: under the first of its names inside the folder being
+//! scanned, so System32's links into the component store count in System32
+//! when that's what you scan, and once on the whole drive.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -73,6 +75,9 @@ pub struct FileRecord {
     pub is_dir: bool,
     /// Parent folder's record and the file's name.
     pub name: Option<(u32, String)>,
+    /// Further hard links to the same file, in other folders or by other
+    /// names.
+    pub links: Vec<(u32, String)>,
     /// Logical size of the main data stream, when this record holds it.
     pub size: Option<u64>,
 }
@@ -120,7 +125,7 @@ pub fn parse_record(record: &mut [u8], number: u32) -> Option<FileRecord> {
         is_dir: flags & 2 != 0,
         ..FileRecord::default()
     };
-    let mut namespace = DOS_NAMESPACE;
+    let mut short = None;
     for attribute in attributes(record) {
         let kind = u32_at(attribute, 0)?;
         let named = attribute[9] != 0;
@@ -129,19 +134,22 @@ pub fn parse_record(record: &mut [u8], number: u32) -> Option<FileRecord> {
             let (Some(parent), Some(&len), Some(&space)) = (u64_at(v, 0), v.get(0x40), v.get(0x41)) else {
                 continue;
             };
-            // The short 8.3 alias only stands in when there's no long name.
-            if found.name.is_some() && (space == DOS_NAMESPACE || namespace != DOS_NAMESPACE) {
-                continue;
-            }
             let Some(raw) = v.get(0x42..0x42 + len as usize * 2) else {
                 continue;
             };
-            let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
             let Ok(parent) = u32::try_from(parent & REFERENCE_MASK) else {
                 continue;
             };
-            found.name = Some((parent, String::from_utf16_lossy(&units)));
-            namespace = space;
+            let units: Vec<u16> = raw.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let name = (parent, String::from_utf16_lossy(&units));
+            // The short 8.3 alias only stands in when there's no long name.
+            if space == DOS_NAMESPACE {
+                short.get_or_insert(name);
+            } else if found.name.is_none() {
+                found.name = Some(name);
+            } else {
+                found.links.push(name);
+            }
         } else if kind == ATTR_DATA && !named {
             if attribute[8] == 0 {
                 found.size = value(attribute).map(|v| v.len() as u64);
@@ -150,6 +158,9 @@ pub fn parse_record(record: &mut [u8], number: u32) -> Option<FileRecord> {
                 found.size = u64_at(attribute, 0x30);
             }
         }
+    }
+    if found.name.is_none() {
+        found.name = short;
     }
     Some(found)
 }
@@ -232,6 +243,9 @@ const SIZED: u8 = 8;
 pub struct Table {
     entries: Vec<Entry>,
     names: HashMap<u32, Box<str>>,
+    /// Hard links beyond each file's first name: file, folder, and the name
+    /// when the file is large enough to be listed.
+    links: Vec<(u32, u32, Option<Box<str>>)>,
     minimum_size: u64,
 }
 
@@ -244,6 +258,7 @@ impl Table {
         Self {
             entries: Vec::with_capacity(records),
             names: HashMap::new(),
+            links: Vec::new(),
             minimum_size,
         }
     }
@@ -266,14 +281,19 @@ impl Table {
             e.size = size;
             e.flags |= SIZED;
         }
-        if let Some((parent, name)) = record.name
-            && e.flags & NAMED == 0
+        let keep = record.is_dir || record.size.is_none_or(|s| s >= self.minimum_size);
+        let mut names = record.name.into_iter().chain(record.links);
+        if e.flags & NAMED == 0
+            && let Some((parent, name)) = names.next()
         {
             e.parent = parent;
             e.flags |= NAMED;
-            if record.is_dir || record.size.is_none_or(|s| s >= self.minimum_size) {
+            if keep {
                 self.names.insert(record.base, name.into_boxed_str());
             }
+        }
+        for (parent, name) in names {
+            self.links.push((record.base, parent, keep.then(|| name.into_boxed_str())));
         }
     }
 
@@ -323,6 +343,18 @@ impl Table {
         result
     }
 
+    /// The path of `record` through folder `parent` (its own, or one of its
+    /// hard links') and `name`.
+    fn file_path(&self, parent: u32, name: Option<&str>, root: u32, root_path: &Path) -> PathBuf {
+        let mut path = if parent == root {
+            root_path.to_path_buf()
+        } else {
+            self.path(parent, root, root_path)
+        };
+        path.push(name.unwrap_or("?"));
+        path
+    }
+
     fn path(&self, record: u32, root: u32, root_path: &Path) -> PathBuf {
         let mut names = Vec::new();
         let mut at = record;
@@ -342,16 +374,27 @@ impl Table {
     pub fn usage(&self, root: u32, root_path: &Path, options: &ScanOptions) -> DiskUsage {
         let mut memo = vec![UNKNOWN; self.entries.len()];
         let mut by_top: HashMap<u32, (u64, u64)> = HashMap::new();
-        let mut large = Vec::new();
+        let mut large: Vec<(u64, u32, u32, Option<&str>)> = Vec::new();
         let (mut total_bytes, mut total_files) = (0u64, 0u64);
+        let mut links: Vec<usize> = (0..self.links.len()).collect();
+        links.sort_by_key(|&i| self.links[i].0);
         for (i, e) in self.entries.iter().enumerate() {
             if e.flags & (IN_USE | NAMED | DIR) != IN_USE | NAMED {
                 continue;
             }
-            let top = self.top(&mut memo, e.parent, root);
-            if top == OUTSIDE {
+            let i = i as u32;
+            // The first name inside the scanned folder decides where the
+            // file counts; a file with none there isn't counted.
+            let first = links.partition_point(|&l| self.links[l].0 < i);
+            let others = links[first..].iter().take_while(|&&l| self.links[l].0 == i);
+            let names = std::iter::once((e.parent, self.names.get(&i).map(|n| &**n)))
+                .chain(others.map(|&l| (self.links[l].1, self.links[l].2.as_deref())));
+            let Some((top, parent, name)) = names
+                .map(|(parent, name)| (self.top(&mut memo, parent, root), parent, name))
+                .find(|(top, ..)| *top != OUTSIDE)
+            else {
                 continue;
-            }
+            };
             total_bytes += e.size;
             total_files += 1;
             if top != AT_ROOT {
@@ -360,10 +403,10 @@ impl Table {
                 t.1 += 1;
             }
             if e.size >= options.minimum_size {
-                large.push((e.size, i as u32));
+                large.push((e.size, i, parent, name));
             }
         }
-        large.sort_by_key(|&(size, i)| (std::cmp::Reverse(size), i));
+        large.sort_by_key(|&(size, i, ..)| (std::cmp::Reverse(size), i));
         large.truncate(options.top);
         let mut usage = DiskUsage {
             root: root_path.to_path_buf(),
@@ -380,8 +423,8 @@ impl Table {
                 .collect(),
             largest_files: large
                 .into_iter()
-                .map(|(size, i)| UsageEntry {
-                    path: self.path(i, root, root_path),
+                .map(|(size, _, parent, name)| UsageEntry {
+                    path: self.file_path(parent, name, root, root_path),
                     size,
                     file_count: None,
                 })
@@ -618,6 +661,29 @@ pub(crate) mod tests {
         assert_eq!((u.total_files, u.total_bytes), (2, 50 * MB + 2));
         assert_eq!(u.largest_folders[0].path, root.join("kris"));
         assert_eq!(u.largest_files[0].path, root.join("kris").join("game.iso"));
+    }
+
+    #[test]
+    fn a_hard_link_counts_once_where_the_scan_can_see_it() {
+        let mut t = Table::new(8, 10 * MB);
+        let linked = record(
+            1,
+            0,
+            &[
+                file_name(80, "shell32.dll", 1),
+                file_name(81, "shell32.dll", 1),
+                big_data(30 * MB, 0, &[0x11, 0x01, 0x10]),
+            ],
+        );
+        for (n, mut r) in [(5, dir(5, ".")), (80, dir(5, "WinSxS")), (81, dir(5, "System32")), (90, linked)] {
+            t.add(parse_record(&mut r, n).unwrap());
+        }
+        let whole = t.usage(ROOT, Path::new("C:\\"), &ScanOptions::default());
+        assert_eq!((whole.total_files, whole.total_bytes), (1, 30 * MB));
+        let sys = Path::new("C:\\System32");
+        let u = t.usage(81, sys, &ScanOptions::default());
+        assert_eq!((u.total_files, u.total_bytes), (1, 30 * MB));
+        assert_eq!(u.largest_files[0].path, sys.join("shell32.dll"));
     }
 
     #[test]

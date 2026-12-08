@@ -6,12 +6,14 @@ use std::path::Path;
 
 use pctools_core::usage::{self, DiskUsage, ScanOptions, ScanProgress};
 
-/// Where the space under `root` went. As administrator on an NTFS drive
-/// this reads the drive's file table in one pass; anywhere else (no admin,
-/// FAT or exFAT, a network share) it walks the folders. Read-only either way.
+/// Where the space under `root` went. For a whole NTFS drive, as
+/// administrator, this reads the drive's file table in one pass; anywhere
+/// else (a folder, no admin, FAT or exFAT, a network share) it walks the
+/// folders. The table covers the whole drive, so for one folder the walk is
+/// usually quicker. Read-only either way.
 pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> io::Result<DiskUsage> {
     #[cfg(windows)]
-    if crate::is_elevated() {
+    if root.parent().is_none() && crate::is_elevated() {
         use std::sync::atomic::Ordering;
         if let Ok(found) = crate::windows::mft::scan(root, options, progress) {
             return Ok(found);

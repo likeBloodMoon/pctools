@@ -2,7 +2,7 @@
 
 ## Unreleased (0.8.0)
 
-- **Storage** reads an NTFS drive's file table directly when PC Tools runs as administrator, so a whole drive takes seconds instead of minutes. Hard links count once. Without admin rights, on FAT or exFAT drives and on network shares it walks the folders as before, and the result says which way it was read.
+- **Storage** reads an NTFS drive's file table directly when you scan a whole drive as administrator, so it takes seconds instead of minutes. A file with several hard links counts once, under its first name inside what you scanned. Without admin rights, on FAT or exFAT drives and on network shares it walks the folders as before, and the result says which way it was read.
 - Disk health asks each disk for its wear and error counters separately, which works on Windows builds where the single list comes back empty.
 - The boot page says plainly when an edition of Windows doesn't keep boot measurements.
 
