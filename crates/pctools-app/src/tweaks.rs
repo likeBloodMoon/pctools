@@ -153,6 +153,12 @@ impl TweaksPage {
     }
 }
 
+impl TweaksPage {
+    pub fn show_startup(&mut self) {
+        self.tab = Tab::Startup;
+    }
+}
+
 pub fn page(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
     t.job.poll();
     t.states.poll();

@@ -13,6 +13,7 @@ pub mod crashes;
 pub mod diskhistory;
 pub mod exit;
 pub mod format;
+pub mod guide;
 pub mod health;
 pub mod journal;
 pub mod log;

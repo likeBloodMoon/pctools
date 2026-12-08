@@ -738,6 +738,28 @@ pub fn crashes(r: &pctools_core::crashes::CrashReport) -> String {
     out
 }
 
+pub fn steps(steps: &[pctools_core::guide::Step]) -> String {
+    use pctools_core::sleep::Severity;
+    let mut out = String::new();
+    for s in steps {
+        let mark = match s.severity {
+            Severity::Good => "ok  ",
+            Severity::Info => "info",
+            Severity::Caution => "warn",
+            Severity::Bad => "bad ",
+        };
+        let _ = writeln!(out, "[{mark}] {}\n       {}", s.title, s.detail);
+        if let Some(go) = s.go {
+            let _ = writeln!(
+                out,
+                "       -> {}",
+                go.label().trim_start_matches("Open ").trim_start_matches("See ")
+            );
+        }
+    }
+    out
+}
+
 pub fn sleep(r: &pctools_core::sleep::SleepReport) -> String {
     use pctools_core::sleep::{Severity, WakeKind};
     let mut out = String::new();

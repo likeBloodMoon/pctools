@@ -59,6 +59,12 @@ impl Batch {
     }
 }
 
+impl SoftwarePage {
+    pub fn show_updates(&mut self) {
+        self.tab = Tab::Windows;
+    }
+}
+
 pub struct SoftwarePage {
     tab: Tab,
     status: Job<Result<UpdateStatus, String>>,

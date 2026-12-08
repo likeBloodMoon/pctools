@@ -964,6 +964,28 @@ pub fn snapshot_now() -> pctools_core::snapshot::Snapshot {
 
 /// Crashes and starts for screenshots.
 pub mod diagnose {
+    pub fn update_failures() -> Vec<pctools_core::guide::UpdateFailure> {
+        let t = |d: i64| Some(chrono::Local::now() - chrono::Duration::days(d));
+        let title = "2026-12 Cumulative Update for Windows 11 Version 24H2 (KB5099999)";
+        vec![
+            pctools_core::guide::UpdateFailure {
+                time: t(1),
+                title: title.into(),
+                code: 0x800F_0922,
+            },
+            pctools_core::guide::UpdateFailure {
+                time: t(3),
+                title: title.into(),
+                code: 0x800F_0922,
+            },
+            pctools_core::guide::UpdateFailure {
+                time: t(9),
+                title: "Microsoft Defender Antivirus platform update (KB4052623)".into(),
+                code: 0x8024_0034,
+            },
+        ]
+    }
+
     pub fn sleep() -> pctools_core::sleep::SleepReport {
         use chrono::{Duration, Local, NaiveTime};
         use pctools_core::sleep::*;

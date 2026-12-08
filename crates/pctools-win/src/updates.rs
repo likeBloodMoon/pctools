@@ -71,3 +71,23 @@ pub fn install(chosen: &[WinUpdate], mode: Mode, is_admin: bool, step: &dyn Fn(&
     }
     r
 }
+
+/// Updates that failed to install in the last `days`, newest first, from
+/// the System log (WindowsUpdateClient event 20).
+pub fn failures(days: u32) -> Result<Vec<pctools_core::guide::UpdateFailure>, String> {
+    #[cfg(windows)]
+    {
+        let ms = days as u64 * 86_400_000;
+        let xpath = format!(
+            "*[System[Provider[@Name='Microsoft-Windows-WindowsUpdateClient'] and EventID=20 and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
+        );
+        crate::windows::eventlog::query("System", &xpath, 200)
+            .map(|events| events.iter().filter_map(|x| pctools_core::guide::parse_update_failure(x)).collect())
+            .map_err(|e| format!("{e:#}"))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = days;
+        Ok(Vec::new())
+    }
+}

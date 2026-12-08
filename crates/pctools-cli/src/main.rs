@@ -110,6 +110,12 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         last: usize,
     },
+    /// Start from the problem: slow-start, crashes, battery or updates.
+    /// Lists what usually causes it, worst first, with where to fix it.
+    Check {
+        #[arg(value_parser = ["slow-start", "crashes", "battery", "updates"])]
+        problem: String,
+    },
     /// Battery wear, battery used while asleep, what woke the PC and what
     /// keeps it awake now.
     Sleep {
@@ -455,6 +461,28 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             let r = pctools_win::boot::report(*last);
             emit(cli, &r, text::boot)?;
             Ok(exit::SUCCESS)
+        }
+        Command::Check { problem } => {
+            use pctools_core::guide;
+            let health = build_report(&probe, &ReportOptions::default());
+            let steps = match problem.as_str() {
+                "slow-start" => guide::slow_start(&pctools_win::boot::report(12), &health),
+                "crashes" => guide::crashes(&pctools_win::crashes::report(30), &health),
+                "battery" => guide::battery(&pctools_win::sleep::report(14)),
+                _ => match pctools_win::updates::failures(30) {
+                    Ok(f) => guide::updates(&f, &health),
+                    Err(e) => {
+                        logger.warn(format!("Update history unreadable: {e}"));
+                        guide::updates(&[], &health)
+                    }
+                },
+            };
+            emit(cli, &steps, |s: &Vec<guide::Step>| text::steps(s))?;
+            let worst = steps.iter().map(|s| s.severity).max();
+            Ok(match worst {
+                Some(pctools_core::sleep::Severity::Bad | pctools_core::sleep::Severity::Caution) => exit::WARNING,
+                _ => exit::SUCCESS,
+            })
         }
         Command::Sleep { days } => {
             let r = pctools_win::sleep::report(*days);

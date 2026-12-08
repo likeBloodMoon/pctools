@@ -446,7 +446,25 @@ impl eframe::App for PcToolsApp {
                                     Page::Dashboard => pages::dashboard(self, ui),
                                     Page::Storage => pages::storage(self, ui),
                                     Page::Health => pages::health(self, ui),
-                                    Page::Diagnose => crate::diagnose::page(&mut self.diagnose, ui, self.is_admin),
+                                    Page::Diagnose => {
+                                        let health = self.health.done();
+                                        let go = crate::diagnose::page(&mut self.diagnose, ui, self.is_admin, health);
+                                        match go {
+                                            Some(pctools_core::guide::Go::Health) => self.page = Page::Health,
+                                            Some(pctools_core::guide::Go::Storage) => self.page = Page::Storage,
+                                            Some(pctools_core::guide::Go::Maintenance) => self.page = Page::Maintenance,
+                                            Some(pctools_core::guide::Go::Repair) => self.page = Page::Repair,
+                                            Some(pctools_core::guide::Go::Software) => {
+                                                self.software.show_updates();
+                                                self.page = Page::Software;
+                                            }
+                                            Some(pctools_core::guide::Go::StartupApps) => {
+                                                self.tweaks.show_startup();
+                                                self.page = Page::Tweaks;
+                                            }
+                                            _ => {}
+                                        }
+                                    }
                                     Page::History => {
                                         let logger = Arc::clone(&self.logger);
                                         crate::history::page(&mut self.history, ui, self.is_admin, &logger);

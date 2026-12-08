@@ -6,6 +6,9 @@ use egui_phosphor::regular as icon;
 use pctools_core::boot::{BootReport, top_slow, verdict};
 use pctools_core::crashes::{Confidence, CrashReport, Kind, bugcheck, worst_apps};
 
+use pctools_core::guide::{self, Go, Problem, UpdateFailure};
+use pctools_core::health::HealthReport;
+
 use crate::charts;
 use crate::demo;
 use crate::job::Job;
@@ -15,6 +18,7 @@ use crate::ui::{self, Level};
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     #[default]
+    Start,
     Crashes,
     Boot,
     Sleep,
@@ -26,19 +30,33 @@ pub struct DiagnosePage {
     crashes: Job<CrashReport>,
     boot: Job<BootReport>,
     sleep: Job<pctools_core::sleep::SleepReport>,
+    problem: Option<Problem>,
+    update_failures: Job<Result<Vec<UpdateFailure>, String>>,
 }
 
 impl DiagnosePage {
     pub fn busy(&self) -> bool {
-        self.crashes.is_running() || self.boot.is_running() || self.sleep.is_running()
+        self.crashes.is_running() || self.boot.is_running() || self.sleep.is_running() || self.update_failures.is_running()
     }
 }
 
-pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
+/// Draws the page; returns where a guided step asked to go.
+pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&HealthReport>) -> Option<Go> {
     d.crashes.poll();
     d.boot.poll();
     d.sleep.poll();
-    if d.tab == Tab::Sleep && matches!(d.sleep, Job::Idle) {
+    d.update_failures.poll();
+    let wants_sleep = d.tab == Tab::Sleep || d.problem == Some(Problem::BatteryDrain);
+    if d.problem == Some(Problem::FailingUpdates) && matches!(d.update_failures, Job::Idle) {
+        d.update_failures = Job::spawn(ui.ctx(), || {
+            if demo::enabled() {
+                Ok(demo::diagnose::update_failures())
+            } else {
+                pctools_win::updates::failures(30)
+            }
+        });
+    }
+    if wants_sleep && matches!(d.sleep, Job::Idle) {
         d.sleep = Job::spawn(ui.ctx(), || {
             if demo::enabled() {
                 demo::diagnose::sleep()
@@ -74,6 +92,7 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
         ui,
         &mut d.tab,
         &[
+            (Tab::Start, "Start here"),
             (Tab::Crashes, "Crashes"),
             (Tab::Boot, "Start-up"),
             (Tab::Sleep, "Sleep and battery"),
@@ -88,7 +107,9 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
         );
         ui.add_space(12.0);
     }
+    let mut go = None;
     match d.tab {
+        Tab::Start => go = start_tab(d, ui, health),
         Tab::Crashes => match d.crashes.done() {
             Some(r) => crashes_tab(ui, r),
             None => ui::loading_card(ui, "Reading the event logs and crash dumps…"),
@@ -107,7 +128,115 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool) {
         d.crashes = Job::Idle;
         d.boot = Job::Idle;
         d.sleep = Job::Idle;
+        d.update_failures = Job::Idle;
     }
+    // Steps that point at another tab of this page are handled here.
+    match go {
+        Some(Go::Crashes) => {
+            d.tab = Tab::Crashes;
+            None
+        }
+        Some(Go::Boot) => {
+            d.tab = Tab::Boot;
+            None
+        }
+        Some(Go::Sleep) => {
+            d.tab = Tab::Sleep;
+            None
+        }
+        other => other,
+    }
+}
+
+fn problem_glyph(p: Problem) -> &'static str {
+    match p {
+        Problem::SlowStart => icon::ROCKET_LAUNCH,
+        Problem::Crashes => icon::WARNING_OCTAGON,
+        Problem::BatteryDrain => icon::BATTERY_WARNING,
+        Problem::FailingUpdates => icon::ARROWS_CLOCKWISE,
+    }
+}
+
+/// Start from the problem: pick one, get what was found in order, each
+/// with where to fix it.
+fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -> Option<Go> {
+    let pal = p();
+    ui.label(RichText::new("What's wrong?").font(theme::semibold(18.0)).color(pal.text));
+    ui::caption(
+        ui,
+        "Pick the problem. PC Tools checks what usually causes it and lists what it finds, worst first.",
+    );
+    ui.add_space(8.0);
+    for row in Problem::ALL.chunks(2) {
+        ui.columns(2, |cols| {
+            for (col, &problem) in cols.iter_mut().zip(row) {
+                let chosen = d.problem == Some(problem);
+                let tint = if chosen { pal.accent_text } else { pal.text2 };
+                let r = ui::settings_row_tinted(col, problem_glyph(problem), tint, problem.title(), problem.what(), |ui| {
+                    if chosen {
+                        ui.label(RichText::new(icon::CHECK_CIRCLE).size(18.0).color(pal.accent_text));
+                    } else {
+                        ui.label(RichText::new(icon::CARET_RIGHT).color(pal.text3));
+                    }
+                });
+                if r.interact(eframe::egui::Sense::click())
+                    .on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    d.problem = Some(problem);
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
+    let problem = d.problem?;
+    ui::section(ui, &format!("{}: what was found", problem.title()));
+    let Some(health) = health else {
+        ui::loading_card(ui, "Running the health check first…");
+        return None;
+    };
+    let steps = match problem {
+        Problem::SlowStart => d.boot.done().map(|b| guide::slow_start(b, health)),
+        Problem::Crashes => d.crashes.done().map(|c| guide::crashes(c, health)),
+        Problem::BatteryDrain => d.sleep.done().map(guide::battery),
+        Problem::FailingUpdates => match d.update_failures.done() {
+            Some(Ok(f)) => Some(guide::updates(f, health)),
+            Some(Err(e)) => {
+                ui::info_bar(ui, Level::Caution, "The update history couldn't be read", e);
+                Some(guide::updates(&[], health))
+            }
+            None => None,
+        },
+    };
+    let Some(steps) = steps else {
+        ui::loading_card(ui, "Checking…");
+        return None;
+    };
+    let mut go = None;
+    for (i, s) in steps.iter().enumerate() {
+        let level = crate::sleeptab::level(s.severity);
+        ui.push_id(("step", i), |ui| {
+            ui::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(level.icon()).size(20.0).color(level.color()));
+                    ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 190.0).max(240.0));
+                        ui.label(RichText::new(&s.title).font(theme::semibold(15.0)).color(pal.text));
+                        ui.label(RichText::new(&s.detail).color(pal.text2));
+                    });
+                    if let Some(target) = s.go {
+                        ui.with_layout(eframe::egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
+                            if ui::button(ui, icon::ARROW_RIGHT, target.label()).clicked() {
+                                go = Some(target);
+                            }
+                        });
+                    }
+                });
+            });
+        });
+        ui.add_space(6.0);
+    }
+    go
 }
 
 fn kind_style(kind: Kind) -> (&'static str, Level) {

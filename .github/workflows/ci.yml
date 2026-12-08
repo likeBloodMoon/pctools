@@ -77,6 +77,12 @@ jobs:
           .\target\ci\pctools-cli.exe sleep
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           "sleep took $($sw.ElapsedMilliseconds) ms"
+          foreach ($p in "slow-start", "crashes", "battery", "updates") {
+            $sw.Restart()
+            .\target\ci\pctools-cli.exe check $p
+            if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+            "check $p took $($sw.ElapsedMilliseconds) ms"
+          }
           .\target\ci\pctools-cli.exe --profile Storage --preview
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           .\target\ci\pctools-cli.exe clean shader-cache dev-caches --preview
