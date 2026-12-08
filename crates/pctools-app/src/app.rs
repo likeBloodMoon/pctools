@@ -135,6 +135,8 @@ pub struct PcToolsApp {
     pub network: crate::network::Network,
     pub tweaks: crate::tweaks::TweaksPage,
     pub repair: crate::repair::RepairPage,
+    /// Where the last exported report went, or why it could not be saved.
+    pub saved_report: Option<Result<PathBuf, String>>,
     pub status: Option<String>,
 }
 
@@ -171,6 +173,7 @@ impl PcToolsApp {
             network: crate::network::Network::new(),
             tweaks: crate::tweaks::TweaksPage::new(),
             repair: crate::repair::RepairPage::new(),
+            saved_report: None,
             status: None,
         };
         // The dashboard opens with a fresh report: it is read-only and safe.

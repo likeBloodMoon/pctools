@@ -48,6 +48,45 @@ fn with_report(app: &mut PcToolsApp, ui: &mut Ui, show: impl FnOnce(&mut PcTools
     }
 }
 
+/// Save the report as HTML, CSV or JSON into Documents\PC Tools.
+fn export_row(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport) {
+    use pctools_core::report::{Format, file_name, render};
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Save this report").color(p().text2));
+        for (format, label) in [(Format::Html, "HTML"), (Format::Csv, "CSV"), (Format::Json, "JSON")] {
+            if ui::button(ui, if format == Format::Html { icon::FILE_HTML } else { "" }, label).clicked() {
+                let dir = pctools_win::documents_dir().unwrap_or_default().join("PC Tools");
+                let path = dir.join(file_name(report, format));
+                app.saved_report = Some(
+                    std::fs::create_dir_all(&dir)
+                        .and_then(|_| std::fs::write(&path, render(report, format)))
+                        .map(|_| path)
+                        .map_err(|e| format!("Could not save the report: {e}")),
+                );
+                if let Some(Ok(path)) = &app.saved_report {
+                    app.logger.info(format!("Report saved to {}", path.display()));
+                    if format == Format::Html {
+                        widgets::open_folder(path);
+                    }
+                }
+            }
+        }
+    });
+    match &app.saved_report {
+        Some(Ok(path)) => {
+            ui.horizontal(|ui| {
+                ui::caption(ui, &format!("Saved to {}", path.display()));
+                if ui.small_button("Show in folder").clicked() {
+                    widgets::reveal_in_explorer(path);
+                }
+            });
+        }
+        Some(Err(e)) => ui::info_bar(ui, ui::Level::Bad, "", e),
+        None => {}
+    }
+    ui.add_space(8.0);
+}
+
 /// Where a finding's area is dealt with.
 fn page_for_area(area: &str) -> Page {
     match area {
@@ -403,6 +442,7 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
     ui::page_header(ui, "Health", "Read-only reports. Nothing on this page changes the machine.");
     with_report(app, ui, |app, ui, report| {
         let pal = p();
+        export_row(app, ui, report);
         if let Some(system) = &report.system {
             ui::section(ui, "This PC");
             ui::card(ui, |ui| {

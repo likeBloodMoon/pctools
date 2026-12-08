@@ -73,6 +73,17 @@ enum Command {
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u32).range(1..=90))]
         days: u32,
     },
+    /// Save the health report as a file: HTML (default), JSON or CSV.
+    Report {
+        /// File or folder to write to. A folder, or nothing, gets a dated
+        /// name; the extension picks the format.
+        path: Option<PathBuf>,
+        /// html, json or csv, when `path` is a folder.
+        #[arg(long)]
+        format: Option<String>,
+        #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u32).range(1..=90))]
+        days: u32,
+    },
     /// Free space per drive, and where the space went.
     Storage {
         /// Folder to scan. Defaults to your user profile.
@@ -268,6 +279,18 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             } else {
                 exit::WARNING
             })
+        }
+        Command::Report { path, format, days } => {
+            let report = build_report(&probe, &ReportOptions { days: *days });
+            let path = report_path(&report, path.as_deref(), format.as_deref())?;
+            let format = pctools_core::report::Format::from_path(&path).unwrap_or(pctools_core::report::Format::Html);
+            std::fs::write(&path, pctools_core::report::render(&report, format))
+                .map_err(|e| anyhow::anyhow!("could not write {}: {e}", path.display()))?;
+            logger.info(format!("Report saved to {}", path.display()));
+            if !cli.quiet {
+                println!("{}", path.display());
+            }
+            Ok(exit::SUCCESS)
         }
         Command::Storage {
             path,
@@ -632,6 +655,28 @@ fn progress_lines(ctx: &ActionContext, done: &std::sync::atomic::AtomicBool) {
             last = now;
         }
     }
+}
+
+/// `path` as given, or a dated file inside it (or in the current folder).
+fn report_path(report: &pctools_core::health::HealthReport, path: Option<&std::path::Path>, format: Option<&str>) -> Result<PathBuf> {
+    use pctools_core::report::{Format, file_name};
+    let format = match format.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("html") => Format::Html,
+        Some("json") => Format::Json,
+        Some("csv") => Format::Csv,
+        Some(other) => anyhow::bail!("unknown format '{other}': use html, json or csv"),
+    };
+    let dir = match path {
+        Some(p) if !p.is_dir() => {
+            if Format::from_path(p).is_none() {
+                anyhow::bail!("{} must end in .html, .json or .csv", p.display());
+            }
+            return Ok(p.to_path_buf());
+        }
+        Some(p) => p.to_path_buf(),
+        None => PathBuf::from("."),
+    };
+    Ok(dir.join(file_name(report, format)))
 }
 
 #[derive(Serialize)]

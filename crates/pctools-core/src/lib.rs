@@ -15,6 +15,7 @@ pub mod log;
 pub mod model;
 pub mod net;
 pub mod probe;
+pub mod report;
 pub mod runner;
 pub mod services;
 pub mod tweaks;

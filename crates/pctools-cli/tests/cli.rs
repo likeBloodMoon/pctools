@@ -268,3 +268,21 @@ fn repair_list_and_preview_change_nothing() {
     assert!(results.iter().all(|r| r["mode"] == "Preview"));
     assert!(results[0]["detail"].as_str().unwrap().contains("restore point"));
 }
+
+#[test]
+fn report_writes_each_format() {
+    let dir = sandbox("report");
+    for (format, start) in [("html", "<!DOCTYPE html>"), ("json", "{"), ("csv", "Section,Item,Value,Note")] {
+        let out = cli().args(["report", dir.to_str().unwrap(), "--format", format]).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+        let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+        assert!(path.starts_with(&dir) && path.extension().unwrap() == format, "{}", path.display());
+        assert!(std::fs::read_to_string(&path).unwrap().starts_with(start));
+    }
+    let named = dir.join("mine.csv");
+    let out = cli().args(["report", named.to_str().unwrap()]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(std::fs::read_to_string(&named).unwrap().starts_with("Section"));
+    let out = cli().args(["report", dir.join("x.pdf").to_str().unwrap()]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+}

@@ -27,6 +27,25 @@ pub use crate::stub::{
     WinRegistry, WindowsNet, WindowsProbe, dns_config, is_elevated, relaunch_as_admin, set_startup_enabled, wifi_status,
 };
 
+/// The user's Documents folder, wherever OneDrive or a policy moved it.
+pub fn documents_dir() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        use ::windows::Win32::System::Com::CoTaskMemFree;
+        use ::windows::Win32::UI::Shell::{FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+        // SAFETY: the returned string is copied, then freed with the
+        // allocator the documentation names.
+        unsafe {
+            let p = SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?;
+            let path = p.to_string().ok().map(std::path::PathBuf::from);
+            CoTaskMemFree(Some(p.0 as *const _));
+            path
+        }
+    }
+    #[cfg(not(windows))]
+    std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Documents"))
+}
+
 /// Every action PC Tools can run by id: cleanup first, then repairs.
 pub fn all_actions() -> Vec<Box<dyn pctools_core::action::Action>> {
     let mut all = actions::registry();
