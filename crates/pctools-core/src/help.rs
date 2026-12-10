@@ -219,6 +219,56 @@ pub const TOPICS: &[Topic] = &[
         "Suggested when crashes or update errors point at Windows' own files.",
         "Open Repair and run system image repair, then system file check. A restore point is made first.",
     ),
+    // Windows and hardware
+    t(
+        "windows/support",
+        "This Windows no longer gets security updates",
+        "Each Windows version gets security updates for a fixed time: 24 months for Home and Pro, 36 for Enterprise and Education. After that, newly found holes stay open. Windows 10 22H2 gets them only through Extended Security Updates, free for home PCs until 12 October 2027.",
+        "From the version and edition in the registry, compared with Microsoft's published end dates. For Windows 10, the last cumulative update that installed shows whether Extended Security Updates arrive.",
+        "Open Windows Update in Settings and install the newer version it offers. If none is offered, the PC may not meet Windows 11's requirements; on Windows 10, enrol in Extended Security Updates there.",
+    ),
+    t(
+        "windows/secure-boot",
+        "Secure Boot certificates from 2011",
+        "Secure Boot checks what starts before Windows against certificates in the firmware. Microsoft's 2011 certificates expired in June and October 2026. A PC without the 2023 ones keeps starting and updating, but gets no more fixes for the boot components.",
+        "From Windows' own progress in the registry, and as administrator from the firmware's db and KEK lists, where PC Tools looks for the certificates by name.",
+        "Install all Windows updates and restart twice: Windows adds the certificates itself. If it reports an error or nothing changes, install the latest firmware (BIOS/UEFI) update from the PC's or board's maker.",
+    ),
+    t(
+        "windows/activation",
+        "Windows isn't activated",
+        "An unactivated Windows keeps working and keeps getting security updates, but shows a watermark and locks personalisation. A licence from the PC's maker is stored in the firmware and activates on its own once online.",
+        "From Windows' licensing service, the same source as slmgr /dli.",
+        "Open Settings, System, Activation. Run the troubleshooter there after a hardware change, or enter the product key you bought.",
+    ),
+    t(
+        "devices/problem",
+        "A device has a problem",
+        "Device Manager marks a device with a yellow triangle when Windows couldn't start it or its driver. The code says why: 43 means the device reported a fault, 28 that it has no driver, 10 that it couldn't start.",
+        "From the error code each device reports to Windows (Win32_PnPEntity's ConfigManagerErrorCode).",
+        "Update the driver from the maker's site, or uninstall the device in Device Manager and restart so Windows sets it up again. For USB devices, try another port and cable.",
+    ),
+    t(
+        "memory/errors",
+        "Memory errors",
+        "Faulty RAM causes random crashes, freezes and damaged files. Corrected errors were fixed by the hardware, but a growing number means a module is failing.",
+        "From the Windows Memory Diagnostic's result in the System log, and from hardware-corrected memory errors (WHEA event 47) in the last 30 days.",
+        "Run the Windows Memory Diagnostic (mdsched.exe) and let it restart the PC. If it finds errors, test one module at a time, and reset any memory overclock (XMP/EXPO) to see if the errors stop.",
+    ),
+    t(
+        "memory/commit",
+        "Memory nearly used up",
+        "Windows promises memory to programs up to a limit: RAM plus the page file. Near that limit, programs fail to start or crash with out-of-memory errors.",
+        "From Windows' memory status: memory committed against the commit limit.",
+        "Close what you don't need, check Task Manager for a program that keeps growing, and let Windows manage the page file size.",
+    ),
+    t(
+        "security/exclusions",
+        "Defender exclusions",
+        "An exclusion tells Microsoft Defender not to scan a folder, a file type or what a program opens. Malware often adds one for itself, or a whole drive.",
+        "From Defender's exclusion lists in the registry, its own and the group policy one. Reading them needs administrator rights.",
+        "Open Windows Security, Virus and threat protection, Manage settings, Exclusions, and remove any you didn't add. Then run a full scan.",
+    ),
     // Network
     t(
         "network/bufferbloat",
@@ -347,6 +397,7 @@ impl crate::health::Finding {
             "Disk" if m.contains("free") => "health/low-space",
             "Disk" => "health/disk-concern",
             "Updates" => "health/restart-pending",
+            "Security" if m.contains("defender doesn't scan") || m.contains("skips") => "security/exclusions",
             "Security" if m.contains("bitlocker") || m.contains("encrypt") => "security/bitlocker",
             "Security" if m.contains("firewall") => "security/firewall",
             "Security" if m.contains("smartscreen") => "security/smartscreen",
@@ -355,6 +406,12 @@ impl crate::health::Finding {
             "Stability" if self.severity == crate::health::Severity::Critical => "health/crashes",
             "Stability" => "health/disk-errors",
             "Battery" => "sleep/battery-wear",
+            "Windows" => "windows/support",
+            "Secure Boot" => "windows/secure-boot",
+            "Activation" => "windows/activation",
+            "Devices" => "devices/problem",
+            "Memory" if m.contains("used up") => "memory/commit",
+            "Memory" => "memory/errors",
             _ => "health/startup",
         }
     }

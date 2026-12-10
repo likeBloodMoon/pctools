@@ -125,6 +125,63 @@ impl SystemProbe for DemoProbe {
             item("SecurityHealth", true, "%windir%\\system32\\SecurityHealthSystray.exe"),
         ])
     }
+    fn pc_checks(&self) -> Result<pctools_core::checks::PcChecks> {
+        use pctools_core::checks::*;
+        let today = Local::now().date_naive();
+        let device = |name: &str, class: &str, code| devices::ProblemDevice {
+            name: name.into(),
+            class: class.into(),
+            code,
+            device_id: String::new(),
+        };
+        Ok(PcChecks {
+            support: Ok(support::Support::new(
+                support::WindowsVersion {
+                    product: "Windows 11".into(),
+                    display_version: "25H2".into(),
+                    edition_id: "Professional".into(),
+                    build: 26200,
+                    last_win10_update: None,
+                },
+                today,
+            )),
+            secure_boot: Ok(secureboot::SecureBootCerts::new(
+                Some(true),
+                secureboot::Servicing {
+                    status: Some("NotStarted".into()),
+                    error: None,
+                    capable: Some(0),
+                },
+                None,
+            )),
+            activation: Ok(Activation {
+                name: "Windows(R), Professional edition".into(),
+                description: "Windows(R) Operating System, OEM_DM channel".into(),
+                status: 1,
+                grace_minutes: 0,
+            }),
+            devices: Ok(devices::worth_showing(vec![
+                device("Intel(R) Wireless Bluetooth(R)", "Bluetooth", 43),
+                device("Microsoft Wi-Fi Direct Virtual Adapter", "Net", 22),
+            ])),
+            memory: Ok(Memory {
+                total: 32 << 30,
+                available: 19 << 30,
+                commit_used: 17 << 30,
+                commit_limit: 37 << 30,
+                last_test: Some(MemoryTest {
+                    when: Local::now().checked_sub_signed(chrono::Duration::days(41)),
+                    errors: false,
+                }),
+                corrected: 0,
+                last_corrected: None,
+            }),
+            exclusions: Ok(defender::Exclusions {
+                paths: vec!["D:\\SteamLibrary".into()],
+                ..Default::default()
+            }),
+        })
+    }
 }
 
 /// Canned network results, shaped like a home Wi-Fi with a busy channel

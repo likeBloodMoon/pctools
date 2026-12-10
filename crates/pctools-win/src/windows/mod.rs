@@ -4,6 +4,7 @@
 //! health report calls the probes from several threads at once, so each probe
 //! opens its own connection rather than sharing one.
 
+pub(crate) mod checks;
 mod elevation;
 pub(crate) mod eventlog;
 mod events;
@@ -58,6 +59,9 @@ impl SystemProbe for WindowsProbe {
     }
     fn startup_items(&self) -> Result<Vec<StartupItem>> {
         startup::startup_items()
+    }
+    fn pc_checks(&self) -> Result<pctools_core::checks::PcChecks> {
+        Ok(checks::pc_checks())
     }
 }
 

@@ -113,6 +113,10 @@ enum Command {
     /// The help page behind a finding: what it means, how it was found,
     /// what to do. Without a topic, lists them all.
     Explain { topic: Option<String> },
+    /// Windows and hardware: whether this Windows still gets updates, the
+    /// 2023 Secure Boot certificates, activation, devices with a problem,
+    /// memory errors and Defender exclusions. Read-only.
+    Windows,
     /// Start from the problem: slow-start, crashes, battery or updates.
     /// Lists what usually causes it, worst first, with where to fix it.
     Check {
@@ -486,6 +490,15 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 Ok(exit::SUCCESS)
             }
         },
+        Command::Windows => {
+            let checks = probe.pc_checks()?;
+            emit(cli, &checks, text::pc_checks)?;
+            Ok(if checks.findings().is_empty() {
+                exit::SUCCESS
+            } else {
+                exit::WARNING
+            })
+        }
         Command::Check { problem } => {
             use pctools_core::guide;
             let health = build_report(&probe, &ReportOptions::default());

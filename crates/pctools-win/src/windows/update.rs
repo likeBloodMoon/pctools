@@ -152,6 +152,18 @@ fn history(searcher: &IUpdateSearcher) -> Vec<HistoryEntry> {
     }
 }
 
+/// When the newest successful install whose title passes `wanted` went in,
+/// from Windows Update's history alone, without a search.
+pub fn last_installed(wanted: impl Fn(&str) -> bool) -> Option<chrono::DateTime<chrono::Local>> {
+    let session = session().ok()?;
+    // SAFETY: a plain COM call on a live interface.
+    let searcher = unsafe { session.CreateUpdateSearcher() }.ok()?;
+    history(&searcher)
+        .into_iter()
+        .find(|e| !e.uninstall && e.result == orcSucceeded.0 && wanted(&e.title))
+        .and_then(|e| e.date)
+}
+
 /// Settings' "Pause updates", read from where Settings keeps it.
 fn paused_until() -> Option<String> {
     let key = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)

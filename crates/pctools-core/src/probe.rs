@@ -18,4 +18,9 @@ pub trait SystemProbe: Sync {
     fn battery(&self) -> Result<Vec<BatteryInfo>>;
     /// Run keys and Startup folders, enabled and disabled.
     fn startup_items(&self) -> Result<Vec<StartupItem>>;
+    /// Windows and hardware checks beside the score. Each part can fail on
+    /// its own inside; an Err here means none of them could run.
+    fn pc_checks(&self) -> Result<crate::checks::PcChecks> {
+        anyhow::bail!("not available here")
+    }
 }

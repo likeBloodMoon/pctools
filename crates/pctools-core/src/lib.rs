@@ -7,6 +7,7 @@
 
 pub mod action;
 pub mod boot;
+pub mod checks;
 pub mod clean;
 pub mod cleanup;
 pub mod crashes;

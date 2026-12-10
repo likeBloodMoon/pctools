@@ -6,6 +6,7 @@
 mod app;
 mod changes;
 mod charts;
+mod checks_view;
 mod demo;
 mod diagnose;
 mod drives;

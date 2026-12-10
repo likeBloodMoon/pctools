@@ -891,3 +891,80 @@ pub fn boot(r: &pctools_core::boot::BootReport) -> String {
     }
     out
 }
+
+pub fn pc_checks(c: &pctools_core::checks::PcChecks) -> String {
+    use pctools_core::checks::{defender, devices};
+    let mut out = String::new();
+    let mut line = |label: &str, value: String| {
+        let _ = writeln!(out, "{label:<22} {value}");
+    };
+    let err = |e: &String| format!("couldn't check: {e}");
+    line(
+        "Windows",
+        match &c.support {
+            Ok(s) => format!("{}. {}", s.name(), s.sentence()),
+            Err(e) => err(e),
+        },
+    );
+    line(
+        "Secure Boot",
+        match &c.secure_boot {
+            Ok(b) => b.sentence(),
+            Err(e) => err(e),
+        },
+    );
+    line(
+        "Activation",
+        match &c.activation {
+            Ok(a) => format!("{}. {}.", a.status_label(), a.channel()),
+            Err(e) => err(e),
+        },
+    );
+    line(
+        "Memory",
+        match &c.memory {
+            Ok(m) => m.sentence(),
+            Err(e) => err(e),
+        },
+    );
+    match &c.devices {
+        Ok(list) if list.is_empty() => line("Devices", "every device is working.".into()),
+        Ok(list) => {
+            line("Devices", format!("{} listed in Device Manager:", list.len()));
+            for d in list {
+                let _ = writeln!(
+                    out,
+                    "  Code {:<3} {} ({})\n           {}",
+                    d.code,
+                    d.name,
+                    d.class,
+                    devices::explain(d.code)
+                );
+            }
+        }
+        Err(e) => line("Devices", err(e)),
+    }
+    match &c.exclusions {
+        Ok(e) if e.is_empty() => {
+            let _ = writeln!(out, "{:<22} none.", "Defender exclusions");
+        }
+        Ok(e) => {
+            let _ = writeln!(out, "{:<22} {}:", "Defender exclusions", e.count());
+            let risky = defender::risky(e);
+            for item in e.paths.iter().chain(&e.extensions).chain(&e.processes) {
+                match risky.iter().find(|r| &r.item == item) {
+                    Some(r) => {
+                        let _ = writeln!(out, "  {item}  <- {}", r.why);
+                    }
+                    None => {
+                        let _ = writeln!(out, "  {item}");
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            let _ = writeln!(out, "{:<22} couldn't check: {e}", "Defender exclusions");
+        }
+    }
+    out
+}

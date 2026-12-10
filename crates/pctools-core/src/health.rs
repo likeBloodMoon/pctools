@@ -269,6 +269,9 @@ pub struct HealthReport {
     pub battery: Vec<BatteryInfo>,
     pub startup: Vec<StartupItem>,
     pub startup_count: usize,
+    /// Windows and hardware checks beside the score; their findings are
+    /// among `findings` but cost no points.
+    pub checks: Option<crate::checks::PcChecks>,
     /// Sections that could not be read, and why. Shown, never hidden.
     pub unavailable: Vec<SectionError>,
     /// How many of the checks behind the score could be read.
@@ -301,7 +304,7 @@ pub fn build_report(probe: &dyn SystemProbe, options: &ReportOptions) -> HealthR
     let mut unavailable = Vec::new();
 
     let mut timings = Vec::new();
-    let (system, disks, disk_health, security, events, battery, startup) = std::thread::scope(|s| {
+    let (system, disks, disk_health, security, events, battery, startup, checks) = std::thread::scope(|s| {
         let system = s.spawn(|| timed(|| probe.system_info()));
         let disks = s.spawn(|| timed(|| probe.disk_space()));
         let disk_health = s.spawn(|| timed(|| probe.disk_health()));
@@ -309,6 +312,7 @@ pub fn build_report(probe: &dyn SystemProbe, options: &ReportOptions) -> HealthR
         let events = s.spawn(|| timed(|| probe.events(options.days)));
         let battery = s.spawn(|| timed(|| probe.battery()));
         let startup = s.spawn(|| timed(|| probe.startup_items()));
+        let checks = s.spawn(|| timed(|| probe.pc_checks()));
         let t = &mut timings;
         (
             join(t, "System", system),
@@ -318,6 +322,7 @@ pub fn build_report(probe: &dyn SystemProbe, options: &ReportOptions) -> HealthR
             join(t, "Events", events),
             join(t, "Battery", battery),
             join(t, "Startup", startup),
+            join(t, "Windows and hardware", checks),
         )
     });
     timings.sort_by_key(|t: &SectionTiming| std::cmp::Reverse(t.ms));
@@ -333,7 +338,13 @@ pub fn build_report(probe: &dyn SystemProbe, options: &ReportOptions) -> HealthR
         startup: keep(u, "Startup", startup),
     };
 
-    let (score, findings) = score(&inputs);
+    let (score, mut findings) = score(&inputs);
+    // Not a scored section: an Err only means this platform has none.
+    let checks = checks.ok();
+    if let Some(c) = &checks {
+        findings.extend(c.findings());
+        findings.sort_by_key(|f| f.severity);
+    }
     let startup = inputs.startup.clone().unwrap_or_default();
 
     HealthReport {
@@ -352,6 +363,7 @@ pub fn build_report(probe: &dyn SystemProbe, options: &ReportOptions) -> HealthR
         battery: inputs.battery.unwrap_or_default(),
         startup_count: enabled_startup_count(&startup),
         startup,
+        checks,
         sections_read: SECTIONS - unavailable.len(),
         sections_total: SECTIONS,
         unavailable,
@@ -540,6 +552,6 @@ mod tests {
         assert_eq!(sections, vec!["Disk health", "Security"]);
         assert_eq!(report.unavailable[1].error, "the check crashed");
         assert_eq!((report.sections_read, report.sections_total), (5, 7));
-        assert_eq!(report.timings.len(), 6, "the crashed section has no timing");
+        assert_eq!(report.timings.len(), 7, "the crashed section has no timing");
     }
 }

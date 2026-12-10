@@ -56,6 +56,7 @@ The two hashes should match. If they don't, delete the file.
 | **Dashboard** | A score out of 100, a grade, and a list of what pulled the score down, worst first. Each finding says where to go next. |
 | **Storage** | Free space per drive with a plain grade (Comfortable, Tight, Low, Critical) and a fast scan for the largest folders and files. Click any result to show it in Explorer. |
 | **Health** | Your PC's model, Windows build, CPU, memory, firmware and Secure Boot; disk health from Windows' own verdict plus wear and temperature; battery wear; crashes and disk errors from the last 7 days; and every program that starts with Windows. |
+| **Windows and hardware** (on Health) | Whether this version of Windows still gets security updates and until when, whether the PC has Microsoft's 2023 Secure Boot certificates, activation, devices with a problem in Device Manager and what their code means, memory errors, and Defender exclusions that let a lot through. Reported only; these don't change the score. |
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More below.](#network) |
 | **Tweaks** | 44 Windows settings as switches, startup apps, and optional services. [More below.](#tweaks) |
@@ -293,6 +294,7 @@ pctools-cli storage --path D:\ --top 50
 pctools-cli security
 pctools-cli system
 pctools-cli startup
+pctools-cli windows                  # support status, Secure Boot, activation, devices, memory, exclusions
 
 pctools-cli health --json            # JSON on stdout
 pctools-cli --profile Health --quiet # old-style flag; exit code only
@@ -424,11 +426,19 @@ Riskier features come later, and each version stops for testing before the next 
 
 - A detail view for every run and every item: each repair step with its full output, timing and what it found; each Windows update with its KB article, what it changes, its download and install progress, the result code in plain words and its history on this PC; the same for app updates, cleanups and tweaks. (Step-by-step run details, Windows update details and tweak details are in.)
 - Drive details under each drive on Storage, and TRIM or defragmenting through Windows' own optimiser. ✅
+- Windows support status: whether this version and edition still gets security updates and until when, and for Windows 10 whether Extended Security Updates are arriving. ✅
+- The 2023 Secure Boot certificates: Windows' progress from the registry, and as administrator the firmware's own lists. ✅
+- Activation, devices with a problem in Device Manager with their code explained, memory errors from the Windows Memory Diagnostic and the hardware, and Defender exclusions that let a lot through. ✅
+- What grew on a drive since the last scan.
+- Ctrl+K search for every page, check, tweak and action.
 - Before and after receipts: each fix measures boot time, memory, standby drain, free space or latency first, measures again later, and shows whether it helped.
 - An autostart audit that checks signatures and points out unsigned programs, odd locations and anything new since the last snapshot. It reports and never quarantines.
 - Backup readiness: System Restore, File History, folder sync and whether a BitLocker recovery key exists.
-- A Windows 11 readiness check and an end-of-support helper for Windows 10.
+- A Windows 11 readiness check for Windows 10 PCs.
 - Driver list with age and signer, and a one-click driver backup and restore.
+
+### v0.10: Smooth
+
 - A duplicate file finder that never counts hard links twice and never downloads cloud-only files.
 - A latency and throttling check for audio crackle and stutter.
 - Guided checks for stutter, audio problems and Wi-Fi drops.

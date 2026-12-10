@@ -642,6 +642,10 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
             });
         }
 
+        if let Some(checks) = &report.checks {
+            crate::checks_view::section(ui, checks, app.is_admin);
+        }
+
         if let Some(security) = &report.security {
             ui::section(ui, &format!("Security · {}", security.grade));
             let defender = match &security.defender {

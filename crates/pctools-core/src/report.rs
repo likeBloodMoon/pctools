@@ -380,6 +380,7 @@ mod tests {
             battery: vec![],
             startup: vec![],
             startup_count: 0,
+            checks: None,
             unavailable: vec![],
             sections_read: 7,
             sections_total: 7,
