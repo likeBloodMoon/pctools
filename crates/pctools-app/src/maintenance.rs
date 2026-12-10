@@ -48,6 +48,9 @@ pub struct Maintenance {
     new_name: String,
     save_error: Option<String>,
     pub schedules: crate::schedules::Schedules,
+    /// Cleanup rows open to their details, and the journal read for them.
+    open: BTreeSet<&'static str>,
+    journal: Option<Vec<pctools_core::journal::Entry>>,
     /// The run in `job` deletes, rather than previews.
     applying: bool,
 }
@@ -67,9 +70,17 @@ impl Maintenance {
             save_error: None,
             schedules: crate::schedules::Schedules::new(),
             applying: false,
+            open: BTreeSet::new(),
+            journal: None,
         };
         m.select_profile("Quick");
         m
+    }
+
+    /// For pictures of a cleanup's details.
+    #[cfg(test)]
+    pub fn open_row(&mut self, id: &'static str) {
+        self.open.insert(id);
     }
 
     fn select_profile(&mut self, name: &str) {
@@ -118,6 +129,7 @@ impl Maintenance {
             return;
         }
         self.applying = mode == Mode::Apply;
+        self.journal = None;
         let ids = self.selected.clone();
         let registry = Arc::clone(&self.registry);
         self.ctx = ActionContext::new(is_admin);
@@ -160,6 +172,77 @@ impl Maintenance {
 /// A finished, complete preview of exactly `selected`.
 fn covers(o: &RunOutput, selected: &BTreeSet<&'static str>) -> bool {
     o.mode == Mode::Preview && !o.cancelled && &o.ids == selected
+}
+
+/// What a cleanup does, what its last preview found where, and what it
+/// freed each time it ran, as the lower part of its row.
+fn cleanup_details(ui: &mut Ui, action: &dyn Action, preview: Option<&ActionResult>, entries: &[pctools_core::journal::Entry]) {
+    let pal = p();
+    ui::row_details(ui, |ui| {
+        // The row shows the description until a preview replaces it.
+        if preview.is_some() {
+            ui.label(RichText::new(action.description()).color(pal.text2));
+            ui.add_space(8.0);
+        }
+        let tiles = [
+            (
+                icon::SHIELD,
+                "Rights",
+                if action.needs_admin() { "Administrator" } else { "Your account" }.to_string(),
+            ),
+            (
+                icon::ARROW_COUNTER_CLOCKWISE,
+                "Undo",
+                if action.risk() == Risk::ByNameOnly {
+                    "Can't be undone"
+                } else {
+                    "Nothing worth keeping"
+                }
+                .to_string(),
+            ),
+        ];
+        ui::fact_tiles(ui, &tiles);
+        if let Some(r) = preview.filter(|r| !r.changes.is_empty()) {
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new("The last preview found")
+                    .font(crate::theme::semibold(14.0))
+                    .color(pal.text),
+            );
+            ui.add_space(4.0);
+            let mut changes: Vec<_> = r.changes.iter().collect();
+            changes.sort_by_key(|c| std::cmp::Reverse(c.bytes.unwrap_or(0)));
+            for c in changes.iter().take(8) {
+                ui.horizontal(|ui| {
+                    ui::fixed(ui, 90.0, egui::Align::Max, |ui| {
+                        ui.label(RichText::new(c.bytes.map(format_bytes).unwrap_or_default()).color(pal.text))
+                    });
+                    ui.label(RichText::new(&c.target).color(pal.text2));
+                });
+            }
+            if changes.len() > 8 {
+                ui::caption(ui, &format!("and {} more places", changes.len() - 8));
+            }
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Run by PC Tools").font(crate::theme::semibold(14.0)).color(pal.text));
+        ui.add_space(4.0);
+        let mine: Vec<_> = entries.iter().rev().filter(|e| e.action == action.id()).take(6).collect();
+        if mine.is_empty() {
+            ui::caption(ui, "PC Tools hasn't run it on this PC yet.");
+            return;
+        }
+        let events: Vec<_> = mine
+            .iter()
+            .map(|e| ui::Event {
+                color: pal.accent_text,
+                when: e.time.format("%-d %b %Y, %H:%M").to_string(),
+                title: &e.title,
+                detail: e.detail.clone(),
+            })
+            .collect();
+        ui::timeline(ui, &events);
+    });
 }
 
 /// 0: in the Quick profile, 1: everything else that is safe, 2: by name only.
@@ -291,7 +374,16 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             };
             let mut on = m.selected.contains(id);
             ui.push_id(id, |ui| {
+                let open = m.open.contains(id);
                 ui::settings_row(ui, action_icon(id), action.title(), &description, |ui| {
+                    if ui::caret(ui, open, "What it cleans, what the last preview found, and what it freed before").clicked() {
+                        if open {
+                            m.open.remove(id);
+                        } else {
+                            m.open.insert(id);
+                            m.journal = None;
+                        }
+                    }
                     if ui::checkbox(ui, &mut on, !running).changed() {
                         if on {
                             m.selected.insert(id);
@@ -318,6 +410,12 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                         ui::badge(ui, "needs admin", pal.caution);
                     }
                 });
+                if open {
+                    let entries = m
+                        .journal
+                        .get_or_insert_with(|| logger.journal().map(|j| j.read().entries).unwrap_or_default());
+                    cleanup_details(ui, action.as_ref(), result.as_ref(), entries);
+                }
             });
         }
     }

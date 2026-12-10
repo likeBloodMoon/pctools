@@ -56,14 +56,14 @@ The two hashes should match. If they don't, delete the file.
 | **Dashboard** | A score out of 100, a grade, and a list of what pulled the score down, worst first. Each finding says where to go next. |
 | **Storage** | Free space per drive with a plain grade (Comfortable, Tight, Low, Critical) and a fast scan for the largest folders and files. Click any result to show it in Explorer. |
 | **Health** | Your PC's model, Windows build, CPU, memory, firmware and Secure Boot; disk health from Windows' own verdict plus wear and temperature; battery wear; crashes and disk errors from the last 7 days; and every program that starts with Windows. |
-| **Windows and hardware** (on Health) | Whether this version of Windows still gets security updates and until when, whether the PC has Microsoft's 2023 Secure Boot certificates, activation, devices with a problem in Device Manager and what their code means, memory errors, and Defender exclusions that let a lot through. Reported only; these don't change the score. |
+| **Windows and hardware** (on Health) | Whether this version of Windows still gets security updates and until when, whether the PC has Microsoft's 2023 Secure Boot certificates, activation, devices with a problem in Device Manager and what their code means, memory errors, Defender exclusions that let a lot through, backups (System Restore, File History, OneDrive folder sync, BitLocker recovery keys) and, on Windows 10, whether the PC can take Windows 11. Reported only; these don't change the score. |
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More below.](#network) |
 | **Tweaks** | 44 Windows settings as switches, startup apps, and optional services. [More below.](#tweaks) |
-| **Diagnose** | Blue screens, freezes, hardware errors and app crashes over 30 days with the driver they point at, and how long each start took. [More below.](#diagnose) |
+| **Diagnose** | Blue screens, freezes, hardware errors and app crashes over 30 days with the driver they point at, how long each start took, and an autostart audit of everything that starts by itself with its signature. [More below.](#diagnose) |
 | **Repair** | DISM, SFC and CHKDSK in the right order, behind a restore point. [More below.](#repair) |
-| **Software** | Windows Update, app updates with winget, and built-in apps to remove. [More below.](#software) |
-| **History** | Every change PC Tools made, with Undo, and what changed on the PC from any cause. [More below.](#history) |
+| **Software** | Windows Update, app updates with winget, built-in apps to remove, and drivers with their age and signer, backed up and restored through Windows' own pnputil. [More below.](#software) |
+| **History** | Every change PC Tools made, with Undo; "Did it help?", which measures a cleanup in free space and a startup change in start time, before and after; and what changed on the PC from any cause. [More below.](#history) |
 | **Log** | Everything the session did, also saved to `%LOCALAPPDATA%\PCTools\logs`. |
 
 Press **Ctrl+K** anywhere, or click Search in the sidebar, to find any page, tab, tweak or help page by name and go straight there.
@@ -298,7 +298,12 @@ pctools-cli storage --path D:\ --top 50
 pctools-cli security
 pctools-cli system
 pctools-cli startup
-pctools-cli windows                  # support status, Secure Boot, activation, devices, memory, exclusions
+pctools-cli windows                  # support status, Secure Boot, activation, devices, memory, exclusions, backups
+pctools-cli autostart                # everything that starts by itself, with signatures
+pctools-cli receipts                 # did each cleanup and startup change help?
+pctools-cli drivers                  # drivers with age and signer
+pctools-cli drivers backup D:\Drivers # needs admin
+pctools-cli drivers restore D:\Drivers --yes   # after a restore point
 
 pctools-cli health --json            # JSON on stdout
 pctools-cli --profile Health --quiet # old-style flag; exit code only
@@ -426,20 +431,20 @@ Riskier features come later, and each version stops for testing before the next 
 - Guided checks that start from the problem you have: slow boot, crashes, battery drain, failing updates.
 - A built-in help page for every finding: what it means, how it was found, what to do.
 
-### v0.9: Prove and protect
+### v0.9: Prove and protect ✅
 
-- A detail view for every run and every item: each repair step with its full output, timing and what it found; each Windows update with its KB article, what it changes, its download and install progress, the result code in plain words and its history on this PC; the same for app updates, cleanups and tweaks. (Step-by-step run details and the details of Windows updates, app updates and tweaks are in.)
+- A detail view for every run and every item: each repair step with its full output, timing and what it found; each Windows update with its KB article, what it changes, its download and install progress, the result code in plain words and its history on this PC; the same for app updates, cleanups and tweaks. ✅
 - Drive details under each drive on Storage, and TRIM or defragmenting through Windows' own optimiser. ✅
 - Windows support status: whether this version and edition still gets security updates and until when, and for Windows 10 whether Extended Security Updates are arriving. ✅
 - The 2023 Secure Boot certificates: Windows' progress from the registry, and as administrator the firmware's own lists. ✅
 - Activation, devices with a problem in Device Manager with their code explained, memory errors from the Windows Memory Diagnostic and the hardware, and Defender exclusions that let a lot through. ✅
 - What grew on a drive since the last scan. ✅
 - Ctrl+K search for every page, tab, tweak and help page. ✅
-- Before and after receipts: each fix measures boot time, memory, standby drain, free space or latency first, measures again later, and shows whether it helped.
-- An autostart audit that checks signatures and points out unsigned programs, odd locations and anything new since the last snapshot. It reports and never quarantines.
-- Backup readiness: System Restore, File History, folder sync and whether a BitLocker recovery key exists.
-- A Windows 11 readiness check for Windows 10 PCs.
-- Driver list with age and signer, and a one-click driver backup and restore.
+- Before and after receipts: cleanups measured in free space, startup and service changes in start time at the next start, with a verdict on History. ✅
+- An autostart audit that checks signatures and points out unsigned programs, odd locations, script hosts and anything new since the last snapshot. It reports and never quarantines. ✅
+- Backup readiness: System Restore, File History, folder sync and whether a BitLocker recovery key exists. ✅
+- A Windows 11 readiness check for Windows 10 PCs. ✅
+- Driver list with age and signer, and a one-click driver backup and restore. ✅
 
 ### v0.10: Smooth
 

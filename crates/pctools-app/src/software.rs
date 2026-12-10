@@ -30,6 +30,7 @@ enum Tab {
     Windows,
     Apps,
     Builtin,
+    Drivers,
 }
 
 /// A plan shown before anything runs, the run, and what came of it.
@@ -76,6 +77,11 @@ impl SoftwarePage {
         self.tab = Tab::Apps;
     }
 
+    #[cfg(test)]
+    pub fn show_drivers(&mut self) {
+        self.tab = Tab::Drivers;
+    }
+
     pub fn show_builtin(&mut self) {
         self.tab = Tab::Builtin;
     }
@@ -100,6 +106,7 @@ pub struct SoftwarePage {
     pub(crate) open_updates: BTreeSet<String>,
     /// A page a detail view's button asked for, for the window to open.
     go: Option<Go>,
+    drivers: crate::drivers_view::DriversView,
     /// App update rows open to their details, and what winget said.
     pub(crate) open_apps: BTreeSet<String>,
     app_info: std::collections::HashMap<String, Job<AppDetails>>,
@@ -123,6 +130,7 @@ impl SoftwarePage {
             ticked: false,
             open_updates: BTreeSet::new(),
             go: None,
+            drivers: Default::default(),
             open_apps: BTreeSet::new(),
             app_info: std::collections::HashMap::new(),
             windows: Batch::default(),
@@ -236,12 +244,14 @@ pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
             (Tab::Windows, "Windows Update"),
             (Tab::Apps, "App updates"),
             (Tab::Builtin, "Built-in apps"),
+            (Tab::Drivers, "Drivers"),
         ],
     );
     match s.tab {
         Tab::Windows => windows_tab(s, ui, is_admin || demo::enabled(), logger),
         Tab::Apps => apps_tab(s, ui, logger),
         Tab::Builtin => builtin_tab(s, ui, logger),
+        Tab::Drivers => crate::drivers_view::view(&mut s.drivers, ui, is_admin || demo::enabled(), logger),
     }
 }
 

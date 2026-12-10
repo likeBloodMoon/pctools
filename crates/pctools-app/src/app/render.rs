@@ -192,6 +192,56 @@ fn render() {
         canvas.save(&dir.join(format!("{}.ppm", page.title().to_lowercase())));
     }
 
+    // Tabs and opened rows that the pages above don't show.
+    type Setup = fn(&mut PcToolsApp);
+    let tabs: [(&str, Setup); 4] = [
+        ("autostart", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_autostart();
+        }),
+        ("receipts", |a| {
+            a.page = Page::History;
+            a.history.show_receipts();
+        }),
+        ("drivers", |a| {
+            a.page = Page::Software;
+            a.software.show_drivers();
+        }),
+        ("cleanup", |a| {
+            a.page = Page::Maintenance;
+            a.maintenance.open_row("temp");
+        }),
+    ];
+    for (name, setup) in tabs {
+        if !only.is_empty() && !only.split(',').any(|p| p.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        setup(&mut app);
+        let mut last = None;
+        for _ in 0..240 {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+                time: Some(time),
+                events: vec![egui::Event::PointerMoved(egui::pos2(w - 2.0, h - 2.0))],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+            canvas.apply(&out.textures_delta);
+            out.textures_delta.clear();
+            last = Some(out);
+            std::thread::sleep(std::time::Duration::from_millis(4));
+        }
+        let out = last.unwrap();
+        canvas.px = vec![[0.0, 0.0, 0.0, 1.0]; canvas.w * canvas.h];
+        for prim in ctx.tessellate(out.shapes, ppp) {
+            if let epaint::Primitive::Mesh(mesh) = &prim.primitive {
+                canvas.mesh(prim.clip_rect, mesh, ppp);
+            }
+        }
+        canvas.save(&dir.join(format!("{name}.ppm")));
+    }
+
     // Ctrl+K over the dashboard, with a word typed.
     if only.is_empty() || only.split(',').any(|p| p.eq_ignore_ascii_case("search")) {
         app.page = Page::Dashboard;

@@ -36,6 +36,11 @@ pub struct HistoryPage {
 }
 
 impl HistoryPage {
+    #[cfg(test)]
+    pub fn show_receipts(&mut self) {
+        self.tab = Tab::Receipts;
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_running() || self.changes.busy()
     }

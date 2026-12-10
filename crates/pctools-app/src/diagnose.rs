@@ -43,6 +43,14 @@ impl DiagnosePage {
 }
 
 /// Draws the page; returns where a guided step asked to go.
+impl DiagnosePage {
+    /// For pictures of the audit.
+    #[cfg(test)]
+    pub fn show_autostart(&mut self) {
+        self.tab = Tab::Autostart;
+    }
+}
+
 pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&HealthReport>) -> Option<Go> {
     d.crashes.poll();
     d.boot.poll();
@@ -128,7 +136,8 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
         },
     }
     ui.add_space(12.0);
-    if ui::button_enabled(ui, !d.busy(), icon::ARROWS_CLOCKWISE, "Read again").clicked() {
+    // The audit has its own "Check again".
+    if d.tab != Tab::Autostart && ui::button_enabled(ui, !d.busy(), icon::ARROWS_CLOCKWISE, "Read again").clicked() {
         d.crashes = Job::Idle;
         d.boot = Job::Idle;
         d.sleep = Job::Idle;

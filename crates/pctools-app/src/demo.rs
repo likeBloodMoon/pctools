@@ -1523,3 +1523,73 @@ pub fn receipts() -> pctools_core::receipts::Receipts {
         },
     ])
 }
+
+/// A few drivers: an old touchpad one, a graphics one, and Windows' own.
+pub fn drivers() -> Vec<pctools_core::drivers::Driver> {
+    use pctools_core::drivers::{Driver, cim_date, sorted};
+    let d = |device: &str, class: &str, provider: &str, version: &str, date: &str, signer: &str, inf: &str| Driver {
+        device: device.into(),
+        class: class.into(),
+        provider: provider.into(),
+        version: version.into(),
+        date: cim_date(date),
+        signer: signer.into(),
+        inf: inf.into(),
+    };
+    sorted(vec![
+        d(
+            "NVIDIA GeForce RTX 4070",
+            "Display",
+            "NVIDIA",
+            "32.0.15.6614",
+            "20261118",
+            "Microsoft Windows Hardware Compatibility Publisher",
+            "oem42.inf",
+        ),
+        d(
+            "Synaptics SMBus TouchPad",
+            "Mouse",
+            "Synaptics",
+            "19.5.10.66",
+            "20190710",
+            "Microsoft Windows Hardware Compatibility Publisher",
+            "oem7.inf",
+        ),
+        d(
+            "Intel(R) Wi-Fi 6E AX211 160MHz",
+            "Net",
+            "Intel",
+            "23.80.0.4",
+            "20250901",
+            "Microsoft Windows Hardware Compatibility Publisher",
+            "oem19.inf",
+        ),
+        d(
+            "Realtek Audio",
+            "Media",
+            "Realtek Semiconductor Corp.",
+            "6.0.9600.1",
+            "20240305",
+            "Microsoft Windows Hardware Compatibility Publisher",
+            "oem3.inf",
+        ),
+        d(
+            "Standard SATA AHCI Controller",
+            "HDC",
+            "Microsoft",
+            "10.0.26100.1",
+            "20060621",
+            "Microsoft Windows",
+            "mshdc.inf",
+        ),
+        d(
+            "HID Keyboard Device",
+            "Keyboard",
+            "Microsoft",
+            "10.0.26100.1",
+            "20060621",
+            "Microsoft Windows",
+            "keyboard.inf",
+        ),
+    ])
+}

@@ -10,6 +10,7 @@ mod charts;
 mod checks_view;
 mod demo;
 mod diagnose;
+mod drivers_view;
 mod drives;
 mod history;
 mod job;
