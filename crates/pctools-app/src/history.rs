@@ -20,6 +20,7 @@ enum Tab {
     #[default]
     Ours,
     Pc,
+    Receipts,
 }
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ pub struct HistoryPage {
     confirm: Option<u64>,
     job: Job<(u64, ActionResult)>,
     show_undone: bool,
+    receipts: crate::receipts_view::ReceiptsView,
 }
 
 impl HistoryPage {
@@ -58,8 +60,16 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     ui::tabs(
         ui,
         &mut h.tab,
-        &[(Tab::Ours, "PC Tools' changes"), (Tab::Pc, "What changed on this PC")],
+        &[
+            (Tab::Ours, "PC Tools' changes"),
+            (Tab::Receipts, "Did it help?"),
+            (Tab::Pc, "What changed on this PC"),
+        ],
     );
+    if h.tab == Tab::Receipts {
+        crate::receipts_view::view(&mut h.receipts, ui);
+        return;
+    }
     if h.tab == Tab::Pc {
         crate::changes::view(&mut h.changes, ui, logger);
         return;

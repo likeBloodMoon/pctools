@@ -22,6 +22,7 @@ enum Tab {
     Crashes,
     Boot,
     Sleep,
+    Autostart,
 }
 
 #[derive(Default)]
@@ -31,6 +32,7 @@ pub struct DiagnosePage {
     boot: Job<BootReport>,
     sleep: Job<pctools_core::sleep::SleepReport>,
     problem: Option<Problem>,
+    autostart: crate::autostart_view::AutostartView,
     update_failures: Job<Result<Vec<UpdateFailure>, String>>,
 }
 
@@ -96,9 +98,10 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
             (Tab::Crashes, "Crashes"),
             (Tab::Boot, "Start-up"),
             (Tab::Sleep, "Sleep and battery"),
+            (Tab::Autostart, "What starts by itself"),
         ],
     );
-    if !is_admin && !demo::enabled() {
+    if !is_admin && !demo::enabled() && d.tab != Tab::Autostart {
         ui::info_bar(
             ui,
             Level::Info,
@@ -118,6 +121,7 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
             Some(r) => boot_tab(ui, r),
             None => ui::loading_card(ui, "Reading Windows' boot measurements…"),
         },
+        Tab::Autostart => crate::autostart_view::view(&mut d.autostart, ui, is_admin),
         Tab::Sleep => match d.sleep.done() {
             Some(r) => crate::sleeptab::tab(ui, r),
             None => ui::loading_card(ui, "Reading the battery report and wake history…"),

@@ -6,12 +6,14 @@
 //! [`probe::SystemProbe`]. The GUI and the CLI are two faces on this crate.
 
 pub mod action;
+pub mod autostart;
 pub mod boot;
 pub mod checks;
 pub mod clean;
 pub mod cleanup;
 pub mod crashes;
 pub mod diskhistory;
+pub mod drivers;
 pub mod drives;
 pub mod exit;
 pub mod format;
@@ -26,6 +28,7 @@ pub mod net;
 pub mod ntfs;
 pub mod probe;
 pub mod profiles;
+pub mod receipts;
 pub mod report;
 pub mod runner;
 pub mod services;

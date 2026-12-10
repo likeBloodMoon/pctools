@@ -933,6 +933,23 @@ pub fn pc_checks(c: &pctools_core::checks::PcChecks) -> String {
             Err(e) => err(e),
         },
     );
+    if let Some(w) = &c.win11 {
+        line(
+            "Windows 11",
+            match w {
+                Ok(w) => w.sentence(),
+                Err(e) => err(e),
+            },
+        );
+    }
+    match &c.backup {
+        Ok(b) => {
+            for (part, _, text) in b.lines() {
+                line(part, text);
+            }
+        }
+        Err(e) => line("Backups", err(e)),
+    }
     match &c.devices {
         Ok(list) if list.is_empty() => line("Devices", "every device is working.".into()),
         Ok(list) => {
@@ -971,6 +988,82 @@ pub fn pc_checks(c: &pctools_core::checks::PcChecks) -> String {
         Err(e) => {
             let _ = writeln!(out, "{:<22} couldn't check: {e}", "Defender exclusions");
         }
+    }
+    out
+}
+
+pub fn autostart(a: &pctools_core::autostart::Audit) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{} start by themselves; {} worth a look.", a.entries.len(), a.flagged());
+    if let Some(t) = a.compared_with {
+        let _ = writeln!(out, "\"new\" means not in the snapshot of {}.", t.format("%Y-%m-%d %H:%M"));
+    }
+    for e in &a.entries {
+        let flags: Vec<_> = e.flags.iter().map(|f| f.label()).collect();
+        let _ = writeln!(
+            out,
+            "\n{} [{}] {}",
+            e.name,
+            e.kind.label(),
+            if flags.is_empty() {
+                String::new()
+            } else {
+                format!("<- {}", flags.join(", "))
+            }
+        );
+        let _ = writeln!(out, "  {}", e.signature.label());
+        for n in &e.notes {
+            let _ = writeln!(out, "  {n}");
+        }
+        let _ = writeln!(out, "  {}", e.command);
+    }
+    out
+}
+
+pub fn receipts(r: &pctools_core::receipts::Receipts) -> String {
+    use pctools_core::receipts::Verdict;
+    if r.0.is_empty() {
+        return "Nothing measured yet.\n".into();
+    }
+    let mut out = String::new();
+    for x in r.0.iter().rev() {
+        let (word, text) = match x.verdict() {
+            Verdict::Helped(t) => ("helped", t),
+            Verdict::NoChange(t) => ("no change", t),
+            Verdict::Worse(t) => ("worse", t),
+            Verdict::Waiting(t) => ("waiting", t),
+        };
+        let _ = writeln!(
+            out,
+            "{}  {:<10} {}\n            {text}",
+            x.when.format("%Y-%m-%d %H:%M"),
+            word,
+            x.what
+        );
+    }
+    out
+}
+
+pub fn drivers(list: &[pctools_core::drivers::Driver]) -> String {
+    let mut out = String::new();
+    let third = list.iter().filter(|d| d.third_party()).count();
+    let _ = writeln!(
+        out,
+        "{} drivers, {third} from outside Windows (those can be backed up).",
+        list.len()
+    );
+    for d in list {
+        let age = d.age_years().map(|y| format!("{y} y")).unwrap_or_else(|| "?".into());
+        let _ = writeln!(
+            out,
+            "  {:<44} {:<12} {:<18} {:>5}  {}{}",
+            d.device,
+            d.class,
+            d.version,
+            age,
+            d.signer,
+            if d.third_party() { format!("  ({})", d.inf) } else { String::new() }
+        );
     }
     out
 }

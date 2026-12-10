@@ -97,10 +97,45 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
         Ok(e) => exclusion_rows(ui, e),
         Err(e) => unreadable(ui, icon::SHIELD_SLASH, "Defender exclusions", e),
     }
+
+    match &c.win11 {
+        Some(Ok(w)) => {
+            let ready = w.blockers().is_empty();
+            let (badge, level) = if ready {
+                ("Can upgrade", Level::Good)
+            } else {
+                ("Can't upgrade", Level::Caution)
+            };
+            row(ui, icon::WINDOWS_LOGO, "Windows 11", &w.sentence(), badge, level, "windows/win11");
+        }
+        Some(Err(e)) => unreadable(ui, icon::WINDOWS_LOGO, "Windows 11", e),
+        None => {}
+    }
+
+    ui::section(ui, "Backups");
+    match &c.backup {
+        Ok(b) => {
+            for (part, good, text) in b.lines() {
+                let glyph = match part {
+                    "System Restore" => icon::CLOCK_COUNTER_CLOCKWISE,
+                    "File History" => icon::FOLDERS,
+                    "Folder sync" => icon::CLOUD_CHECK,
+                    _ => icon::KEY,
+                };
+                let (badge, level) = if good {
+                    ("Ready", Level::Good)
+                } else {
+                    ("Missing", Level::Caution)
+                };
+                row(ui, glyph, part, &text, badge, level, "backup/readiness");
+            }
+        }
+        Err(e) => unreadable(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Backups", e),
+    }
 }
 
 fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str, level: Level, topic: &'static str) {
-    ui.push_id(title, |ui| {
+    ui.push_id((title, text), |ui| {
         ui::settings_row_tinted(ui, glyph, level.color(), title, text, |ui| {
             ui::help_button(ui, topic);
             ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, badge, level.color()));

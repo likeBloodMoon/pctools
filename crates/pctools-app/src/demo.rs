@@ -180,6 +180,15 @@ impl SystemProbe for DemoProbe {
                 paths: vec!["D:\\SteamLibrary".into()],
                 ..Default::default()
             }),
+            backup: Ok(backup::Backup {
+                system_restore: Some(true),
+                restore_points: Some(3),
+                newest_point: Local::now().checked_sub_signed(chrono::Duration::days(4)),
+                file_history: false,
+                synced: vec![("Desktop".into(), true), ("Documents".into(), true), ("Pictures".into(), false)],
+                recovery_keys: vec![],
+            }),
+            win11: None,
         })
     }
 }
@@ -1405,4 +1414,112 @@ pub mod diagnose {
             notes: vec![],
         }
     }
+}
+
+/// A believable autostart audit: one odd entry, one new one, the rest fine.
+pub fn autostart() -> pctools_core::autostart::Audit {
+    use pctools_core::autostart::{Signature, audit};
+    use pctools_core::snapshot::{Item, Kind, Snapshot};
+    let snap = |items: &[(Kind, &str, &str)]| Snapshot {
+        taken: Local::now(),
+        computer: "DEMO-PC".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        items: items
+            .iter()
+            .map(|(k, key, v)| Item {
+                kind: *k,
+                key: key.to_string(),
+                value: v.to_string(),
+            })
+            .collect(),
+        unread: vec![],
+    };
+    let now = snap(&[
+        (
+            Kind::Autostart,
+            "Spotify (CurrentUser)",
+            r#"on: "C:\Users\demo\AppData\Roaming\Spotify\Spotify.exe" /minimized"#,
+        ),
+        (
+            Kind::Autostart,
+            "Discord (CurrentUser)",
+            r#"on: "C:\Users\demo\AppData\Local\Discord\Update.exe" --processStart Discord.exe"#,
+        ),
+        (
+            Kind::Autostart,
+            "SecurityHealth (AllUsers)",
+            r"on: %windir%\system32\SecurityHealthSystray.exe",
+        ),
+        (
+            Kind::Autostart,
+            "PDF Helper (CurrentUser)",
+            r"on: C:\Users\demo\AppData\Local\Temp\pdfhelper\helper.exe -silent",
+        ),
+        (
+            Kind::Task,
+            "\\GoogleUpdaterTaskSystem",
+            r#""C:\Program Files (x86)\Google\GoogleUpdater\updater.exe" --wake"#,
+        ),
+        (
+            Kind::Task,
+            "\\SyncHelper",
+            "powershell.exe -WindowStyle Hidden -File C:\\Users\\demo\\sync.ps1",
+        ),
+        (
+            Kind::Service,
+            "Steam Client Service",
+            r#"automatic: "C:\Program Files (x86)\Common Files\Steam\steamservice.exe" /RunAsService"#,
+        ),
+    ]);
+    let mut before = now.clone();
+    before.taken = Local::now() - chrono::Duration::days(6);
+    before.items.retain(|i| !i.key.contains("SyncHelper"));
+    audit(&now, Some(&before), |p| {
+        if p.contains("pdfhelper") {
+            Signature::Unsigned
+        } else if p.starts_with('%') || p.starts_with("powershell") {
+            Signature::WindowsFile
+        } else if p.contains("Spotify") {
+            Signature::Signed("Spotify AB".into())
+        } else if p.contains("Discord") {
+            Signature::Signed("Discord Inc.".into())
+        } else if p.contains("Steam") {
+            Signature::Signed("Valve".into())
+        } else {
+            Signature::Signed("Google LLC".into())
+        }
+    })
+}
+
+/// Receipts for each verdict.
+pub fn receipts() -> pctools_core::receipts::Receipts {
+    use pctools_core::receipts::{Measure, Receipt, Receipts};
+    let ago = |d: i64| Local::now() - chrono::Duration::days(d);
+    let gb = 1024.0 * 1024.0 * 1024.0;
+    Receipts(vec![
+        Receipt {
+            when: ago(6),
+            what: "Turned off Spotify at startup".into(),
+            measure: Measure::StartTime,
+            before: 41_300.0,
+            after: Some(29_800.0),
+            measured: Some(ago(5)),
+        },
+        Receipt {
+            when: ago(3),
+            what: "Cleaned up 6 items".into(),
+            measure: Measure::FreeSpace { drive: "C:".into() },
+            before: 280.0 * gb,
+            after: Some(290.6 * gb),
+            measured: Some(ago(3)),
+        },
+        Receipt {
+            when: ago(0),
+            what: "Turned off Discord at startup".into(),
+            measure: Measure::StartTime,
+            before: 29_800.0,
+            after: None,
+            measured: None,
+        },
+    ])
 }

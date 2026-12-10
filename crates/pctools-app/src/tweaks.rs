@@ -165,6 +165,9 @@ impl TweaksPage {
                     };
                     let (title, undo) = journal::service(svc, set);
                     logger.record(&r, &title, undo);
+                    if mode == Mode::Apply && set.is_some() && r.status == Status::Success && !demo::enabled() {
+                        pctools_win::receipts::open_start_time(title.clone());
+                    }
                     r
                 }
             };
@@ -522,6 +525,9 @@ fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Logger)
                 t.startup_note = None;
                 let (title, undo) = journal::startup(item.toggle.as_ref().expect("switchable"), &item.name, on);
                 logger.note("startup", &title, "", undo);
+                if !on && !demo::enabled() {
+                    pctools_win::receipts::open_start_time(format!("Turned off {} at startup", item.name));
+                }
             }
             Err(e) => t.startup_note = Some(format!("Could not switch {}: {e}", item.name)),
         }

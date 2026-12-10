@@ -117,6 +117,17 @@ enum Command {
     /// 2023 Secure Boot certificates, activation, devices with a problem,
     /// memory errors and Defender exclusions. Read-only.
     Windows,
+    /// Everything that starts by itself, with signatures, odd places and
+    /// what is new since the last snapshot. Read-only.
+    Autostart,
+    /// Before-and-after receipts: did each cleanup and startup change help?
+    Receipts,
+    /// Installed drivers with their age and signer; `backup` copies the
+    /// third-party ones to a folder, `restore` installs them from one.
+    Drivers {
+        #[command(subcommand)]
+        what: Option<DriverCommand>,
+    },
     /// Start from the problem: slow-start, crashes, battery or updates.
     /// Lists what usually causes it, worst first, with where to fix it.
     Check {
@@ -234,6 +245,19 @@ enum TweakCommand {
     On { ids: Vec<String> },
     /// Turn tweaks off: back to what was there before PC Tools turned them on.
     Off { ids: Vec<String> },
+}
+
+#[derive(Subcommand)]
+enum DriverCommand {
+    /// Copy every third-party driver package into this folder.
+    Backup { dir: PathBuf },
+    /// Install every driver package found in this folder (after a restore
+    /// point). Without --yes, only says what it would do.
+    Restore {
+        dir: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -490,6 +514,17 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 Ok(exit::SUCCESS)
             }
         },
+        Command::Autostart => {
+            let audit = pctools_win::autostart_audit().map_err(anyhow::Error::msg)?;
+            emit(cli, &audit, text::autostart)?;
+            Ok(if audit.flagged() == 0 { exit::SUCCESS } else { exit::WARNING })
+        }
+        Command::Receipts => {
+            let all = pctools_win::receipts::settled();
+            emit(cli, &all, text::receipts)?;
+            Ok(exit::SUCCESS)
+        }
+        Command::Drivers { what } => drivers_command(cli, logger, what.as_ref()),
         Command::Windows => {
             let checks = probe.pc_checks()?;
             emit(cli, &checks, text::pc_checks)?;
@@ -922,6 +957,42 @@ fn progress_lines(ctx: &ActionContext, done: &std::sync::atomic::AtomicBool) {
         if now.1 > 0 && (now.0 != last.0 || now.1 / 50 != last.1 / 50) {
             eprintln!("      {}: {:.1}%", now.0, now.1 as f32 / 10.0);
             last = now;
+        }
+    }
+}
+
+fn drivers_command(cli: &Cli, logger: &Logger, what: Option<&DriverCommand>) -> Result<i32> {
+    match what {
+        None => {
+            let list = pctools_win::drivers::list().map_err(anyhow::Error::msg)?;
+            emit(cli, &list, |l: &Vec<_>| text::drivers(l))?;
+            Ok(exit::SUCCESS)
+        }
+        Some(DriverCommand::Backup { dir }) => {
+            anyhow::ensure!(pctools_win::is_elevated(), "backing up drivers needs administrator rights");
+            let n = pctools_win::drivers::backup(dir).map_err(anyhow::Error::msg)?;
+            logger.info(format!("Backed up {n} driver packages to {}", dir.display()));
+            println!("Saved {n} driver files (.inf) to {}.", dir.display());
+            Ok(exit::SUCCESS)
+        }
+        Some(DriverCommand::Restore { dir, yes }) => {
+            let infs = pctools_core::drivers::inf_files(dir);
+            anyhow::ensure!(!infs.is_empty(), "no driver files (.inf) in {}", dir.display());
+            if !yes {
+                println!(
+                    "Would make a restore point, then install {} driver packages from {}. Run again with --yes to do it.",
+                    infs.len(),
+                    dir.display()
+                );
+                return Ok(exit::SUCCESS);
+            }
+            anyhow::ensure!(pctools_win::is_elevated(), "installing drivers needs administrator rights");
+            pctools_win::repair::create_restore_point("PC Tools: before restoring drivers")
+                .map_err(|e| anyhow::anyhow!("no restore point, so nothing was installed: {e}"))?;
+            let (restart, words) = pctools_win::drivers::restore(dir).map_err(anyhow::Error::msg)?;
+            logger.info(format!("Restored drivers from {}: {words}", dir.display()));
+            println!("{words}");
+            Ok(if restart { exit::RESTART_REQUIRED } else { exit::SUCCESS })
         }
     }
 }

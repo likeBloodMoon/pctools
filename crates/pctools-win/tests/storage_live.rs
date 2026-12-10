@@ -98,7 +98,9 @@ fn whole_drive_in_seconds() {
         println!("  file   {:>14}  {}", f.size, f.path.display());
     }
     assert!(u.total_files > 10_000);
-    assert!(t.elapsed().as_secs() < 30, "the file table scan should take seconds");
+    // Usually about 13 s on a GitHub runner; a busy runner has taken 30.
+    // A folder walk takes many minutes, so a minute still tells them apart.
+    assert!(t.elapsed().as_secs() < 60, "the file table scan should take seconds");
     if std::env::var("PCTOOLS_SLOW_TESTS").as_deref() == Ok("1") {
         let t = Instant::now();
         let walk = usage::scan(Path::new(r"C:\"), &ScanOptions::default(), &ScanProgress::default()).unwrap();

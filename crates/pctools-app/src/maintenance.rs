@@ -132,11 +132,20 @@ impl Maintenance {
         self.job = Job::spawn(ctx, move || {
             // Keep the registry's order, not the alphabetical selection order.
             let chosen: Vec<&dyn Action> = registry.iter().filter(|a| ids.contains(a.id())).map(|a| a.as_ref()).collect();
+            let receipt = mode == Mode::Apply && !crate::demo::enabled();
+            let before = if receipt { pctools_win::receipts::free_now() } else { None };
             let results = runner::run(&chosen, mode, &run_ctx, &logger, |_, a| {
                 if let Ok(mut c) = current.lock() {
                     *c = a.title().to_string();
                 }
             });
+            if receipt {
+                let what = match chosen.as_slice() {
+                    [one] => format!("Cleaned up: {}", one.title()),
+                    many => format!("Cleaned up {} items", many.len()),
+                };
+                pctools_win::receipts::record_free_space(&what, before);
+            }
             RunOutput {
                 reported: false,
                 mode,

@@ -269,6 +269,20 @@ pub const TOPICS: &[Topic] = &[
         "From Defender's exclusion lists in the registry, its own and the group policy one. Reading them needs administrator rights.",
         "Open Windows Security, Virus and threat protection, Manage settings, Exclusions, and remove any you didn't add. Then run a full scan.",
     ),
+    t(
+        "backup/readiness",
+        "Backups",
+        "A backup is what gets your files and Windows back after a dead drive, a bad update or ransomware. System Restore covers Windows settings and drivers, File History and OneDrive cover your files, and a BitLocker recovery key covers an encrypted drive that suddenly asks for it.",
+        "From System Restore's settings and restore points, File History's setup for this account, where Desktop, Documents and Pictures live, and each BitLocker drive's protectors (as administrator).",
+        "Turn on System Restore in System Protection (search \"restore point\"). Set up File History with an external drive, or OneDrive folder backup. For BitLocker, open aka.ms/myrecoverykey or Manage BitLocker and save the recovery key somewhere off this PC.",
+    ),
+    t(
+        "windows/win11",
+        "Can this PC take Windows 11?",
+        "Windows 11 needs a processor from its list, TPM 2.0, UEFI with Secure Boot, 4 GB of memory and 64 GB of storage. A Windows 10 PC that can't upgrade gets security updates only through Extended Security Updates.",
+        "From Windows' own compatibility appraiser in the registry, and PC Tools' look at the TPM, firmware, memory and system drive.",
+        "If it can upgrade, Windows Update offers it for free. TPM and Secure Boot are often only switched off in the firmware (BIOS) settings. If the processor is the reason, the PC stays on Windows 10: enrol in Extended Security Updates in Windows Update.",
+    ),
     // Network
     t(
         "network/bufferbloat",
@@ -407,6 +421,8 @@ impl crate::health::Finding {
             "Stability" => "health/disk-errors",
             "Battery" => "sleep/battery-wear",
             "Windows" => "windows/support",
+            "Windows 11" => "windows/win11",
+            "Backup" => "backup/readiness",
             "Secure Boot" => "windows/secure-boot",
             "Activation" => "windows/activation",
             "Devices" => "devices/problem",

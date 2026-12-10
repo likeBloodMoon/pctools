@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod autostart_view;
 mod changes;
 mod charts;
 mod checks_view;
@@ -16,6 +17,7 @@ mod maintenance;
 mod motion;
 mod network;
 mod pages;
+mod receipts_view;
 mod repair;
 mod schedules;
 mod search;

@@ -6,10 +6,12 @@
 //! Each part is read on its own and can fail on its own; a part that can't
 //! be read says why and adds no finding.
 
+pub mod backup;
 pub mod defender;
 pub mod devices;
 pub mod secureboot;
 pub mod support;
+pub mod win11;
 
 use chrono::{DateTime, Local};
 use serde::Serialize;
@@ -131,6 +133,9 @@ pub struct PcChecks {
     pub devices: Result<Vec<devices::ProblemDevice>, String>,
     pub memory: Result<Memory, String>,
     pub exclusions: Result<defender::Exclusions, String>,
+    pub backup: Result<backup::Backup, String>,
+    /// Only on Windows 10.
+    pub win11: Option<Result<win11::Win11, String>>,
 }
 
 impl PcChecks {
@@ -143,6 +148,8 @@ impl PcChecks {
             devices: Err(why.into()),
             memory: Err(why.into()),
             exclusions: Err(why.into()),
+            backup: Err(why.into()),
+            win11: None,
         }
     }
 
@@ -270,6 +277,43 @@ impl PcChecks {
                         )
                     },
                     "Windows Security: remove exclusions you didn't add",
+                );
+            }
+        }
+        if let Ok(b) = &self.backup {
+            if b.system_restore == Some(false) {
+                add(
+                    Severity::Warning,
+                    "Backup",
+                    "System Restore is off, so there is nothing to go back to after a bad update or driver.".into(),
+                    "Health: turn it on in System Protection",
+                );
+            }
+            if b.recovery_keys.iter().any(|(_, k)| *k == Some(false)) {
+                add(
+                    Severity::Warning,
+                    "Backup",
+                    "A BitLocker drive has no recovery key; if Windows ever asks for one, its files are lost.".into(),
+                    "Health: add a recovery key and save it",
+                );
+            }
+            if b.files_unprotected() {
+                add(
+                    Severity::Info,
+                    "Backup",
+                    "Your files are only on this PC: no File History and no folder sync.".into(),
+                    "Health: set up File History or OneDrive folder backup",
+                );
+            }
+        }
+        if let Some(Ok(w)) = &self.win11 {
+            let b = w.blockers();
+            if !b.is_empty() {
+                add(
+                    Severity::Info,
+                    "Windows 11",
+                    format!("This PC can't take Windows 11: {}.", b.join(", ")),
+                    "Health: what that means for updates",
                 );
             }
         }

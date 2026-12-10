@@ -139,6 +139,35 @@ fn windows_and_hardware_checks_on_windows() {
     assert!(json["checks"]["support"].is_object());
 }
 
+#[cfg(windows)]
+#[test]
+fn audit_receipts_and_drivers_on_windows() {
+    for args in [["autostart", "--json"], ["receipts", "--json"], ["drivers", "--json"]] {
+        let out = cli().args(args).output().unwrap();
+        assert!(
+            matches!(out.status.code(), Some(0 | 1)),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        println!(
+            "{args:?}: {}",
+            serde_json::to_string(&json).unwrap().chars().take(600).collect::<String>()
+        );
+    }
+    // Restore without --yes only says what it would do.
+    let dir = std::env::temp_dir().join(format!("pctools-cli-drivers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("x.inf"), "").unwrap();
+    let out = cli().args(["drivers", "restore", &dir.to_string_lossy()]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).starts_with("Would make a restore point"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = cli().args(["windows", "--json"]).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(json["backup"].get("Ok").is_some(), "{}", json["backup"]);
+}
+
 #[cfg(not(windows))]
 #[test]
 fn health_elsewhere_fails_clearly() {

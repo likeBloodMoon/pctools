@@ -5,6 +5,39 @@
 //! opens its own connection rather than sharing one.
 
 pub(crate) mod checks;
+pub(crate) mod signature;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct SignedDriver {
+    device_name: Option<String>,
+    device_class: Option<String>,
+    driver_provider_name: Option<String>,
+    driver_version: Option<String>,
+    driver_date: Option<String>,
+    signer: Option<String>,
+    inf_name: Option<String>,
+}
+
+/// Drivers in use, one per device, from Win32_PnPSignedDriver.
+pub(crate) fn drivers() -> Result<Vec<pctools_core::drivers::Driver>> {
+    let rows: Vec<SignedDriver> = query_in(
+        "ROOT\\CIMV2",
+        "SELECT DeviceName, DeviceClass, DriverProviderName, DriverVersion, DriverDate, Signer, InfName FROM Win32_PnPSignedDriver WHERE DeviceName IS NOT NULL",
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|r| pctools_core::drivers::Driver {
+            device: r.device_name.unwrap_or_default(),
+            class: r.device_class.unwrap_or_default(),
+            provider: r.driver_provider_name.unwrap_or_default(),
+            version: r.driver_version.unwrap_or_default(),
+            date: r.driver_date.as_deref().and_then(pctools_core::drivers::cim_date),
+            signer: r.signer.unwrap_or_default(),
+            inf: r.inf_name.unwrap_or_default(),
+        })
+        .collect())
+}
 mod elevation;
 pub(crate) mod eventlog;
 mod events;

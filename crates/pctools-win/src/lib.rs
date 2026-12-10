@@ -11,10 +11,12 @@ pub mod boot;
 pub mod codes;
 pub mod crashes;
 pub mod dism;
+pub mod drivers;
 pub mod drives;
 pub mod journal;
 pub mod netsettings;
 pub mod process;
+pub mod receipts;
 pub mod repair;
 pub mod schedule;
 pub mod servicectl;
@@ -70,3 +72,18 @@ pub(crate) use crate::windows::sys;
 
 #[cfg(not(windows))]
 pub(crate) use crate::stub::sys;
+
+/// The autostart audit: what starts by itself, its signatures, and what is
+/// new since the last snapshot. Takes a few seconds.
+pub fn autostart_audit() -> Result<pctools_core::autostart::Audit, String> {
+    #[cfg(windows)]
+    return Ok(windows::signature::audit());
+    #[cfg(not(windows))]
+    Err("the autostart audit is only on Windows".into())
+}
+
+/// The signature of the program a command or path names.
+#[cfg(windows)]
+pub fn signature_of(program: &str) -> pctools_core::autostart::Signature {
+    windows::signature::check(program)
+}

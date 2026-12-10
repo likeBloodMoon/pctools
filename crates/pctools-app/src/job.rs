@@ -43,6 +43,11 @@ impl<T: Send + 'static> Job<T> {
         }
     }
 
+    /// Never started, or its thread went away without an answer.
+    pub fn is_idle(&self) -> bool {
+        matches!(self, Job::Idle)
+    }
+
     pub fn is_running(&self) -> bool {
         matches!(self, Job::Running { .. })
     }
