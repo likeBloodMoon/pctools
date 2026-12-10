@@ -15,6 +15,7 @@ pub mod diskhistory;
 pub mod drives;
 pub mod exit;
 pub mod format;
+pub mod growth;
 pub mod guide;
 pub mod health;
 pub mod help;

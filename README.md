@@ -429,7 +429,7 @@ Riskier features come later, and each version stops for testing before the next 
 - Windows support status: whether this version and edition still gets security updates and until when, and for Windows 10 whether Extended Security Updates are arriving. ✅
 - The 2023 Secure Boot certificates: Windows' progress from the registry, and as administrator the firmware's own lists. ✅
 - Activation, devices with a problem in Device Manager with their code explained, memory errors from the Windows Memory Diagnostic and the hardware, and Defender exclusions that let a lot through. ✅
-- What grew on a drive since the last scan.
+- What grew on a drive since the last scan. ✅
 - Ctrl+K search for every page, check, tweak and action.
 - Before and after receipts: each fix measures boot time, memory, standby drain, free space or latency first, measures again later, and shows whether it helped.
 - An autostart audit that checks signatures and points out unsigned programs, odd locations and anything new since the last snapshot. It reports and never quarantines.

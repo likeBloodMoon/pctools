@@ -75,6 +75,8 @@ pub struct DiskUsage {
     pub cancelled: bool,
     pub duration_ms: u64,
     pub source: Source,
+    /// What changed since the last complete scan of the same folder.
+    pub growth: Option<crate::growth::Growth>,
 }
 
 #[derive(Debug, Clone)]
@@ -218,6 +220,7 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> std:
         cancelled: progress.cancel.load(Ordering::Relaxed),
         duration_ms: 0,
         source: Source::FolderWalk,
+        growth: None,
     };
 
     for (top, tally) in by_top {

@@ -601,6 +601,7 @@ impl Table {
             cancelled: false,
             duration_ms: 0,
             source: Source::FileTable,
+            growth: None,
         };
         usage
             .largest_folders

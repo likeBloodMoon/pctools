@@ -418,6 +418,9 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
                     note.push_str(" · stopped early, totals are partial");
                 }
                 ui::secondary(ui, &note);
+                if let Some(g) = &usage.growth {
+                    growth_lines(ui, g);
+                }
             }
             None => ui::caption(
                 ui,
@@ -465,6 +468,26 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
     }
 }
 
+/// What changed since the last scan of this folder.
+fn growth_lines(ui: &mut Ui, g: &pctools_core::growth::Growth) {
+    let pal = p();
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(icon::TREND_UP).color(pal.text2));
+        ui.label(RichText::new(g.headline()).color(pal.text));
+    });
+    for c in &g.folders {
+        ui.horizontal(|ui| {
+            ui.add_space(24.0);
+            let color = if c.change > 0 { pal.caution } else { pal.good };
+            ui::fixed(ui, 90.0, egui::Align::Max, |ui| {
+                ui.label(RichText::new(pctools_core::growth::signed(c.change)).color(color))
+            });
+            ui.label(RichText::new(c.path.display().to_string()).color(pal.text2));
+        });
+    }
+}
+
 fn start_scan(app: &mut PcToolsApp, ctx: &egui::Context) {
     let root = PathBuf::from(app.scan.path.trim());
     if let Job::Done(Ok(usage)) = std::mem::take(&mut app.scan.job) {
@@ -475,7 +498,12 @@ fn start_scan(app: &mut PcToolsApp, ctx: &egui::Context) {
     let logger = Arc::clone(&app.logger);
     logger.info(format!("Scanning {}", root.display()));
     app.scan.job = Job::spawn(ctx, move || {
-        let result = scan(&root, &ScanOptions::default(), &progress).map_err(|e| format!("Cannot scan {}: {e}", root.display()));
+        let mut result = scan(&root, &ScanOptions::default(), &progress).map_err(|e| format!("Cannot scan {}: {e}", root.display()));
+        if let Ok(u) = &mut result
+            && !crate::demo::enabled()
+        {
+            pctools_core::growth::note(u);
+        }
         match &result {
             Ok(u) => logger.info(format!(
                 "Scanned {}: {} in {} files, {} ms",

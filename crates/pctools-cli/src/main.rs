@@ -561,7 +561,9 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                     minimum_size: min_size_mb * 1024 * 1024,
                     ..Default::default()
                 };
-                let usage = scan(&root, &options, &ScanProgress::default()).with_context(|| format!("cannot scan {}", root.display()))?;
+                let mut usage =
+                    scan(&root, &options, &ScanProgress::default()).with_context(|| format!("cannot scan {}", root.display()))?;
+                pctools_core::growth::note(&mut usage);
                 logger.info(format!("Scanned {} in {} ms", root.display(), usage.duration_ms));
                 Some(usage)
             };

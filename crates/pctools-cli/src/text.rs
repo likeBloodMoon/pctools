@@ -152,6 +152,12 @@ pub fn storage(r: &StorageReport) -> String {
                 if u.skipped_folders == 1 { "was" } else { "were" }
             );
         }
+        if let Some(g) = &u.growth {
+            let _ = writeln!(out, "\n{}", g.headline());
+            for c in &g.folders {
+                let _ = writeln!(out, "  {:>10}  {}", pctools_core::growth::signed(c.change), c.path.display());
+            }
+        }
     }
     out
 }
