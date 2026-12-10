@@ -745,20 +745,47 @@ pub fn schedules() -> Vec<pctools_core::profiles::ScheduledTask> {
 pub mod software {
     use pctools_core::action::{ActionResult, Mode, Status};
     use pctools_core::software::apps::{InstalledApp, REMOVABLE};
-    use pctools_core::software::updates::{UpdateStatus, WinUpdate};
+    use pctools_core::software::updates::{HistoryEntry, UpdateStatus, WinUpdate};
     use pctools_core::software::winget::AppUpgrade;
     use pctools_core::steps::Steps;
 
     pub fn status() -> UpdateStatus {
+        let ago = |days: i64| chrono::Local::now().checked_sub_signed(chrono::Duration::days(days));
         let u = |id: &str, title: &str, kb: &str, size: u64, severity: &str, driver: bool, optional: bool| WinUpdate {
             id: id.into(),
             title: title.into(),
-            kb: vec![kb.into()],
+            kb: if kb.is_empty() { vec![] } else { vec![kb.into()] },
             size,
             severity: severity.into(),
             driver,
             optional,
             may_restart: !driver && !kb.contains("2267602"),
+            description: if driver {
+                "Realtek Semiconductor Corp. Extension software update".into()
+            } else if kb.contains("2267602") {
+                "Install this update to revise the files that are used to detect viruses, spyware, and other potentially unwanted software. Once you have installed this item, it cannot be removed.".into()
+            } else {
+                "Install this update to resolve issues in Windows. For a complete listing of the issues that are included in this update, see the associated Microsoft Knowledge Base article for more information. After you install this item, you may have to restart your computer.".into()
+            },
+            support_url: None,
+            released: ago(if driver { 40 } else { 2 }).map(|t| t.date_naive()),
+            categories: if driver {
+                vec!["Drivers".into()]
+            } else if kb.contains("2267602") {
+                vec!["Definition Updates".into(), "Microsoft Defender Antivirus".into()]
+            } else {
+                vec!["Security Updates".into(), "Windows 11".into()]
+            },
+            downloaded: kb.contains("2267602"),
+        };
+        let h = |days: i64, title: &str, result: i32, hresult: u32, by: &str| HistoryEntry {
+            date: ago(days),
+            update_id: String::new(),
+            title: title.into(),
+            uninstall: false,
+            result,
+            hresult: hresult as i32,
+            by: by.into(),
         };
         UpdateStatus {
             pending: vec![
@@ -800,8 +827,45 @@ pub mod software {
                 ),
             ],
             restart_pending: false,
-            last_installed: chrono::Local::now().checked_sub_signed(chrono::Duration::days(9)),
+            last_installed: ago(1),
             paused_until: None,
+            history: vec![
+                h(
+                    1,
+                    "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version 1.441.212.0)",
+                    2,
+                    0,
+                    "Windows Defender",
+                ),
+                h(
+                    1,
+                    "2026-12 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems (KB5071234)",
+                    4,
+                    0x800F_0922,
+                    "UpdateOrchestrator",
+                ),
+                h(
+                    2,
+                    "2026-12 Cumulative Update for Windows 11 Version 24H2 for x64-based Systems (KB5071234)",
+                    4,
+                    0x800F_0922,
+                    "UpdateOrchestrator",
+                ),
+                h(
+                    3,
+                    "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602 (Version 1.441.180.0)",
+                    2,
+                    0,
+                    "Windows Defender",
+                ),
+                h(
+                    9,
+                    "2026-11 .NET 9.0.11 Security Update for x64 Client (KB5068890)",
+                    2,
+                    0,
+                    "UpdateOrchestrator",
+                ),
+            ],
         }
     }
 

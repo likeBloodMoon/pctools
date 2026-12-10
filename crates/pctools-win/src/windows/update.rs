@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use pctools_core::format::{count, format_bytes};
-use pctools_core::software::updates::{UpdateStatus, WinUpdate, from_ole_date};
+use pctools_core::software::updates::{HistoryEntry, UpdateStatus, WinUpdate, from_ole_date, safe_link};
 use pctools_core::steps::{Outcome, Steps};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::System::UpdateAgent::{
     ISystemInformation, IUpdate, IUpdate3, IUpdateCollection, IUpdateSearcher, IUpdateSession, SystemInformation, UpdateCollection,
     UpdateSession, dphInitializing, dphVerifying, irbNeverReboots, orcAborted, orcFailed, orcSucceeded, orcSucceededWithErrors,
-    uoInstallation, utDriver,
+    uoInstallation, uoUninstallation, utDriver,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::core::{BSTR, Interface};
@@ -56,6 +56,21 @@ fn describe(u: &IUpdate) -> Result<WinUpdate> {
         // of them, so a figure that large is left out as unknown.
         let size = u.MaxDownloadSize().map(|d| d.Anonymous2.Lo64).unwrap_or(0);
         let size = if size > MAX_PLAUSIBLE { 0 } else { size };
+        let categories = u
+            .Categories()
+            .map(|c| {
+                (0..c.Count().unwrap_or(0))
+                    .filter_map(|i| c.get_Item(i).and_then(|c| c.Name()).ok())
+                    .map(|n| n.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        // Many are recorded as http; Microsoft's pages all answer on https.
+        let support_url = u
+            .SupportUrl()
+            .map(|s| s.to_string().trim().replacen("http://", "https://", 1))
+            .ok()
+            .filter(|s| safe_link(s));
         Ok(WinUpdate {
             id: u.Identity()?.UpdateID()?.to_string(),
             title: u.Title()?.to_string(),
@@ -65,6 +80,11 @@ fn describe(u: &IUpdate) -> Result<WinUpdate> {
             driver: u.Type()? == utDriver,
             optional: u.cast::<IUpdate3>().and_then(|u| u.BrowseOnly()).is_ok_and(|b| b.as_bool()),
             may_restart: u.InstallationBehavior()?.RebootBehavior()? != irbNeverReboots,
+            description: u.Description().map(|d| d.to_string().trim().to_string()).unwrap_or_default(),
+            support_url,
+            released: u.LastDeploymentChangeTime().ok().and_then(from_ole_date).map(|t| t.date_naive()),
+            categories,
+            downloaded: u.IsDownloaded().is_ok_and(|d| d.as_bool()),
         })
     }
 }
@@ -82,24 +102,53 @@ pub fn status(online: bool) -> Result<UpdateStatus> {
         let restart_pending = CoCreateInstance::<_, ISystemInformation>(&SystemInformation, None, CLSCTX_INPROC_SERVER)
             .and_then(|s| s.RebootRequired())
             .is_ok_and(|b| b.as_bool());
+        let history = history(&searcher);
         // History is newest first; the first successful install is the last one.
-        let mut last_installed = None;
-        let total = searcher.GetTotalHistoryCount().unwrap_or(0).min(50);
-        if let Ok(history) = searcher.QueryHistory(0, total) {
-            for i in 0..history.Count().unwrap_or(0) {
-                let Ok(e) = history.get_Item(i) else { continue };
-                if e.Operation().ok() == Some(uoInstallation) && e.ResultCode().ok() == Some(orcSucceeded) {
-                    last_installed = e.Date().ok().and_then(from_ole_date);
-                    break;
-                }
-            }
-        }
+        let last_installed = history
+            .iter()
+            .find(|e| !e.uninstall && e.result == orcSucceeded.0)
+            .and_then(|e| e.date);
         Ok(UpdateStatus {
             pending,
             restart_pending,
             last_installed,
             paused_until: paused_until(),
+            history,
         })
+    }
+}
+
+/// Lines of Windows Update's history kept for the detail views.
+const HISTORY: i32 = 300;
+
+/// Windows Update's history on this PC, newest first. Lines it can't read
+/// are skipped; an unreadable history is an empty one.
+fn history(searcher: &IUpdateSearcher) -> Vec<HistoryEntry> {
+    // SAFETY: plain COM calls on live interfaces.
+    unsafe {
+        let total = searcher.GetTotalHistoryCount().unwrap_or(0).min(HISTORY);
+        let Ok(list) = searcher.QueryHistory(0, total) else {
+            return Vec::new();
+        };
+        (0..list.Count().unwrap_or(0))
+            .filter_map(|i| list.get_Item(i).ok())
+            .filter_map(|e| {
+                let op = e.Operation().ok()?;
+                (op == uoInstallation || op == uoUninstallation).then(|| HistoryEntry {
+                    date: e.Date().ok().and_then(from_ole_date),
+                    update_id: e
+                        .UpdateIdentity()
+                        .and_then(|i| i.UpdateID())
+                        .map(|s| s.to_string())
+                        .unwrap_or_default(),
+                    title: e.Title().map(|t| t.to_string()).unwrap_or_default(),
+                    uninstall: op == uoUninstallation,
+                    result: e.ResultCode().map(|r| r.0).unwrap_or(0),
+                    hresult: e.HResult().unwrap_or(0),
+                    by: e.ClientApplicationID().map(|s| s.to_string()).unwrap_or_default(),
+                })
+            })
+            .collect()
     }
 }
 

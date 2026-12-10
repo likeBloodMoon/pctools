@@ -238,6 +238,8 @@ enum UpdateCommand {
     List,
     /// Install waiting updates: all that aren't optional, or these KBs.
     Install { kbs: Vec<String> },
+    /// One waiting update in full, and how earlier tries of it went.
+    Show { kb: String },
 }
 
 #[derive(Subcommand)]
@@ -909,12 +911,29 @@ fn progress_lines(ctx: &ActionContext, done: &std::sync::atomic::AtomicBool) {
     }
 }
 
+/// Does this update carry the KB the user typed, with or without "KB"?
+fn names(u: &pctools_core::software::updates::WinUpdate, typed: &str) -> bool {
+    u.kb.iter()
+        .any(|k| typed.eq_ignore_ascii_case(k) || format!("KB{typed}").eq_ignore_ascii_case(k))
+}
+
 fn updates_command(cli: &Cli, logger: &Logger, what: &UpdateCommand) -> Result<i32> {
     eprintln!("Asking Windows Update… (this can take a minute)");
     let status = pctools_win::updates::status().map_err(anyhow::Error::msg)?;
     match what {
         UpdateCommand::List => {
             emit(cli, &status, text::updates)?;
+            Ok(exit::SUCCESS)
+        }
+        UpdateCommand::Show { kb } => {
+            let Some(u) = status.pending.iter().find(|u| names(u, kb)) else {
+                anyhow::bail!("no waiting update has {kb} (see 'pctools-cli updates')");
+            };
+            let details = text::UpdateDetails {
+                history: status.history_of(u).into_iter().cloned().collect(),
+                update: u.clone(),
+            };
+            emit(cli, &details, text::update_details)?;
             Ok(exit::SUCCESS)
         }
         UpdateCommand::Install { kbs } => {
@@ -925,10 +944,7 @@ fn updates_command(cli: &Cli, logger: &Logger, what: &UpdateCommand) -> Result<i
                     if kbs.is_empty() {
                         !u.optional
                     } else {
-                        u.kb.iter().any(|k| {
-                            kbs.iter()
-                                .any(|x| x.eq_ignore_ascii_case(k) || format!("KB{x}").eq_ignore_ascii_case(k))
-                        })
+                        kbs.iter().any(|x| names(u, x))
                     }
                 })
                 .cloned()

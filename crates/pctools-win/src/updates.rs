@@ -84,6 +84,21 @@ pub fn install(chosen: &[WinUpdate], mode: Mode, is_admin: bool, steps: &Steps, 
     r
 }
 
+/// Opens an update's support page in the browser. Explorer hands it to the
+/// signed-in user's browser, so it never runs as administrator.
+pub fn open_article(url: &str) {
+    if !pctools_core::software::updates::safe_link(url) {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new(crate::process::windows_tool("explorer.exe"))
+            .raw_arg(url)
+            .spawn();
+    }
+}
+
 /// Updates that failed to install in the last `days`, newest first, from
 /// the System log (WindowsUpdateClient event 20).
 pub fn failures(days: u32) -> Result<Vec<pctools_core::guide::UpdateFailure>, String> {

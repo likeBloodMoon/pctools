@@ -158,6 +158,10 @@ fn render() {
         if page == Page::Storage && app.drives.open.is_empty() {
             app.drives.open.push("C:".into());
         }
+        // Software with the first update's details open.
+        if page == Page::Software && app.software.open_updates.is_empty() {
+            app.software.open_updates.insert("1".into());
+        }
         let mut last = None;
         // Long enough for the demo jobs to finish and every entrance to settle.
         for _ in 0..240 {

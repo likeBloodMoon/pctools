@@ -559,6 +559,9 @@ pub fn updates(s: &pctools_core::software::updates::UpdateStatus) -> String {
         if u.may_restart {
             tags.push("may restart".into());
         }
+        if u.downloaded {
+            tags.push("downloaded".into());
+        }
         let _ = writeln!(
             out,
             "\n{}\n    {}  {}  {}",
@@ -567,6 +570,63 @@ pub fn updates(s: &pctools_core::software::updates::UpdateStatus) -> String {
             format_bytes(u.size),
             tags.join(", ")
         );
+    }
+    if s.pending.iter().any(|u| !u.kb.is_empty()) {
+        let _ = writeln!(out, "\nFor one in full: pctools-cli updates show <KB>");
+    }
+    out
+}
+
+/// One waiting update and its lines in Windows Update's history.
+#[derive(serde::Serialize)]
+pub struct UpdateDetails {
+    pub update: pctools_core::software::updates::WinUpdate,
+    pub history: Vec<pctools_core::software::updates::HistoryEntry>,
+}
+
+pub fn update_details(d: &UpdateDetails) -> String {
+    let u = &d.update;
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", u.title);
+    for (kb, url) in u.articles() {
+        let _ = writeln!(out, "  {kb}: {url}");
+    }
+    if let Some(url) = &u.support_url {
+        let _ = writeln!(out, "  Support: {url}");
+    }
+    if let Some(day) = u.released {
+        let _ = writeln!(out, "  Published: {}", day.format("%Y-%m-%d"));
+    }
+    if !u.categories.is_empty() {
+        let _ = writeln!(out, "  Kind: {}", u.categories.join(", "));
+    }
+    let download = if u.downloaded {
+        "already on this PC".to_string()
+    } else if u.size > 0 {
+        format!("up to {}", format_bytes(u.size))
+    } else {
+        "size not known".to_string()
+    };
+    let _ = writeln!(out, "  Download: {download}");
+    let _ = writeln!(out, "  Restart: {}", if u.may_restart { "may be needed" } else { "not needed" });
+    if !u.description.is_empty() {
+        let _ = writeln!(out, "\n{}", u.description);
+    }
+    let refs: Vec<_> = d.history.iter().collect();
+    match pctools_core::software::updates::history_summary(&refs) {
+        None => {
+            let _ = writeln!(out, "\nOn this PC: never tried before.");
+        }
+        Some(summary) => {
+            let _ = writeln!(out, "\nOn this PC: {summary}");
+            for e in &d.history {
+                let when = e.date.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_else(|| "?".into());
+                let _ = writeln!(out, "  {when}  {:<22} by {}", e.outcome(), e.by_label());
+                if let Some(err) = e.error() {
+                    let _ = writeln!(out, "      {err}");
+                }
+            }
+        }
     }
     out
 }
