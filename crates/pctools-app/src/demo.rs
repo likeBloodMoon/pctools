@@ -979,6 +979,24 @@ pub mod software {
         r
     }
 
+    /// What winget show prints for an app, shortened.
+    pub fn show(a: &AppUpgrade) -> pctools_core::software::winget::AppInfo {
+        let text = [
+            format!("Found {} [{}]", a.name, a.id),
+            format!("Version: {}", a.available),
+            "Publisher: Example Software Ltd.".to_string(),
+            "Publisher Url: https://example.com".to_string(),
+            "License: Proprietary".to_string(),
+            format!("Description: {} keeps your work in sync across devices.", a.name),
+            "Release Notes:".to_string(),
+            "  Fixed a crash when opening large files.".to_string(),
+            "  Faster start-up on older PCs.".to_string(),
+            "Release Notes Url: https://example.com/releases".to_string(),
+        ]
+        .join("\n");
+        pctools_core::software::winget::parse_show(&text)
+    }
+
     pub fn upgrades() -> Vec<AppUpgrade> {
         let a = |name: &str, id: &str, v: &str, n: &str| AppUpgrade {
             name: name.into(),

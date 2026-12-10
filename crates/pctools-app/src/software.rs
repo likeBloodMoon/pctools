@@ -14,13 +14,16 @@ use pctools_core::guide::Go;
 use pctools_core::log::Logger;
 use pctools_core::software::apps::{InstalledApp, RemovedApps};
 use pctools_core::software::updates::{UpdateStatus, WinUpdate, history_summary};
-use pctools_core::software::winget::AppUpgrade;
+use pctools_core::software::winget::{AppInfo, AppUpgrade};
 use pctools_core::steps::{Outcome, Steps};
 
 use crate::demo;
 use crate::job::Job;
 use crate::theme::{self, p};
 use crate::ui::{self, Level};
+
+/// What winget says about an app, and PC Tools' journal lines for it.
+type AppDetails = (Result<AppInfo, String>, Vec<pctools_core::journal::Entry>);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -68,6 +71,14 @@ impl SoftwarePage {
     pub fn show_updates(&mut self) {
         self.tab = Tab::Windows;
     }
+
+    pub fn show_app_updates(&mut self) {
+        self.tab = Tab::Apps;
+    }
+
+    pub fn show_builtin(&mut self) {
+        self.tab = Tab::Builtin;
+    }
 }
 
 pub struct SoftwarePage {
@@ -89,6 +100,9 @@ pub struct SoftwarePage {
     pub(crate) open_updates: BTreeSet<String>,
     /// A page a detail view's button asked for, for the window to open.
     go: Option<Go>,
+    /// App update rows open to their details, and what winget said.
+    pub(crate) open_apps: BTreeSet<String>,
+    app_info: std::collections::HashMap<String, Job<AppDetails>>,
     windows: Batch,
     winget: Batch,
     builtin: Batch,
@@ -109,6 +123,8 @@ impl SoftwarePage {
             ticked: false,
             open_updates: BTreeSet::new(),
             go: None,
+            open_apps: BTreeSet::new(),
+            app_info: std::collections::HashMap::new(),
             windows: Batch::default(),
             winget: Batch::default(),
             builtin: Batch::default(),
@@ -164,6 +180,8 @@ impl SoftwarePage {
     }
 
     fn check_apps(&mut self, ctx: &egui::Context) {
+        // Versions change after an update; ask winget again when opened.
+        self.app_info.clear();
         self.upgrades = Job::spawn(ctx, || {
             if demo::enabled() {
                 Ok(demo::software::upgrades())
@@ -717,6 +735,7 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
     ui.add_space(12.0);
     for a in &list {
         let mut on = s.pick_upgrades.contains(&a.id);
+        let open = s.open_apps.contains(&a.id);
         ui.push_id(&a.id, |ui| {
             ui::settings_row(
                 ui,
@@ -724,6 +743,13 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                 &a.name,
                 &format!("{} to {} · {}", a.version, a.available, a.id),
                 |ui| {
+                    if a.id_complete() && ui::caret(ui, open, "What's new in this version, who makes it, and its history here").clicked() {
+                        if open {
+                            s.open_apps.remove(&a.id);
+                        } else {
+                            s.open_apps.insert(a.id.clone());
+                        }
+                    }
                     if a.id_complete() {
                         if ui::checkbox(ui, &mut on, !busy).changed() {
                             if on {
@@ -738,6 +764,23 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                     }
                 },
             );
+            if open {
+                let job = s.app_info.entry(a.id.clone()).or_insert_with(|| {
+                    let a = a.clone();
+                    let logger = Arc::clone(logger);
+                    Job::spawn(ui.ctx(), move || {
+                        let info = if demo::enabled() {
+                            Ok(demo::software::show(&a))
+                        } else {
+                            pctools_win::winget::show(&a.id)
+                        };
+                        let entries = logger.journal().map(|j| j.read().entries).unwrap_or_default();
+                        (info, entries.into_iter().filter(|e| e.action == a.id).collect())
+                    })
+                });
+                job.poll();
+                app_details(ui, a, job.done());
+            }
         });
     }
     if !list.is_empty() {
@@ -760,6 +803,53 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
             ui::caption(ui, &format!("{} selected", s.pick_upgrades.len()));
         });
     }
+}
+
+/// What winget says about an app's new version, and when PC Tools updated
+/// it before, as the lower part of its row.
+fn app_details(ui: &mut Ui, a: &AppUpgrade, details: Option<&AppDetails>) {
+    let pal = p();
+    ui::row_details(ui, |ui| {
+        let Some((info, entries)) = details else {
+            ui::working(ui, "Asking winget about the new version…");
+            return;
+        };
+        match info {
+            Err(e) => ui::caption(ui, e),
+            Ok(info) => {
+                let rows: Vec<(&str, String)> = info.fields.iter().map(|(l, v)| (l.as_str(), v.clone())).collect();
+                ui::facts(ui, &format!("{}-show", a.id), &rows);
+                if !info.links.is_empty() {
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, url) in &info.links {
+                            if ui::button(ui, icon::ARROW_SQUARE_OUT, label).on_hover_text(url.as_str()).clicked() {
+                                pctools_win::updates::open_article(url);
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new("Updated by PC Tools").font(theme::semibold(14.0)).color(pal.text));
+        ui.add_space(4.0);
+        let mine: Vec<_> = entries.iter().rev().take(6).collect();
+        if mine.is_empty() {
+            ui::caption(ui, "PC Tools hasn't updated it on this PC.");
+            return;
+        }
+        let events: Vec<_> = mine
+            .iter()
+            .map(|e| ui::Event {
+                color: pal.accent_text,
+                when: e.time.format("%-d %b %Y, %H:%M").to_string(),
+                title: &e.title,
+                detail: e.detail.clone(),
+            })
+            .collect();
+        ui::timeline(ui, &events);
+    });
 }
 
 // -------------------------------------------------------- Built-in apps ---

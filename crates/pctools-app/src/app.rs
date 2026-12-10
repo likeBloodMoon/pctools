@@ -137,6 +137,8 @@ pub struct PcToolsApp {
     pub diagnose: crate::diagnose::DiagnosePage,
     pub winspace: crate::winspace::WinSpace,
     pub drives: crate::drives::Drives,
+    /// Ctrl+K.
+    search: crate::search::Search,
     /// Drive space and wear over time, reread after each health check.
     pub disk_history: Vec<pctools_core::diskhistory::Sample>,
     disk_history_for: Option<chrono::DateTime<chrono::Local>>,
@@ -199,6 +201,7 @@ impl PcToolsApp {
             diagnose: crate::diagnose::DiagnosePage::default(),
             winspace: crate::winspace::WinSpace::default(),
             drives: crate::drives::Drives::default(),
+            search: crate::search::Search::default(),
             disk_history: Vec::new(),
             disk_history_for: None,
             saved_report: None,
@@ -326,7 +329,35 @@ impl PcToolsApp {
             ui.add_space(4.0);
             ui.label(RichText::new("PC Tools").font(theme::semibold(17.0)).color(pal.text));
         });
-        ui.add_space(18.0);
+        ui.add_space(14.0);
+        // The search box's stand-in: a click or Ctrl+K opens it.
+        let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
+        let fill = if r.hovered() { pal.control_hover } else { pal.control };
+        ui.painter().rect(
+            rect.shrink2(egui::vec2(6.0, 0.0)),
+            egui::CornerRadius::same(theme::CONTROL_RADIUS),
+            fill,
+            egui::Stroke::new(1.0, pal.control_stroke),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(
+            rect.left_center() + egui::vec2(18.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            format!("{}  Search", egui_phosphor::regular::MAGNIFYING_GLASS),
+            egui::FontId::proportional(14.0),
+            pal.text2,
+        );
+        ui.painter().text(
+            rect.right_center() - egui::vec2(16.0, 0.0),
+            egui::Align2::RIGHT_CENTER,
+            "Ctrl+K",
+            egui::FontId::proportional(11.0),
+            pal.text3,
+        );
+        if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.search.toggle();
+        }
+        ui.add_space(12.0);
 
         let mut selected = None;
         for page in Page::ALL {
@@ -645,6 +676,42 @@ impl PcToolsApp {
                     });
             });
         ui::help_window(ui.ctx());
+        if let Some(target) = self.search.show(ui.ctx()) {
+            self.open_target(ui.ctx(), target);
+        }
+    }
+
+    /// Goes where a Ctrl+K entry leads.
+    fn open_target(&mut self, ctx: &egui::Context, target: crate::search::Target) {
+        use crate::search::Target;
+        match target {
+            Target::Page(p) => self.page = p,
+            Target::StartupApps => {
+                self.tweaks.show_startup();
+                self.page = Page::Tweaks;
+            }
+            Target::Services => {
+                self.tweaks.show_services();
+                self.page = Page::Tweaks;
+            }
+            Target::Tweak(id) => {
+                self.tweaks.show_tweak(id);
+                self.page = Page::Tweaks;
+            }
+            Target::WindowsUpdate => {
+                self.software.show_updates();
+                self.page = Page::Software;
+            }
+            Target::AppUpdates => {
+                self.software.show_app_updates();
+                self.page = Page::Software;
+            }
+            Target::BuiltinApps => {
+                self.software.show_builtin();
+                self.page = Page::Software;
+            }
+            Target::Help(topic) => ui::open_help(ctx, topic),
+        }
     }
 }
 

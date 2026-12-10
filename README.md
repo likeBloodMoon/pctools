@@ -66,6 +66,8 @@ The two hashes should match. If they don't, delete the file.
 | **History** | Every change PC Tools made, with Undo, and what changed on the PC from any cause. [More below.](#history) |
 | **Log** | Everything the session did, also saved to `%LOCALAPPDATA%\PCTools\logs`. |
 
+Press **Ctrl+K** anywhere, or click Search in the sidebar, to find any page, tab, tweak or help page by name and go straight there.
+
 Some details need administrator rights to read: BitLocker status, SSD wear and the battery's design capacity. So do the system cleanup locations. PC Tools starts without admin, marks what needs it, and offers **Restart as admin**.
 
 ### How the score works
@@ -216,6 +218,8 @@ Stop ends a check at once. A repair is never cut off halfway: Stop waits for the
 The Software page has three tabs. Each one lists what it found, shows a plan when you press Review, and changes nothing until you press the plan's own button.
 
 **Windows Update** asks the Windows Update Agent, the same service Settings uses, for what is waiting. Each update shows its KB number, its severity for security updates, the most it downloads, and whether it may need a restart. Waiting updates are ticked and optional ones (often drivers) are not. Installing needs administrator rights and installs only what you ticked. Each row opens downwards into its details: the Microsoft article for each KB, when it was published, what kind of update it is, whether it is already downloaded, Microsoft's description, and what Windows Update's own history says about it on this PC. That history lists each earlier try with its date, its result, who started it (Windows Update, Defender or PC Tools) and, for a failure, the error code in plain words. So an update that has failed three times says so, and why, before you try it a fourth time. The page also shows when the last update went in, whether a restart is still needed, and a pause you set in Settings. That pause is left alone, like every other Windows Update setting.
+
+Each app update opens into what winget knows about the new version (publisher, licence, release notes with a link to the full ones) and when PC Tools updated it before.
 
 **App updates** come from winget, Windows' own package manager, so each app updates silently with its own installer. winget prints its list as a table that cuts long ids short. PC Tools reads that table by position in any display language, then fills in shortened ids from `winget export` when only one id fits. An app whose id is still unclear is listed but can't be ticked; update it from the app itself.
 
@@ -424,13 +428,13 @@ Riskier features come later, and each version stops for testing before the next 
 
 ### v0.9: Prove and protect
 
-- A detail view for every run and every item: each repair step with its full output, timing and what it found; each Windows update with its KB article, what it changes, its download and install progress, the result code in plain words and its history on this PC; the same for app updates, cleanups and tweaks. (Step-by-step run details, Windows update details and tweak details are in.)
+- A detail view for every run and every item: each repair step with its full output, timing and what it found; each Windows update with its KB article, what it changes, its download and install progress, the result code in plain words and its history on this PC; the same for app updates, cleanups and tweaks. (Step-by-step run details and the details of Windows updates, app updates and tweaks are in.)
 - Drive details under each drive on Storage, and TRIM or defragmenting through Windows' own optimiser. ✅
 - Windows support status: whether this version and edition still gets security updates and until when, and for Windows 10 whether Extended Security Updates are arriving. ✅
 - The 2023 Secure Boot certificates: Windows' progress from the registry, and as administrator the firmware's own lists. ✅
 - Activation, devices with a problem in Device Manager with their code explained, memory errors from the Windows Memory Diagnostic and the hardware, and Defender exclusions that let a lot through. ✅
 - What grew on a drive since the last scan. ✅
-- Ctrl+K search for every page, check, tweak and action.
+- Ctrl+K search for every page, tab, tweak and help page. ✅
 - Before and after receipts: each fix measures boot time, memory, standby drain, free space or latency first, measures again later, and shows whether it helped.
 - An autostart audit that checks signatures and points out unsigned programs, odd locations and anything new since the last snapshot. It reports and never quarantines.
 - Backup readiness: System Restore, File History, folder sync and whether a BitLocker recovery key exists.

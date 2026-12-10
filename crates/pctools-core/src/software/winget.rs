@@ -180,6 +180,63 @@ pub fn outcome(code: Option<i32>, output: &str) -> (Status, String, bool) {
     }
 }
 
+/// What `winget show` says about an app's newest version: its fields as
+/// winget labels them, in the display language, with web links apart.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AppInfo {
+    pub fields: Vec<(String, String)>,
+    pub links: Vec<(String, String)>,
+}
+
+/// Longest text kept for one field; release notes can run for pages.
+const FIELD_MAX: usize = 1200;
+
+/// Reads `winget show`'s "Label: value" lines. A line that starts with
+/// spaces continues the field above it; a label with nothing after the
+/// colon starts a block of such lines (Description, Release Notes, Tags).
+/// The labels are winget's own words in the user's language, so nothing
+/// depends on which they are.
+pub fn parse_show(text: &str) -> AppInfo {
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        // Blank lines, and the spinner winget draws while it works.
+        if line.trim().is_empty() || (line.trim_start().starts_with(['-', '\\', '|', '/']) && line.trim().len() <= 2) {
+            continue;
+        }
+        let indented = line.starts_with([' ', '\t']);
+        match line.split_once(':') {
+            Some((label, value))
+                if !indented && !label.trim().is_empty() && !label.contains("//") && !value.starts_with("//") && label.len() < 40 =>
+            {
+                fields.push((label.trim().to_string(), value.trim().to_string()));
+            }
+            _ if indented => {
+                if let Some((_, v)) = fields.last_mut() {
+                    if !v.is_empty() {
+                        v.push('\n');
+                    }
+                    v.push_str(line.trim());
+                }
+            }
+            // "Found Name [Id]" and other headings.
+            _ => {}
+        }
+    }
+    let mut links = Vec::new();
+    fields.retain_mut(|(label, value)| {
+        if value.starts_with("https://") && !value.contains(char::is_whitespace) {
+            links.push((label.clone(), value.clone()));
+            return false;
+        }
+        if value.chars().count() > FIELD_MAX {
+            *value = value.chars().take(FIELD_MAX).collect::<String>() + "…";
+        }
+        !value.is_empty()
+    });
+    AppInfo { fields, links }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +315,38 @@ Pinned Pinned.App  1.0     2.0       winget\n";
         assert!(outcome(Some(0x8A150109u32 as i32), "").2);
         assert_eq!(outcome(Some(5), "").1, "winget failed with code 0x00000005.");
         assert_eq!(outcome(None, "").0, Status::Failed);
+    }
+
+    #[test]
+    fn show_output() {
+        let text = [
+            "Found Visual Studio Code [Microsoft.VisualStudioCode]",
+            "Version: 1.107.0",
+            "Publisher: Microsoft Corporation",
+            "Publisher Url: https://code.visualstudio.com",
+            "Description: Code editing. Redefined.",
+            "Release Notes:",
+            "  Bug fixes",
+            "  Faster search",
+            "Release Notes Url: https://code.visualstudio.com/updates/v1_107",
+            "Installer:",
+            "  Installer Type: inno",
+            "  Installer Url: https://update.code.visualstudio.com/1.107.0/win32-x64-user/stable",
+        ]
+        .join("\r\n");
+        let info = parse_show(&text);
+        assert_eq!(info.fields[0], ("Version".into(), "1.107.0".into()));
+        assert!(info.fields.contains(&("Release Notes".into(), "Bug fixes\nFaster search".into())));
+        assert!(
+            info.links
+                .contains(&("Release Notes Url".into(), "https://code.visualstudio.com/updates/v1_107".into()))
+        );
+        // The installer block is kept as text, its link inside it.
+        assert!(
+            info.fields
+                .iter()
+                .any(|(l, v)| l == "Installer" && v.contains("Installer Type: inno"))
+        );
+        assert_eq!(parse_show(""), AppInfo::default());
     }
 }

@@ -192,6 +192,33 @@ fn render() {
         canvas.save(&dir.join(format!("{}.ppm", page.title().to_lowercase())));
     }
 
+    // Ctrl+K over the dashboard, with a word typed.
+    if only.is_empty() || only.split(',').any(|p| p.eq_ignore_ascii_case("search")) {
+        app.page = Page::Dashboard;
+        app.search.open_with("dns");
+        let mut last = None;
+        for _ in 0..60 {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+            canvas.apply(&out.textures_delta);
+            out.textures_delta.clear();
+            last = Some(out);
+        }
+        let out = last.unwrap();
+        canvas.px = vec![[0.0, 0.0, 0.0, 1.0]; canvas.w * canvas.h];
+        for prim in ctx.tessellate(out.shapes, ppp) {
+            if let epaint::Primitive::Mesh(mesh) = &prim.primitive {
+                canvas.mesh(prim.clip_rect, mesh, ppp);
+            }
+        }
+        canvas.save(&dir.join("search.ppm"));
+    }
+
     // The detail view under a run, open, part way through.
     let steps = pctools_core::steps::Steps::new();
     use pctools_core::steps::Outcome;

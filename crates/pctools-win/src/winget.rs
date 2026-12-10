@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use pctools_core::action::{ActionResult, Change, Mode, Status};
-use pctools_core::software::winget::{AppUpgrade, complete_ids, exported_ids, outcome, parse_upgrades};
+use pctools_core::software::winget::{AppInfo, AppUpgrade, complete_ids, exported_ids, outcome, parse_show, parse_upgrades};
 
 use crate::process::{run_hidden, run_streaming};
 
@@ -43,6 +43,21 @@ pub fn upgrades() -> Result<Vec<AppUpgrade>, String> {
         complete_ids(&mut rows, &known);
     }
     Ok(rows)
+}
+
+/// What winget knows about the newest version of `id`: publisher, release
+/// notes and their link, licence, and the rest of its manifest.
+pub fn show(id: &str) -> Result<AppInfo, String> {
+    let exe = winget()?;
+    let out = run_hidden(&exe, &["show", "--id", id, "--exact", AGREE[0], AGREE[1]], Duration::from_secs(60))?;
+    let info = parse_show(&out.stdout);
+    if info.fields.is_empty() {
+        return Err(format!(
+            "winget has nothing to show for {id}: {}",
+            out.stdout.lines().last().unwrap_or("").trim()
+        ));
+    }
+    Ok(info)
 }
 
 /// Updates one app, silently. `cancelled` stops winget.

@@ -962,6 +962,11 @@ pub fn help_button(ui: &mut Ui, topic: &'static str) -> Response {
     r
 }
 
+/// Opens a help page, as its ? button does.
+pub fn open_help(ctx: &egui::Context, topic: &'static str) {
+    ctx.data_mut(|d| d.insert_temp(help_slot(), topic));
+}
+
 /// The open help page, if any, over everything else. Call once a frame.
 pub fn help_window(ctx: &egui::Context) {
     let Some(id) = ctx.data(|d| d.get_temp::<&'static str>(help_slot())) else {

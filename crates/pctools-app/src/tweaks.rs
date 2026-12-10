@@ -54,6 +54,8 @@ pub struct TweaksPage {
     applying: bool,
     /// Tweaks whose rows are open to their details.
     pub(crate) open: BTreeSet<&'static str>,
+    /// A tweak to scroll into view once its row is drawn.
+    reveal: Option<&'static str>,
     /// PC Tools' journal and saved tweak values, read when a row first
     /// opens and again after each change.
     records: Option<(Vec<journal::Entry>, Backups)>,
@@ -94,6 +96,7 @@ impl TweaksPage {
             seen: true,
             applying: false,
             open: BTreeSet::new(),
+            reveal: None,
             records: None,
         }
     }
@@ -176,6 +179,17 @@ impl TweaksPage {
 impl TweaksPage {
     pub fn show_startup(&mut self) {
         self.tab = Tab::Startup;
+    }
+
+    pub fn show_services(&mut self) {
+        self.tab = Tab::Services;
+    }
+
+    /// Opens a tweak's row and scrolls to it.
+    pub fn show_tweak(&mut self, id: &'static str) {
+        self.tab = Tab::Tweaks;
+        self.open.insert(id);
+        self.reveal = Some(id);
     }
 }
 
@@ -309,7 +323,7 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                 description.push_str(&format!(" {}.", tw.after.label()));
             }
             let open = t.open.contains(tw.id);
-            ui::settings_row(ui, "", tw.title, &description, |ui| {
+            let row = ui::settings_row(ui, "", tw.title, &description, |ui| {
                 if ui::caret(ui, open, "What it writes, how it switches back, and when PC Tools changed it").clicked() {
                     if open {
                         t.open.remove(tw.id);
@@ -340,6 +354,10 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                     ui::badge(ui, "Pro and up", if blocked { pal.caution } else { pal.text3 });
                 }
             });
+            if t.reveal == Some(tw.id) {
+                row.scroll_to_me(Some(egui::Align::Min));
+                t.reveal = None;
+            }
             ui.add_space(4.0);
             if clicked && let Ok(s) = &state {
                 let p = Pending::Tweak(tw.id, *s != State::On);

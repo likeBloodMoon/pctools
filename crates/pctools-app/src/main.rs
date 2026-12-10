@@ -18,6 +18,7 @@ mod network;
 mod pages;
 mod repair;
 mod schedules;
+mod search;
 mod settings;
 mod sleeptab;
 mod software;
