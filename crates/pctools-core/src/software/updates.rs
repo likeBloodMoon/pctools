@@ -33,6 +33,16 @@ pub struct WinUpdate {
 }
 
 impl WinUpdate {
+    /// Microsoft's description, unless it is the stock text every monthly
+    /// Windows update carries, which says nothing about this one.
+    pub fn useful_description(&self) -> Option<&str> {
+        let d = self.description.trim();
+        let stock = d.is_empty()
+            || d.starts_with("Install this update to resolve issues in Windows.")
+            || d.contains("see the associated Microsoft Knowledge Base article");
+        (!stock).then_some(d)
+    }
+
     /// Each KB article with its page on Microsoft's support site.
     pub fn articles(&self) -> Vec<(String, String)> {
         self.kb.iter().filter_map(|kb| Some((kb.clone(), kb_url(kb)?))).collect()
@@ -332,6 +342,24 @@ mod tests {
         );
         assert!(s.contains("Failed twice on this PC, last on 20 November 2026. 0x800F0922: "), "{s}");
         assert_eq!(failed.outcome(), "Failed");
+        let mut u = WinUpdate {
+            id: String::new(),
+            title: String::new(),
+            kb: vec![],
+            size: 0,
+            severity: String::new(),
+            driver: false,
+            optional: false,
+            may_restart: false,
+            description: "Install this update to resolve issues in Windows. For a complete listing, see the associated Microsoft Knowledge Base article.".into(),
+            support_url: None,
+            released: None,
+            categories: vec![],
+            downloaded: false,
+        };
+        assert_eq!(u.useful_description(), None);
+        u.description = "Revises the files used to detect viruses.".into();
+        assert_eq!(u.useful_description(), Some("Revises the files used to detect viruses."));
         assert_eq!(ok.error(), None);
     }
 

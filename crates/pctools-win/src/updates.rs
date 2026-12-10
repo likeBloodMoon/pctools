@@ -87,16 +87,15 @@ pub fn install(chosen: &[WinUpdate], mode: Mode, is_admin: bool, steps: &Steps, 
 /// Opens an update's support page in the browser. Explorer hands it to the
 /// signed-in user's browser, so it never runs as administrator.
 pub fn open_article(url: &str) {
-    if !pctools_core::software::updates::safe_link(url) {
-        return;
-    }
     #[cfg(windows)]
-    {
+    if pctools_core::software::updates::safe_link(url) {
         use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new(crate::process::windows_tool("explorer.exe"))
             .raw_arg(url)
             .spawn();
     }
+    #[cfg(not(windows))]
+    let _ = url;
 }
 
 /// Updates that failed to install in the last `days`, newest first, from

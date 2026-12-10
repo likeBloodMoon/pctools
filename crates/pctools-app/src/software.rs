@@ -10,6 +10,7 @@ use egui_phosphor::regular as icon;
 
 use pctools_core::action::{ActionResult, Mode, Status};
 use pctools_core::format::format_bytes;
+use pctools_core::guide::Go;
 use pctools_core::log::Logger;
 use pctools_core::software::apps::{InstalledApp, RemovedApps};
 use pctools_core::software::updates::{UpdateStatus, WinUpdate, history_summary};
@@ -86,6 +87,8 @@ pub struct SoftwarePage {
     ticked: bool,
     /// Updates whose rows are open to their details.
     pub(crate) open_updates: BTreeSet<String>,
+    /// A page a detail view's button asked for, for the window to open.
+    go: Option<Go>,
     windows: Batch,
     winget: Batch,
     builtin: Batch,
@@ -105,6 +108,7 @@ impl SoftwarePage {
             pick_apps: BTreeSet::new(),
             ticked: false,
             open_updates: BTreeSet::new(),
+            go: None,
             windows: Batch::default(),
             winget: Batch::default(),
             builtin: Batch::default(),
@@ -126,6 +130,11 @@ impl SoftwarePage {
         } else {
             None
         }
+    }
+
+    /// The page a button on this page asked to open, once.
+    pub fn take_go(&mut self) -> Option<Go> {
+        self.go.take()
     }
 
     /// Updates Windows has waiting that aren't optional, once checked.
@@ -469,16 +478,19 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
                         }
                         s.windows.plan = None;
                     }
-                    ui::fixed(ui, 92.0, egui::Align::Max, |ui| {
-                        if u.may_restart {
+                    let earlier = status.history_of(u);
+                    let failures = earlier.iter().filter(|e| e.failed()).count();
+                    let failed_last = earlier.iter().find(|e| !e.uninstall).is_some_and(|e| e.failed());
+                    ui::fixed(ui, 104.0, egui::Align::Max, |ui| {
+                        if failed_last {
+                            ui::badge(ui, &format!("Failed {}", pctools_core::format::times(failures as u64)), pal.bad);
+                        } else if u.may_restart {
                             ui::badge(ui, "may restart", pal.text3);
                         }
                     });
                 });
                 if open {
-                    ui.add_space(6.0);
-                    update_details(ui, u, &status);
-                    ui.add_space(8.0);
+                    update_details(ui, u, &status, &mut s.go);
                 }
             });
         }
@@ -507,10 +519,73 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
 const HISTORY_SHOWN: usize = 6;
 
 /// What an update is, Microsoft's article about it, and what Windows
-/// Update's own history says about earlier tries on this PC.
-fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus) {
+/// Update's own history says about earlier tries on this PC, drawn as the
+/// lower part of the update's row.
+fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus, go: &mut Option<Go>) {
     let pal = p();
-    ui::card(ui, |ui| {
+    let earlier = status.history_of(u);
+    ui::row_details(ui, |ui| {
+        // A failure first: it is the one thing worth knowing before trying again.
+        if let Some(last) = earlier.iter().find(|e| !e.uninstall).filter(|e| e.failed()) {
+            let fix = pctools_core::guide::update_error(last.hresult as u32).1;
+            egui::Frame::new()
+                .fill(pal.bad.gamma_multiply(if pal.dark { 0.12 } else { 0.08 }))
+                .stroke(egui::Stroke::new(1.0, pal.bad.gamma_multiply(0.35)))
+                .corner_radius(theme::CONTROL_RADIUS)
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(icon::WARNING_OCTAGON).size(18.0).color(pal.bad));
+                        let text_width = (ui.available_width() - 200.0).max(240.0);
+                        ui.vertical(|ui| {
+                            ui.set_max_width(text_width);
+                            ui.label(RichText::new(history_summary(&earlier).unwrap_or_default()).color(pal.text));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if let Some(g) = fix
+                                && g != Go::Software
+                                && ui::button(ui, icon::ARROW_RIGHT, g.label()).clicked()
+                            {
+                                *go = Some(g);
+                            }
+                        });
+                    });
+                });
+            ui.add_space(12.0);
+        }
+
+        let mut tiles = Vec::new();
+        if let Some(d) = u.released {
+            tiles.push((icon::CALENDAR_BLANK, "Published", d.format("%-d %b %Y").to_string()));
+        }
+        let kind = if u.driver {
+            "Driver".to_string()
+        } else {
+            u.categories.first().cloned().unwrap_or_else(|| "Update".into())
+        };
+        tiles.push((icon::TAG, "Kind", kind));
+        tiles.push((
+            icon::DOWNLOAD_SIMPLE,
+            "Download",
+            match (u.downloaded, u.size) {
+                (true, _) => "Already here".to_string(),
+                (false, 0) => "Not known yet".to_string(),
+                (false, n) => format!("Up to {}", format_bytes(n)),
+            },
+        ));
+        tiles.push((
+            icon::ARROWS_CLOCKWISE,
+            "Restart",
+            if u.may_restart { "May be needed" } else { "Not needed" }.to_string(),
+        ));
+        ui::fact_tiles(ui, &tiles);
+
+        if let Some(text) = u.useful_description() {
+            ui.add_space(10.0);
+            ui.label(RichText::new(text).color(pal.text2));
+        }
+
         let mut links = u.articles();
         if let Some(url) = &u.support_url
             && !links.iter().any(|(_, l)| l == url)
@@ -518,88 +593,54 @@ fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus) {
             links.push(("Support page".into(), url.clone()));
         }
         if !links.is_empty() {
+            ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(icon::ARROW_SQUARE_OUT).color(pal.text2));
                 for (label, url) in &links {
-                    if ui.link(label).on_hover_text(url.as_str()).clicked() {
+                    let text = if label.starts_with("KB") {
+                        format!("Read {label}")
+                    } else {
+                        label.clone()
+                    };
+                    if ui::button(ui, icon::ARROW_SQUARE_OUT, &text).on_hover_text(url.as_str()).clicked() {
                         pctools_win::updates::open_article(url);
                     }
                 }
             });
-            ui.add_space(6.0);
-        }
-        let mut facts = Vec::new();
-        if let Some(d) = u.released {
-            facts.push(("Published", d.format("%-d %B %Y").to_string()));
-        }
-        if !u.categories.is_empty() {
-            facts.push(("Kind", u.categories.join(", ")));
-        }
-        facts.push((
-            "Download",
-            match (u.downloaded, u.size) {
-                (true, _) => "Already on this PC".to_string(),
-                (false, 0) => "Size not known until it starts".to_string(),
-                (false, n) => format!("Up to {}, often much less", format_bytes(n)),
-            },
-        ));
-        facts.push((
-            "Restart",
-            if u.may_restart {
-                "May be needed to finish".to_string()
-            } else {
-                "Not needed".to_string()
-            },
-        ));
-        ui::facts(ui, &format!("{}-facts", u.id), &facts);
-        if !u.description.is_empty() {
-            ui.add_space(8.0);
-            ui.label(RichText::new(&u.description).color(pal.text2));
         }
 
-        ui.add_space(10.0);
+        ui.add_space(14.0);
         ui.label(RichText::new("On this PC").font(theme::semibold(14.0)).color(pal.text));
-        let earlier = status.history_of(u);
-        match history_summary(&earlier) {
-            None => ui::caption(ui, "Windows Update has no record of trying it here before."),
-            Some(summary) => {
-                ui.label(RichText::new(summary).color(pal.text2));
-                ui.add_space(4.0);
-                // The summary explains the latest failure; others repeat
-                // the explanation only for a different error.
-                let explained = earlier.iter().find(|e| e.failed()).map(|e| e.hresult);
-                for e in earlier.iter().take(HISTORY_SHOWN) {
-                    let color = if e.succeeded() {
-                        pal.good
-                    } else if e.failed() {
-                        pal.bad
-                    } else {
-                        pal.text3
-                    };
-                    let when = e
-                        .date
-                        .map(|d| d.format("%-d %b %Y, %H:%M").to_string())
-                        .unwrap_or_else(|| "Date unknown".into());
-                    ui.horizontal_wrapped(|ui| {
-                        ui::fixed(ui, 150.0, egui::Align::Min, |ui| {
-                            ui.label(RichText::new(when).small().color(pal.text2))
-                        });
-                        ui::badge(ui, e.outcome(), color);
-                        ui.label(RichText::new(format!("by {}", e.by_label())).small().color(pal.text3));
-                        if let Some(code) = e.code() {
-                            ui.label(RichText::new(code).small().color(pal.text2));
-                        }
-                    });
-                    if Some(e.hresult) != explained
-                        && let Some(err) = e.error()
-                    {
-                        ui.label(RichText::new(format!("    {err}")).small().color(pal.text2));
-                    }
-                }
-                if earlier.len() > HISTORY_SHOWN {
-                    ui::caption(ui, &format!("and {} earlier", earlier.len() - HISTORY_SHOWN));
-                }
-            }
+        ui.add_space(4.0);
+        if earlier.is_empty() {
+            ui::caption(ui, "Windows Update has no record of trying it here before.");
+            return;
+        }
+        // The bar above explains the latest failure; a line below repeats
+        // the explanation only for a different error.
+        let explained = earlier.iter().find(|e| !e.uninstall).filter(|e| e.failed()).map(|e| e.hresult);
+        let events: Vec<_> = earlier
+            .iter()
+            .take(HISTORY_SHOWN)
+            .map(|e| ui::Event {
+                color: if e.succeeded() {
+                    pal.good
+                } else if e.failed() {
+                    pal.bad
+                } else {
+                    pal.text3
+                },
+                when: e.date.map(|d| d.format("%-d %b %Y, %H:%M").to_string()).unwrap_or_default(),
+                title: e.outcome(),
+                detail: match (e.code(), e.error()) {
+                    (Some(code), _) if Some(e.hresult) == explained => format!("By {} · {code}", e.by_label()),
+                    (_, Some(err)) => format!("By {} · {err}", e.by_label()),
+                    _ => format!("By {}", e.by_label()),
+                },
+            })
+            .collect();
+        ui::timeline(ui, &events);
+        if earlier.len() > HISTORY_SHOWN {
+            ui::caption(ui, &format!("and {} earlier", earlier.len() - HISTORY_SHOWN));
         }
     });
 }

@@ -103,7 +103,7 @@ pub fn hero_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R) 
             add(ui)
         });
     let rect = inner.response.rect;
-    let wash = tint.gamma_multiply(if pal.dark { 0.16 } else { 0.12 });
+    let wash = tint.gamma_multiply(if pal.dark { 0.22 } else { 0.16 });
     let full = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     let r = CornerRadius::same(HERO_RADIUS);
     let shadow = shadow().as_shape(rect, r);
@@ -121,20 +121,25 @@ pub fn hero_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R) 
     inner.inner
 }
 
-/// A white strip that fades out to the right, made once.
+/// A soft white glow centred near the left edge, made once: the hero
+/// card's status colour lights the corner its icon or score sits in and
+/// fades out well before the right edge.
 fn fade_texture(ctx: &egui::Context) -> egui::TextureId {
-    let id = egui::Id::unique("fade-texture");
+    let id = egui::Id::unique("glow-texture");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return t.id();
     }
-    let pixels: Vec<Color32> = (0..128)
-        .map(|x| {
-            let t = 1.0 - x as f32 / 127.0;
+    let (w, h) = (192usize, 64usize);
+    let pixels: Vec<Color32> = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as f32 / (w - 1) as f32, (i / w) as f32 / (h - 1) as f32);
+            let d = (((x - 0.08) / 0.7).powi(2) + ((y - 0.5) / 1.2).powi(2)).sqrt();
+            let t = (1.0 - d).clamp(0.0, 1.0);
             Color32::from_white_alpha((t * t * 255.0) as u8)
         })
         .collect();
-    let image = egui::ColorImage::new([128, 1], pixels);
-    let handle = ctx.load_texture("fade", image, egui::TextureOptions::LINEAR);
+    let image = egui::ColorImage::new([w, h], pixels);
+    let handle = ctx.load_texture("glow", image, egui::TextureOptions::LINEAR);
     let tex = handle.id();
     ctx.data_mut(|d| d.insert_temp(id, handle));
     tex
@@ -163,6 +168,10 @@ pub fn settings_row(ui: &mut Ui, glyph: &str, title: &str, description: &str, ri
 }
 
 /// [`settings_row`] with the icon in a colour, e.g. a status colour.
+///
+/// Rows that follow each other directly join into one card with a hairline
+/// between them, as Windows 11 Settings groups them. Anything else drawn
+/// between two rows starts a new card; [`row_details`] joins in instead.
 pub fn settings_row_tinted(
     ui: &mut Ui,
     glyph: &str,
@@ -172,38 +181,134 @@ pub fn settings_row_tinted(
     right: impl FnOnce(&mut Ui),
 ) -> Response {
     let pal = p();
+    joined(ui, egui::Margin::symmetric(18, 10), None, |ui| {
+        ui.set_min_height(44.0);
+        ui.horizontal(|ui| {
+            if !glyph.is_empty() {
+                ui.add_sized([28.0, 28.0], egui::Label::new(RichText::new(glyph).size(20.0).color(glyph_color)));
+                ui.add_space(8.0);
+            }
+            let text_width = (ui.available_width() - 260.0).max(200.0);
+            ui.vertical(|ui| {
+                ui.set_max_width(text_width);
+                ui.add_space(2.0);
+                ui.label(RichText::new(title).color(pal.text));
+                if !description.is_empty() {
+                    ui.add(egui::Label::new(RichText::new(description).small().color(pal.text2)).wrap());
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), right);
+        });
+    })
+    .0
+}
+
+/// What a settings row opens into: drawn as the lower part of the row's own
+/// card, on a slightly recessed fill, and indented to the row's text.
+pub fn row_details<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let pal = p();
+    let fill = pal.card.lerp_to_gamma(pal.base, if pal.dark { 0.45 } else { 0.55 });
+    joined(
+        ui,
+        egui::Margin {
+            left: 54,
+            right: 18,
+            top: 14,
+            bottom: 16,
+        },
+        Some(fill),
+        add,
+    )
+    .1
+}
+
+/// A part of a joined card: `fill` fixed, or the card colour that lightens
+/// on hover when None.
+fn joined<R>(ui: &mut Ui, margin: egui::Margin, fill: Option<Color32>, add: impl FnOnce(&mut Ui) -> R) -> (Response, R) {
+    let pal = p();
     let id = ui.next_auto_id();
     let hover = hover_amount(ui, id);
-    let frame = egui::Frame::new()
-        .fill(pal.card.lerp_to_gamma(pal.control_hover, hover * 0.5))
-        .stroke(Stroke::new(1.0, pal.card_stroke))
-        .corner_radius(ROW_RADIUS)
-        .inner_margin(egui::Margin::symmetric(18, 13));
-    let response = frame
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.set_min_height(44.0);
-            ui.horizontal(|ui| {
-                if !glyph.is_empty() {
-                    ui.add_sized([28.0, 28.0], egui::Label::new(RichText::new(glyph).size(20.0).color(glyph_color)));
-                    ui.add_space(8.0);
-                }
-                let text_width = (ui.available_width() - 260.0).max(200.0);
-                ui.vertical(|ui| {
-                    ui.set_max_width(text_width);
-                    ui.add_space(2.0);
-                    ui.label(RichText::new(title).color(pal.text));
-                    if !description.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(description).small().color(pal.text2)).wrap());
-                    }
-                });
-                ui.with_layout(Layout::right_to_left(Align::Center), right);
-            });
-        })
-        .response;
+    let background = ui.painter().add(egui::Shape::Noop);
+    let inner = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui)
+    });
+    let response = inner.response;
+    let fill = fill.unwrap_or_else(|| pal.card.lerp_to_gamma(pal.control_hover, hover * 0.5));
+    let mut rect = response.rect;
+    let mut corners = CornerRadius::same(ROW_RADIUS);
+    // The part just above, if only a little spacing separates them.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let chain_id = egui::Id::unique("settings-row-chain").with(ui.layer_id());
+    let above = ui.ctx().data(|d| d.get_temp::<RowLink>(chain_id)).filter(|a| {
+        a.pass == pass
+            && (a.rect.left() - rect.left()).abs() < 0.5
+            && (a.rect.width() - rect.width()).abs() < 0.5
+            && (0.0..=ui.spacing().item_spacing.y + 4.5).contains(&(rect.top() - a.rect.bottom()))
+    });
+    let mut group_top = rect.top();
+    if let Some(a) = above {
+        // They meet half way across the spacing, so each part's content
+        // stays centred. The group's outline moves here, drawn once around
+        // all of them.
+        let seam = (a.rect.bottom() + rect.top()) / 2.0;
+        rect.min.y = seam;
+        group_top = a.group_top;
+        corners.nw = 0;
+        corners.ne = 0;
+        let mut theirs = a.corners;
+        theirs.sw = 0;
+        theirs.se = 0;
+        let mut their_rect = a.rect;
+        their_rect.max.y = seam;
+        ui.painter()
+            .set(a.background, egui::epaint::RectShape::filled(their_rect, theirs, a.fill));
+        ui.painter().set(a.outline, egui::Shape::Noop);
+    }
+    ui.painter().set(background, egui::epaint::RectShape::filled(rect, corners, fill));
+    if above.is_some() {
+        ui.painter().hline(
+            (rect.left() + 1.0)..=(rect.right() - 1.0),
+            rect.top(),
+            Stroke::new(1.0, pal.divider),
+        );
+    }
+    let group = Rect::from_min_max(egui::pos2(rect.left(), group_top), rect.max);
+    let outline = ui.painter().add(egui::epaint::RectShape::stroke(
+        group,
+        CornerRadius::same(ROW_RADIUS),
+        Stroke::new(1.0, pal.card_stroke),
+        egui::StrokeKind::Inside,
+    ));
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            chain_id,
+            RowLink {
+                pass,
+                rect,
+                corners,
+                fill,
+                background,
+                outline,
+                group_top,
+            },
+        )
+    });
     remember_hover(ui, id, &response);
-    ui.add_space(-4.0); // rows sit close together, as in Settings
-    response
+    (response, inner.inner)
+}
+
+/// Where the last settings row was drawn, so the next one can join it.
+#[derive(Clone, Copy)]
+struct RowLink {
+    pass: u64,
+    rect: Rect,
+    corners: CornerRadius,
+    fill: Color32,
+    background: egui::layers::ShapeIdx,
+    /// The outline around the whole group so far.
+    outline: egui::layers::ShapeIdx,
+    group_top: f32,
 }
 
 // ---------------------------------------------------------- controls ---
@@ -272,7 +377,9 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, mark: Nav
     let painter = ui.painter_at(rect.expand(2.0));
     let hover = motion::toggle(ui.ctx(), response.id.with("hover"), response.hovered() || selected, motion::FAST);
     let strong = motion::toggle(ui.ctx(), response.id.with("selected"), selected, motion::NORMAL);
-    let fill = pal.subtle.gamma_multiply(hover).lerp_to_gamma(pal.subtle_strong, strong);
+    // The selected item takes a faint wash of the accent.
+    let chosen = pal.accent.gamma_multiply(if pal.dark { 0.20 } else { 0.11 });
+    let fill = pal.subtle.gamma_multiply(hover).lerp_to_gamma(chosen, strong);
     painter.rect_filled(
         rect,
         CornerRadius::same(CONTROL_RADIUS),
@@ -403,12 +510,20 @@ pub fn fixed<R>(ui: &mut Ui, width: f32, align: Align, add: impl FnOnce(&mut Ui)
 
 /// A small rounded label: "needs admin", "by name only", "v0.4".
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(11.0), color);
+    let dark = p().dark;
+    let galley = ui.painter().layout_no_wrap(text.to_string(), theme::semibold(11.0), color);
     let size = galley.size() + Vec2::new(16.0, 6.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     // A full pill, whatever the height.
+    let pill = CornerRadius::same(u8::MAX);
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(u8::MAX), color.gamma_multiply(0.16));
+        .rect_filled(rect, pill, color.gamma_multiply(if dark { 0.20 } else { 0.12 }));
+    ui.painter().rect_stroke(
+        rect,
+        pill,
+        Stroke::new(1.0, color.gamma_multiply(if dark { 0.30 } else { 0.25 })),
+        egui::StrokeKind::Inside,
+    );
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
 }
 
@@ -565,13 +680,86 @@ pub fn working(ui: &mut Ui, text: &str) {
 
 /// Two-column facts, label left in secondary text.
 pub fn facts(ui: &mut Ui, id: &str, rows: &[(&str, String)]) {
-    egui::Grid::new(id).num_columns(2).spacing([28.0, 8.0]).show(ui, |ui| {
-        for (key, value) in rows {
-            ui.label(RichText::new(*key).color(p().text2));
-            ui.label(RichText::new(if value.is_empty() { "–".to_string() } else { value.clone() }).color(p().text));
-            ui.end_row();
+    egui::Grid::new(id)
+        .num_columns(2)
+        .spacing([28.0, 9.0])
+        .min_row_height(18.0)
+        .show(ui, |ui| {
+            for (key, value) in rows {
+                ui.label(RichText::new(*key).color(p().text2));
+                ui.label(RichText::new(if value.is_empty() { "–".to_string() } else { value.clone() }).color(p().text));
+                ui.end_row();
+            }
+        });
+}
+
+/// Facts as small tiles in a row: an icon, a label above, the value below.
+/// For a handful of short facts that read better at a glance than a table.
+pub fn fact_tiles(ui: &mut Ui, tiles: &[(&str, &str, String)]) {
+    let pal = p();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(8.0, 8.0);
+        for (glyph, label, value) in tiles {
+            egui::Frame::new()
+                .fill(pal.subtle)
+                .stroke(Stroke::new(1.0, pal.divider))
+                .corner_radius(CONTROL_RADIUS)
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_min_width(150.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(*glyph).size(18.0).color(pal.text2));
+                        ui.add_space(2.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            ui.label(RichText::new(*label).small().color(pal.text3));
+                            ui.label(RichText::new(value).color(pal.text));
+                        });
+                    });
+                });
         }
     });
+}
+
+/// One event on a [`timeline`]: its colour, a headline and lines under it.
+pub struct Event<'a> {
+    pub color: Color32,
+    pub when: String,
+    pub title: &'a str,
+    pub detail: String,
+}
+
+/// Events down a thin line, each on a dot in its colour, newest first.
+pub fn timeline(ui: &mut Ui, events: &[Event]) {
+    let pal = p();
+    let mut previous: Option<egui::Pos2> = None;
+    for e in events {
+        ui.horizontal(|ui| {
+            let (lane, _) = ui.allocate_exact_size(Vec2::new(16.0, 20.0), Sense::hover());
+            let dot = lane.center();
+            if let Some(above) = previous {
+                ui.painter().line_segment(
+                    [above + Vec2::new(0.0, 6.0), dot - Vec2::new(0.0, 6.0)],
+                    Stroke::new(1.5, pal.divider),
+                );
+            }
+            ui.painter().circle_filled(dot, 4.5, e.color);
+            ui.painter().circle_stroke(dot, 7.0, Stroke::new(1.0, e.color.gamma_multiply(0.35)));
+            previous = Some(dot);
+            ui.add_space(4.0);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(e.title).font(theme::semibold(13.0)).color(e.color));
+                    ui.label(RichText::new(&e.when).small().color(pal.text3));
+                });
+                if !e.detail.is_empty() {
+                    ui.label(RichText::new(&e.detail).small().color(pal.text2));
+                }
+            });
+        });
+        ui.add_space(2.0);
+    }
 }
 
 pub fn caption(ui: &mut Ui, text: &str) {

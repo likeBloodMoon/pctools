@@ -116,9 +116,7 @@ pub fn rows(d: &mut Drives, ui: &mut Ui, report: &HealthReport, history: &[Sampl
                 }
             }
             if open {
-                ui.add_space(8.0);
                 expanded(d, ui, disk, &report.disk_health, is_admin, logger);
-                ui.add_space(10.0);
             }
         });
     }
@@ -144,11 +142,11 @@ fn expanded(d: &mut Drives, ui: &mut Ui, disk: &DiskSpace, disks: &[DiskHealth],
         })
     });
     let Some(details) = job.done().cloned() else {
-        ui::loading_card(ui, "Asking Windows about this drive…");
+        ui::row_details(ui, |ui| ui::working(ui, "Asking Windows about this drive…"));
         return;
     };
     let health = health_of(&details, disks);
-    ui::card(ui, |ui| {
+    ui::row_details(ui, |ui| {
         ui.columns(2, |cols| {
             let media = match (details.media(), details.bus.as_deref()) {
                 (Media::Unknown, Some(bus)) => format!("{bus} drive"),

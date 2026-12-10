@@ -296,17 +296,37 @@ impl PcToolsApp {
         }
     }
 
+    /// Opens the page a guided step or a detail view points at.
+    fn follow(&mut self, go: pctools_core::guide::Go) {
+        use pctools_core::guide::Go;
+        match go {
+            Go::Health => self.page = Page::Health,
+            Go::Storage => self.page = Page::Storage,
+            Go::Maintenance => self.page = Page::Maintenance,
+            Go::Repair => self.page = Page::Repair,
+            Go::Software => {
+                self.software.show_updates();
+                self.page = Page::Software;
+            }
+            Go::StartupApps => {
+                self.tweaks.show_startup();
+                self.page = Page::Tweaks;
+            }
+            Go::Crashes | Go::Boot | Go::Sleep => self.page = Page::Diagnose,
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         let pal = p();
-        ui.add_space(14.0);
+        ui.add_space(16.0);
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             let logo = crate::theme::logo(ui.ctx());
-            ui.add(egui::Image::new((logo.id(), egui::vec2(22.0, 22.0))));
-            ui.add_space(2.0);
-            ui.label(RichText::new("PC Tools").font(theme::semibold(15.0)).color(pal.text));
+            ui.add(egui::Image::new((logo.id(), egui::vec2(28.0, 28.0))));
+            ui.add_space(4.0);
+            ui.label(RichText::new("PC Tools").font(theme::semibold(17.0)).color(pal.text));
         });
-        ui.add_space(14.0);
+        ui.add_space(18.0);
 
         let mut selected = None;
         for page in Page::ALL {
@@ -583,21 +603,8 @@ impl PcToolsApp {
                                     Page::Health => pages::health(self, ui),
                                     Page::Diagnose => {
                                         let health = self.health.done();
-                                        let go = crate::diagnose::page(&mut self.diagnose, ui, self.is_admin, health);
-                                        match go {
-                                            Some(pctools_core::guide::Go::Health) => self.page = Page::Health,
-                                            Some(pctools_core::guide::Go::Storage) => self.page = Page::Storage,
-                                            Some(pctools_core::guide::Go::Maintenance) => self.page = Page::Maintenance,
-                                            Some(pctools_core::guide::Go::Repair) => self.page = Page::Repair,
-                                            Some(pctools_core::guide::Go::Software) => {
-                                                self.software.show_updates();
-                                                self.page = Page::Software;
-                                            }
-                                            Some(pctools_core::guide::Go::StartupApps) => {
-                                                self.tweaks.show_startup();
-                                                self.page = Page::Tweaks;
-                                            }
-                                            _ => {}
+                                        if let Some(go) = crate::diagnose::page(&mut self.diagnose, ui, self.is_admin, health) {
+                                            self.follow(go);
                                         }
                                     }
                                     Page::History => {
@@ -627,6 +634,9 @@ impl PcToolsApp {
                                     Page::Software => {
                                         let logger = Arc::clone(&self.logger);
                                         crate::software::page(&mut self.software, ui, self.is_admin, &logger);
+                                        if let Some(go) = self.software.take_go() {
+                                            self.follow(go);
+                                        }
                                     }
                                 }
                                 ui.add_space(32.0);

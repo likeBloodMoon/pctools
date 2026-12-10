@@ -93,7 +93,9 @@ impl Palette {
                 on_accent: rgb(0x00, 0x00, 0x00),
                 accent_text: mix(accent, [255, 255, 255], 0.55),
                 good: rgb(0x6C, 0xCB, 0x5F),
-                caution: rgb(0xFC, 0xE1, 0x00),
+                // Warmer and calmer than WinUI's #FCE100, which glares on
+                // a large ring or meter.
+                caution: rgb(0xF5, 0xC4, 0x51),
                 bad: rgb(0xFF, 0x99, 0xA4),
                 control: rgb(0x2D, 0x2D, 0x2D),
                 control_hover: rgb(0x32, 0x32, 0x32),
