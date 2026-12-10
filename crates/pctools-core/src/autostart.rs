@@ -176,7 +176,11 @@ pub fn candidates(s: &Snapshot) -> Vec<(Kind, String, String)> {
                 let command = i.value.split_once(": ").map(|(_, c)| c).unwrap_or(&i.value);
                 Some((i.kind, i.key.clone(), command.to_string()))
             }
-            Kind::Hook => Some((i.kind, i.key.clone(), i.value.clone())),
+            // The snapshot writes "none" for a hook that isn't set.
+            Kind::Hook => {
+                let v = i.value.trim();
+                (!v.is_empty() && !v.eq_ignore_ascii_case("none")).then(|| (i.kind, i.key.clone(), v.to_string()))
+            }
             Kind::Service => {
                 let (start, image) = i.value.split_once(": ")?;
                 let lower = image.to_ascii_lowercase();
@@ -338,6 +342,7 @@ mod tests {
             (Kind::Service, "Spooler", r"automatic: %SystemRoot%\System32\spoolsv.exe"),
             (Kind::Service, "Manual one", r"manual: C:\Tools\x.exe"),
             (Kind::Program, "Something", "1.0"),
+            (Kind::Hook, "DLLs loaded into every app", "none"),
         ]);
         let verify = |p: &str| {
             if p.contains("upd.exe") {
