@@ -67,6 +67,15 @@ pub enum Want {
 }
 
 impl Want {
+    /// The value in words: "1", "\"Deny\"", "not set", "key removed".
+    pub fn label(self) -> String {
+        match self {
+            Want::Absent => "not set".into(),
+            Want::NoKey(_) => "key removed".into(),
+            w => w.value().map(|v| v.to_string()).unwrap_or_default(),
+        }
+    }
+
     fn value(self) -> Option<Value> {
         match self {
             Want::Dword(n) => Some(Value::Dword(n)),
@@ -143,6 +152,16 @@ pub enum After {
 }
 
 impl After {
+    /// In a word or two, for a tile.
+    pub fn short(self) -> &'static str {
+        match self {
+            After::Now => "Right away",
+            After::Explorer => "Explorer restart",
+            After::SignOut => "Sign-out",
+            After::Restart => "Restart",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             After::Now => "Takes effect right away",

@@ -1,6 +1,7 @@
 //! The Tweaks page: Windows settings, startup apps and optional services,
 //! each switched with a preview first and switched back the same way.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText, Ui};
@@ -51,6 +52,11 @@ pub struct TweaksPage {
     seen: bool,
     /// The run in `job` changes something, rather than previews it.
     applying: bool,
+    /// Tweaks whose rows are open to their details.
+    pub(crate) open: BTreeSet<&'static str>,
+    /// PC Tools' journal and saved tweak values, read when a row first
+    /// opens and again after each change.
+    records: Option<(Vec<journal::Entry>, Backups)>,
 }
 
 pub(crate) fn registry() -> &'static dyn Registry {
@@ -87,6 +93,8 @@ impl TweaksPage {
             explorer_dirty: false,
             seen: true,
             applying: false,
+            open: BTreeSet::new(),
+            records: None,
         }
     }
 
@@ -189,6 +197,7 @@ pub fn page(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
         && r.mode == Mode::Apply
     {
         t.seen = true;
+        t.records = None;
         if r.status == Status::Success
             && let Some(Pending::Tweak(id, true)) = t.pending
             && tweaks::catalogue::find(id).is_some_and(|tw| tw.after == tweaks::After::Explorer)
@@ -226,8 +235,10 @@ fn result_panel(t: &mut TweaksPage, ui: &mut Ui, this: Pending, is_admin: bool, 
         return;
     }
     let pal = p();
+    // Tweak rows have no icon; service rows do.
+    let left = if matches!(this, Pending::Tweak(..)) { 18 } else { 54 };
     if t.job.is_running() {
-        ui::working(ui, "Working…");
+        ui::row_details_from(ui, left, |ui| ui::working(ui, "Working…"));
         return;
     }
     let Some(r) = t.job.done() else { return };
@@ -240,7 +251,7 @@ fn result_panel(t: &mut TweaksPage, ui: &mut Ui, this: Pending, is_admin: bool, 
     let preview = r.mode == Mode::Preview && r.status == Status::Success;
     let mut apply = false;
     let mut cancel = false;
-    ui.indent(format!("{this:?}"), |ui| {
+    ui::row_details_from(ui, left, |ui| {
         ui::info_bar(ui, if preview { Level::Info } else { level }, "", &r.detail);
         for c in &r.changes {
             ui.label(
@@ -260,7 +271,6 @@ fn result_panel(t: &mut TweaksPage, ui: &mut Ui, this: Pending, is_admin: bool, 
             });
         }
     });
-    ui.add_space(6.0);
     if apply {
         t.start(ui.ctx(), this, Mode::Apply, is_admin, logger);
     }
@@ -298,7 +308,15 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
             if tw.after != tweaks::After::Now {
                 description.push_str(&format!(" {}.", tw.after.label()));
             }
+            let open = t.open.contains(tw.id);
             ui::settings_row(ui, "", tw.title, &description, |ui| {
+                if ui::caret(ui, open, "What it writes, how it switches back, and when PC Tools changed it").clicked() {
+                    if open {
+                        t.open.remove(tw.id);
+                    } else {
+                        t.open.insert(tw.id);
+                    }
+                }
                 match &state {
                     Ok(s) => {
                         let label = match s {
@@ -327,11 +345,106 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                 let p = Pending::Tweak(tw.id, *s != State::On);
                 t.start(ui.ctx(), p, Mode::Preview, is_admin, logger);
             }
+            if open {
+                tweak_details(t, ui, tw, logger);
+            }
             if let Ok(s) = &state {
                 result_panel(t, ui, Pending::Tweak(tw.id, *s != State::On), is_admin, tw.needs_admin(), logger);
             }
         }
     }
+}
+
+/// What a tweak writes, what switching it off puts back, and when PC Tools
+/// changed it on this PC, as the lower part of the tweak's row.
+fn tweak_details(t: &mut TweaksPage, ui: &mut Ui, tw: &tweaks::Tweak, logger: &Logger) {
+    let pal = p();
+    let (entries, saved) = t.records.get_or_insert_with(|| {
+        let entries = logger.journal().map(|j| j.read().entries).unwrap_or_default();
+        (entries, Backups::load(&Backups::default_path()))
+    });
+    let has_backup = saved.0.contains_key(tw.id);
+    // Tweak rows have no icon, so their text starts at the row's edge.
+    ui::row_details_from(ui, 18, |ui| {
+        ui::fact_tiles(
+            ui,
+            &[
+                (icon::CLOCK, "Takes effect", tw.after.short().to_string()),
+                (
+                    icon::SHIELD,
+                    "Rights",
+                    if tw.needs_admin() { "Administrator" } else { "Your account" }.to_string(),
+                ),
+                (
+                    icon::WINDOWS_LOGO,
+                    "Windows",
+                    if tw.pro_only { "Pro and up" } else { "Every edition" }.to_string(),
+                ),
+                (
+                    icon::ARROW_COUNTER_CLOCKWISE,
+                    "Switching off",
+                    if has_backup {
+                        "Puts back what was there"
+                    } else {
+                        "Writes Windows' default"
+                    }
+                    .to_string(),
+                ),
+            ],
+        );
+
+        ui.add_space(14.0);
+        ui.label(RichText::new("What it writes").font(crate::theme::semibold(14.0)).color(pal.text));
+        ui.add_space(4.0);
+        egui::Grid::new(("writes", tw.id))
+            .num_columns(3)
+            .spacing([24.0, 6.0])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Registry value").small().color(pal.text3));
+                ui.label(RichText::new("On").small().color(pal.text3));
+                ui.label(RichText::new("Windows' default").small().color(pal.text3));
+                ui.end_row();
+                for s in tw.settings {
+                    ui.label(RichText::new(s.path()).monospace().size(12.0).color(pal.text2));
+                    ui.label(RichText::new(s.on.label()).color(pal.text));
+                    ui.label(RichText::new(s.off.label()).color(pal.text2));
+                    ui.end_row();
+                }
+            });
+
+        ui.add_space(14.0);
+        ui.label(
+            RichText::new("Changed by PC Tools")
+                .font(crate::theme::semibold(14.0))
+                .color(pal.text),
+        );
+        ui.add_space(4.0);
+        let mine: Vec<_> = entries.iter().rev().filter(|e| e.action == tw.id).collect();
+        if mine.is_empty() {
+            ui::caption(ui, "PC Tools hasn't changed it on this PC.");
+            return;
+        }
+        let undone: Vec<u64> = entries.iter().filter_map(|e| e.undoes).collect();
+        let events: Vec<_> = mine
+            .iter()
+            .take(6)
+            .map(|e| ui::Event {
+                color: if e.undoes.is_some() || undone.contains(&e.seq) {
+                    pal.text3
+                } else {
+                    pal.accent_text
+                },
+                when: e.time.format("%-d %b %Y, %H:%M").to_string(),
+                title: &e.title,
+                detail: if undone.contains(&e.seq) {
+                    "Undone later".into()
+                } else {
+                    e.detail.clone()
+                },
+            })
+            .collect();
+        ui::timeline(ui, &events);
+    });
 }
 
 fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Logger) {

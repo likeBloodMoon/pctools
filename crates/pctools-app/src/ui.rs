@@ -206,20 +206,21 @@ pub fn settings_row_tinted(
 /// What a settings row opens into: drawn as the lower part of the row's own
 /// card, on a slightly recessed fill, and indented to the row's text.
 pub fn row_details<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    row_details_from(ui, 54, add)
+}
+
+/// [`row_details`] under a row without an icon, or wherever the text starts
+/// `left` points in.
+pub fn row_details_from<R>(ui: &mut Ui, left: i8, add: impl FnOnce(&mut Ui) -> R) -> R {
     let pal = p();
     let fill = pal.card.lerp_to_gamma(pal.base, if pal.dark { 0.45 } else { 0.55 });
-    joined(
-        ui,
-        egui::Margin {
-            left: 54,
-            right: 18,
-            top: 14,
-            bottom: 16,
-        },
-        Some(fill),
-        add,
-    )
-    .1
+    let margin = egui::Margin {
+        left,
+        right: 18,
+        top: 14,
+        bottom: 16,
+    };
+    joined(ui, margin, Some(fill), add).1
 }
 
 /// A part of a joined card: `fill` fixed, or the card colour that lightens
@@ -691,6 +692,13 @@ pub fn facts(ui: &mut Ui, id: &str, rows: &[(&str, String)]) {
                 ui.end_row();
             }
         });
+}
+
+/// The arrow that opens a row's details, for the right side of a row.
+pub fn caret(ui: &mut Ui, open: bool, hint: &str) -> Response {
+    ui.add(egui::Label::new(RichText::new(if open { icon::CARET_UP } else { icon::CARET_DOWN }).color(p().text2)).sense(Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if open { "Hide details" } else { hint })
 }
 
 /// Facts as small tiles in a row: an icon, a label above, the value below.

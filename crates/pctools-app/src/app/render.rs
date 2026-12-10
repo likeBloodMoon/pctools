@@ -158,6 +158,10 @@ fn render() {
         if page == Page::Storage && app.drives.open.is_empty() {
             app.drives.open.push("C:".into());
         }
+        // Tweaks with one that PC Tools changed open.
+        if page == Page::Tweaks && app.tweaks.open.is_empty() {
+            app.tweaks.open.insert("advertising-id");
+        }
         // Software with the first update's details open.
         if page == Page::Software && app.software.open_updates.is_empty() {
             app.software.open_updates.insert("1".into());

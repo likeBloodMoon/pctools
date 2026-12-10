@@ -452,17 +452,7 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
             ui.push_id(&u.id, |ui| {
                 let glyph = if u.driver { icon::CPU } else { icon::SHIELD_CHECK };
                 ui::settings_row(ui, glyph, &u.title, &tags, |ui| {
-                    let caret = ui
-                        .add(
-                            egui::Label::new(RichText::new(if open { icon::CARET_UP } else { icon::CARET_DOWN }).color(pal.text2))
-                                .sense(egui::Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(if open {
-                            "Hide details"
-                        } else {
-                            "What it is, its Microsoft article, and how it went on this PC before"
-                        });
+                    let caret = ui::caret(ui, open, "What it is, its Microsoft article, and how it went on this PC before");
                     if caret.clicked() {
                         if open {
                             s.open_updates.remove(&u.id);

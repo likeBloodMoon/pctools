@@ -989,6 +989,17 @@ pub fn journal() -> pctools_core::journal::Journal {
         "Clean temporary files",
         None,
     );
+    // Turned on and back off, so its row shows both.
+    if let Some(e) = j.record(
+        &ok("advertising-id", "Changed 1 value."),
+        "Turned on: Turn off the advertising ID",
+        Some(Undo::Tweak {
+            id: "advertising-id".into(),
+            on: false,
+        }),
+    ) {
+        j.record_undo(&e, &ok("advertising-id", "Put back what was there before."));
+    }
     j.record(
         &ok("web-search", "Changed 2 values."),
         "Turned on: No web results in Windows search",
