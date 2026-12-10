@@ -115,6 +115,30 @@ fn health_report_on_windows() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn windows_and_hardware_checks_on_windows() {
+    let started = std::time::Instant::now();
+    let out = cli().args(["windows", "--json"]).output().unwrap();
+    println!("pctools-cli windows took {:?}", started.elapsed());
+    assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    println!("{}", serde_json::to_string_pretty(&json).unwrap());
+    // These read on every Windows; activation and exclusions may need rights
+    // or a licence the runner lacks, so they only have to answer.
+    for part in ["support", "secure_boot", "devices", "memory"] {
+        assert!(json[part].get("Ok").is_some(), "{part}: {}", json[part]);
+    }
+    for part in ["activation", "exclusions"] {
+        assert!(json[part].get("Ok").is_some() || json[part].get("Err").is_some(), "{part}");
+    }
+    assert!(json["memory"]["Ok"]["total"].as_u64().unwrap() > 1 << 30);
+    // The checks are in the health report too.
+    let out = cli().args(["health", "--json"]).output().unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(json["checks"]["support"].is_object());
+}
+
 #[cfg(not(windows))]
 #[test]
 fn health_elsewhere_fails_clearly() {

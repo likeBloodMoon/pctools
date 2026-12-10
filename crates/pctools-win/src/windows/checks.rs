@@ -48,8 +48,15 @@ fn support() -> Result<Support> {
     let build: u32 = reg::string(&hklm, CURRENT, "CurrentBuildNumber")
         .and_then(|b| b.trim().parse().ok())
         .context("the Windows build number could not be read")?;
-    let product = if build >= 22000 { "Windows 11" } else { "Windows 10" };
-    let last_win10_update = if build < 22000 {
+    let edition_id = reg::string(&hklm, CURRENT, "EditionID").unwrap_or_default();
+    let product = if edition_id.starts_with("Server") {
+        "Windows Server"
+    } else if build >= 22000 {
+        "Windows 11"
+    } else {
+        "Windows 10"
+    };
+    let last_win10_update = if product == "Windows 10" {
         super::update::last_installed(|title| title.contains("Cumulative Update") && title.contains("Windows 10"))
     } else {
         None
@@ -58,7 +65,7 @@ fn support() -> Result<Support> {
         WindowsVersion {
             product: product.into(),
             display_version: reg::string(&hklm, CURRENT, "DisplayVersion").unwrap_or_default(),
-            edition_id: reg::string(&hklm, CURRENT, "EditionID").unwrap_or_default(),
+            edition_id,
             build,
             last_win10_update,
         },

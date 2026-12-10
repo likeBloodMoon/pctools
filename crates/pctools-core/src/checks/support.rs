@@ -27,13 +27,16 @@ pub enum Track {
     HomePro,
     /// Enterprise, Education, IoT Enterprise: 36 months.
     Enterprise,
-    /// Long-Term Servicing: dates of their own, not judged here.
+    /// Long-Term Servicing and Windows Server: dates of their own, not
+    /// judged here.
     Ltsc,
 }
 
 pub fn track(edition_id: &str) -> Track {
     let e = edition_id.to_ascii_lowercase();
-    if e.ends_with('s') && (e.starts_with("enterprise") || e.starts_with("iotenterprise")) {
+    if e.starts_with("server") {
+        Track::Ltsc
+    } else if e.ends_with('s') && (e.starts_with("enterprise") || e.starts_with("iotenterprise")) {
         Track::Ltsc
     } else if e.starts_with("enterprise") || e.starts_with("education") || e.starts_with("iotenterprise") {
         Track::Enterprise
@@ -258,5 +261,6 @@ mod tests {
         assert_eq!(track("IoTEnterprise"), Track::Enterprise);
         assert_eq!(track("Education"), Track::Enterprise);
         assert_eq!(track("ProfessionalEducation"), Track::HomePro);
+        assert_eq!(track("ServerDatacenter"), Track::Ltsc);
     }
 }
