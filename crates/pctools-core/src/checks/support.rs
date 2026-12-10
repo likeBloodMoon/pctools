@@ -34,9 +34,8 @@ pub enum Track {
 
 pub fn track(edition_id: &str) -> Track {
     let e = edition_id.to_ascii_lowercase();
-    if e.starts_with("server") {
-        Track::Ltsc
-    } else if e.ends_with('s') && (e.starts_with("enterprise") || e.starts_with("iotenterprise")) {
+    let ltsc = e.ends_with('s') && (e.starts_with("enterprise") || e.starts_with("iotenterprise"));
+    if ltsc || e.starts_with("server") {
         Track::Ltsc
     } else if e.starts_with("enterprise") || e.starts_with("education") || e.starts_with("iotenterprise") {
         Track::Enterprise
