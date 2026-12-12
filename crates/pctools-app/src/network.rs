@@ -602,7 +602,13 @@ fn wifi_section(n: &mut Network, ui: &mut Ui) {
         }
         if !status.networks.is_empty() {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("Channel use around you ({} networks heard)", status.networks.len())).color(pal.text2));
+            ui.label(
+                RichText::new(format!(
+                    "Channel use around you ({} heard)",
+                    pctools_core::format::count(status.networks.len() as u64, "network")
+                ))
+                .color(pal.text2),
+            );
             let own = status.connection.as_ref().and_then(|c| c.channel);
             let own_band = status.connection.as_ref().and_then(|c| c.band);
             // 2.4 GHz: the three clean channels. 5 GHz: only channels in use, or yours.

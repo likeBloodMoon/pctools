@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-use pctools_core::format::{format_bytes, format_duration_secs};
+use pctools_core::format::{count, format_bytes, format_duration_secs};
 use pctools_core::health::HealthReport;
 use pctools_core::model::{SecurityStatus, StartupItem, SystemInfo};
 
@@ -163,7 +163,6 @@ pub fn storage(r: &StorageReport) -> String {
 }
 
 pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
-    use pctools_core::format::count;
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -598,7 +597,7 @@ pub fn wifi(s: &pctools_core::net::wifi::WifiStatus, a: &pctools_core::net::wifi
             let _ = writeln!(out, "Not connected.");
         }
     }
-    let _ = writeln!(out, "{} networks heard.", s.networks.len());
+    let _ = writeln!(out, "{} heard.", count(s.networks.len() as u64, "network"));
     for t in &a.tips {
         let _ = writeln!(out, "- {t}");
     }
@@ -1200,4 +1199,26 @@ pub fn drivers(list: &[pctools_core::drivers::Driver]) -> String {
         );
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pctools_core::net::wifi::{WifiNetwork, WifiStatus, advise};
+
+    #[test]
+    fn wifi_counts_networks_in_words() {
+        let heard = |n: usize| {
+            let s = WifiStatus {
+                networks: (0..n)
+                    .map(|i| WifiNetwork::new(format!("net{i}"), format!("00:00:00:00:00:0{i}"), -60, 2437, true))
+                    .collect(),
+                ..Default::default()
+            };
+            wifi(&s, &advise(&s))
+        };
+        assert!(heard(1).contains("1 network heard."), "{}", heard(1));
+        assert!(heard(2).contains("2 networks heard."), "{}", heard(2));
+        assert!(heard(0).contains("0 networks heard."), "{}", heard(0));
+    }
 }
