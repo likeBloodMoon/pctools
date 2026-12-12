@@ -55,11 +55,7 @@ pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
         if let Some(glyph) = glyph {
             // The page's icon on a soft accent tile.
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
-            ui.painter().rect_filled(
-                rect,
-                CornerRadius::same(ROW_RADIUS),
-                pal.accent.gamma_multiply(if pal.dark { 0.22 } else { 0.12 }),
-            );
+            ui.painter().rect_filled(rect, CornerRadius::same(ROW_RADIUS), pal.accent_wash());
             ui.painter()
                 .text(rect.center(), Align2::CENTER_CENTER, glyph, theme::icon_fill(24.0), pal.accent_text);
             ui.add_space(10.0);
@@ -100,10 +96,15 @@ pub fn hero_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R) 
         .inner_margin(egui::Margin::symmetric(24, 22))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            add(ui)
+            // Captions on the glow are drawn in text2: text3 is too faint
+            // on a tint.
+            ui.ctx().data_mut(|d| d.insert_temp(on_tint_slot(), true));
+            let r = add(ui);
+            ui.ctx().data_mut(|d| d.remove::<bool>(on_tint_slot()));
+            r
         });
     let rect = inner.response.rect;
-    let wash = tint.gamma_multiply(if pal.dark { 0.22 } else { 0.16 });
+    let wash = pal.hero_wash(tint);
     let full = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     let r = CornerRadius::same(HERO_RADIUS);
     let shadow = shadow().as_shape(rect, r);
@@ -119,6 +120,10 @@ pub fn hero_card<R>(ui: &mut Ui, tint: Color32, add: impl FnOnce(&mut Ui) -> R) 
         ]),
     );
     inner.inner
+}
+
+fn on_tint_slot() -> egui::Id {
+    egui::Id::unique("pctools-on-tint")
 }
 
 /// A soft white glow centred near the left edge, made once: the hero
@@ -296,9 +301,10 @@ pub fn choice_card(ui: &mut Ui, glyph: &str, title: &str, description: &str, cho
         });
         content.response.rect.height() + margin.sum().y
     };
-    let response = prepared.allocate_space(ui).interact(Sense::click());
+    let area = prepared.allocate_space(ui);
+    let response = click_over(ui, &area);
     let base = if chosen {
-        pal.card.lerp_to_gamma(pal.accent, if pal.dark { 0.20 } else { 0.11 })
+        theme::over(pal.accent_wash(), pal.card)
     } else {
         pal.card
     };
@@ -495,7 +501,7 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, mark: Nav
     let hover = motion::toggle(ui.ctx(), response.id.with("hover"), response.hovered() || selected, motion::FAST);
     let strong = motion::toggle(ui.ctx(), response.id.with("selected"), selected, motion::NORMAL);
     // The selected item takes a faint wash of the accent.
-    let chosen = pal.accent.gamma_multiply(if pal.dark { 0.20 } else { 0.11 });
+    let chosen = pal.accent_wash();
     let fill = pal.subtle.gamma_multiply(hover).lerp_to_gamma(chosen, strong);
     painter.rect_filled(
         rect,
@@ -608,6 +614,70 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
             egui::StrokeKind::Outside,
         );
     }
+}
+
+/// What [`note_input`] keeps from frame to frame.
+#[derive(Clone, Copy, Default)]
+struct FocusWatch {
+    /// A key was pressed more recently than a pointer button.
+    keyboard: bool,
+    focused: Option<egui::Id>,
+    /// The control the keyboard moved focus to, and the frame it did.
+    reveal: Option<(egui::Id, u64)>,
+}
+
+fn focus_watch() -> egui::Id {
+    egui::Id::unique("pctools-focus-watch")
+}
+
+/// Notes where keyboard focus moved, for [`reveal_focus`]. Call once a
+/// frame, before anything is drawn.
+pub fn note_input(ctx: &egui::Context) {
+    let (key, pointer) = ctx.input(|i| {
+        (
+            i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })),
+            i.pointer.any_pressed(),
+        )
+    });
+    let focused = ctx.memory(|m| m.focused());
+    let frame = ctx.cumulative_frame_nr();
+    ctx.data_mut(|d| {
+        let w = d.get_temp_mut_or_default::<FocusWatch>(focus_watch());
+        if key || pointer {
+            w.keyboard = key && !pointer;
+        }
+        if focused != w.focused {
+            w.focused = focused;
+            // Only focus the keyboard moved: a click never makes the page jump.
+            w.reveal = focused.filter(|_| w.keyboard).map(|id| (id, frame));
+        }
+    });
+}
+
+/// Scrolls the control the keyboard just moved focus to into view, with a
+/// little room around it, if it is in this scroll area. Call at the end of
+/// a scroll area's contents.
+pub fn reveal_focus(ui: &Ui) {
+    let Some((id, at)) = ui.ctx().data(|d| d.get_temp::<FocusWatch>(focus_watch())).and_then(|w| w.reveal) else {
+        return;
+    };
+    // Asked again on the next frame too: a frame redrawn before it is
+    // shown drops the first request.
+    if ui.ctx().cumulative_frame_nr() > at + 1 {
+        return;
+    }
+    if let Some(r) = ui.ctx().read_response(id)
+        && ui.min_rect().intersects(r.rect)
+    {
+        ui.scroll_to_rect(r.rect.expand(24.0), None);
+    }
+}
+
+/// A click target over a frame or row that was just drawn. Its own id was
+/// registered as not focusable, which drops keyboard focus every frame,
+/// so the target takes an id of its own.
+pub fn click_over(ui: &Ui, frame: &Response) -> Response {
+    ui.interact(frame.rect, frame.id.with("click"), Sense::click())
 }
 
 /// A slot of fixed width in a row, so what sits beside it lines up from
@@ -730,8 +800,8 @@ pub fn stat_tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &st
             );
             ui.add(egui::Label::new(RichText::new(detail).small().color(pal.text3)).truncate());
         })
-        .response
-        .interact(Sense::click());
+        .response;
+    let response = click_over(ui, &response);
     remember_hover(ui, id, &response);
     focus_ring(ui, &response, response.rect);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -945,7 +1015,8 @@ pub fn timeline(ui: &mut Ui, events: &[Event]) {
 }
 
 pub fn caption(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).small().color(p().text3));
+    let on_tint = ui.ctx().data(|d| d.get_temp::<bool>(on_tint_slot())).unwrap_or(false);
+    ui.label(RichText::new(text).small().color(if on_tint { p().text2 } else { p().text3 }));
 }
 
 pub fn secondary(ui: &mut Ui, text: &str) {

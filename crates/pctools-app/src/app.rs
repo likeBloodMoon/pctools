@@ -120,6 +120,8 @@ pub struct PcToolsApp {
     pub page: Page,
     /// The page the entrance animation last played for.
     entered: Option<Page>,
+    /// The page last scrolled into view in the sidebar's list.
+    nav_revealed: Option<Page>,
     /// The window's size when not maximized, and whether it is, kept for
     /// the next run.
     window: ([f32; 2], bool),
@@ -160,6 +162,11 @@ impl PcToolsApp {
         // line of the Windows setting (100 px at the default of 3).
         let lines = pctools_win::appearance::wheel_scroll_lines() as f32;
         ctx.options_mut(|o| o.input_options.line_scroll_speed = lines * 33.0);
+        // Rows and the sidebar measure what they hold and lay out again
+        // when it changed. A new page or window size can need that twice
+        // (the sidebar, then the page's rows); a third pass lets the frame
+        // settle before it is shown. A settled frame takes one pass.
+        ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN.saturating_add(2));
         let logger = Arc::new(if crate::demo::enabled() {
             Logger::new().with_journal(Some(crate::demo::journal()))
         } else {
@@ -181,6 +188,7 @@ impl PcToolsApp {
         let mut app = Self {
             page: options.page,
             entered: None,
+            nav_revealed: None,
             window: (crate::settings::Settings::load().size, false),
             theme: options.theme,
             is_admin,
@@ -379,6 +387,7 @@ impl PcToolsApp {
                 egui::Frame::new()
                     .inner_margin(egui::Margin::symmetric(4, 4))
                     .show(ui, |ui| self.nav_list(ui));
+                ui::reveal_focus(ui);
             });
         // A soft fade where pages are scrolled out of sight, so a short
         // window still shows there are more.
@@ -408,6 +417,11 @@ impl PcToolsApp {
             ui.data_mut(|d| d.insert_temp(foot_slot, used));
             ui.ctx().request_discard("sidebar foot");
         }
+        // A frame redrawn before it is shown loses its scrolling: reveal
+        // the page again in the redraw, which has the list's real height.
+        if ui.ctx().will_discard() {
+            self.nav_revealed = None;
+        }
     }
 
     fn nav_list(&mut self, ui: &mut egui::Ui) {
@@ -428,9 +442,11 @@ impl PcToolsApp {
             };
             if self.page == page {
                 selected = Some(r.rect);
-                // A page opened from the keyboard shows in a scrolled list.
-                if self.entered != Some(page) {
-                    r.scroll_to_me(None);
+                // A page opened from the keyboard or at launch shows in a
+                // scrolled list, clear of the fade at its edges.
+                if self.nav_revealed != Some(page) {
+                    ui.scroll_to_rect(r.rect.expand(24.0), None);
+                    self.nav_revealed = Some(page);
                 }
             }
             if r.clicked() {
@@ -593,6 +609,7 @@ impl PcToolsApp {
 
     /// One frame of the whole window.
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        ui::note_input(ui.ctx());
         self.shortcuts(ui.ctx());
         crate::work::set(ui.ctx(), self.system_change());
         ui.ctx().input(|i| {
@@ -745,6 +762,7 @@ impl PcToolsApp {
                                 ui.add_space(32.0);
                             });
                         });
+                        ui::reveal_focus(ui);
                     });
             });
         ui::help_window(ui.ctx());

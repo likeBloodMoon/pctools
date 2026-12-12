@@ -50,9 +50,8 @@ pub fn show(ui: &mut Ui, id_salt: &str, steps: &Steps) {
             ui.label(RichText::new(if open { "Hide details" } else { "Show details" }).color(pal.text));
             ui.label(RichText::new(summary).small().color(pal.text3));
         })
-        .response
-        .interact(Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        .response;
+    let header = crate::ui::click_over(ui, &header).on_hover_cursor(egui::CursorIcon::PointingHand);
     crate::ui::focus_ring(ui, &header, header.rect);
     if header.clicked() {
         open = !open;

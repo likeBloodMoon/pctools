@@ -245,11 +245,7 @@ impl Search {
                 let e = &self.entries[*i];
                 let selected = row == self.selected;
                 let r = egui::Frame::new()
-                    .fill(if selected {
-                        pal.accent.gamma_multiply(if pal.dark { 0.22 } else { 0.12 })
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    })
+                    .fill(if selected { pal.accent_wash() } else { egui::Color32::TRANSPARENT })
                     .corner_radius(theme::CONTROL_RADIUS)
                     .inner_margin(egui::Margin::symmetric(10, 7))
                     .show(ui, |ui| {
@@ -262,7 +258,7 @@ impl Search {
                             );
                             ui.label(RichText::new(&e.title).color(pal.text));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(&e.kind).small().color(pal.text3));
+                                ui.label(RichText::new(&e.kind).small().color(if selected { pal.text2 } else { pal.text3 }));
                             });
                         });
                     })

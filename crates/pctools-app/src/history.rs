@@ -206,6 +206,11 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
 fn count_line(changes: usize, undone: usize, undoable: usize, show_undone: bool) -> String {
     let count = |n: usize| pctools_core::format::count(n as u64, "change");
     match (undone, show_undone) {
+        (n, false) if n == changes => format!(
+            "{} undone, hidden · tick Show undone to see {}",
+            count(n),
+            if n == 1 { "it" } else { "them" }
+        ),
         (0, _) => format!("{} · {undoable} can be undone", count(changes)),
         (_, true) => format!("{} · {undoable} can be undone · {undone} undone", count(changes)),
         (_, false) => format!(
@@ -224,6 +229,11 @@ mod tests {
         assert_eq!(count_line(8, 2, 4, false), "6 changes shown · 4 can be undone · 2 undone, hidden");
         assert_eq!(count_line(8, 2, 4, true), "8 changes · 4 can be undone · 2 undone");
         assert_eq!(count_line(3, 0, 1, false), "3 changes · 1 can be undone");
-        assert_eq!(count_line(1, 1, 0, false), "0 changes shown · 0 can be undone · 1 undone, hidden");
+        assert_eq!(count_line(1, 1, 0, false), "1 change undone, hidden · tick Show undone to see it");
+        assert_eq!(
+            count_line(3, 3, 0, false),
+            "3 changes undone, hidden · tick Show undone to see them"
+        );
+        assert_eq!(count_line(3, 3, 0, true), "3 changes · 0 can be undone · 3 undone");
     }
 }

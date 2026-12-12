@@ -75,6 +75,18 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> Color32 {
 
 impl Palette {
     pub fn new(dark: bool, accent: [u8; 3]) -> Self {
+        let mut pal = Self::unchecked(dark, accent);
+        // The accent is the user's own colour, any colour at all: text in
+        // it and on it moves towards white or black until it reads.
+        let (lighter, darker) = (Color32::WHITE, Color32::BLACK);
+        let away = if dark { lighter } else { darker };
+        pal.accent_text = readable(pal.accent_text, away, |c| pal.accent_text_surfaces(c));
+        pal.accent_fill = readable(pal.accent_fill, if dark { lighter } else { darker }, |_| vec![pal.on_accent]);
+        pal
+    }
+
+    /// The palette before the accent is made readable.
+    fn unchecked(dark: bool, accent: [u8; 3]) -> Self {
         let rgb = Color32::from_rgb;
         if dark {
             Self {
@@ -137,10 +149,93 @@ impl Palette {
         color.gamma_multiply(if self.dark { 0.18 } else { 0.12 })
     }
 
-    /// The tinted fill of an InfoBar in `color`.
+    /// The tinted fill of an InfoBar in `color`. A near-black or near-white
+    /// accent tints it less, so its secondary text still reads.
     pub fn bar_fill(&self, color: Color32) -> Color32 {
-        color.gamma_multiply(if self.dark { 0.12 } else { 0.10 })
+        let full = if self.dark { 0.12 } else { 0.10 };
+        (0..=10)
+            .map(|step| color.gamma_multiply(full * (1.0 - step as f32 / 10.0)))
+            .find(|fill| {
+                [self.base, self.card, self.recessed()]
+                    .iter()
+                    .all(|s| contrast(self.text2, over(*fill, *s)) >= AA)
+            })
+            .unwrap_or(Color32::TRANSPARENT)
     }
+
+    /// The faint wash of the accent on a chosen item: the selected page,
+    /// the picked card, the highlighted search result.
+    pub fn accent_wash(&self) -> Color32 {
+        self.accent.gamma_multiply(if self.dark { 0.18 } else { 0.11 })
+    }
+
+    /// The glow of `tint` at the brightest point of a page's main card.
+    pub fn hero_wash(&self, tint: Color32) -> Color32 {
+        tint.gamma_multiply(if self.dark { 0.18 } else { 0.12 })
+    }
+
+    /// The surfaces without a tint that text is drawn on.
+    fn plain_surfaces(&self) -> Vec<Color32> {
+        vec![
+            self.base,
+            self.card,
+            self.card.lerp_to_gamma(self.control_hover, 0.5),
+            self.recessed(),
+            over(self.subtle, self.card),
+        ]
+    }
+
+    /// Everything accent text is drawn on, when it is `c`: the plain
+    /// surfaces, the accent's washes, and its own badge tint.
+    fn accent_text_surfaces(&self, c: Color32) -> Vec<Color32> {
+        let mut on = self.plain_surfaces();
+        on.extend([
+            over(self.accent_wash(), self.base),
+            over(self.accent_wash(), self.card),
+            over(self.hero_wash(self.accent), self.card),
+            over(self.hero_wash(self.good), self.card),
+            over(self.hero_wash(self.caution), self.card),
+            over(self.hero_wash(self.bad), self.card),
+        ]);
+        for surface in [self.card, self.recessed(), self.card.lerp_to_gamma(self.control_hover, 0.5)] {
+            on.push(over(self.tag_fill(c), surface));
+        }
+        on
+    }
+}
+
+/// WCAG 2 relative luminance of an sRGB colour.
+fn luminance(c: Color32) -> f64 {
+    let channel = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+}
+
+/// The WCAG 2 contrast ratio of two colours, 1 to 21.
+pub fn contrast(a: Color32, b: Color32) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// A premultiplied colour painted over an opaque one, as egui blends.
+pub fn over(top: Color32, under: Color32) -> Color32 {
+    let keep = 1.0 - f32::from(top.a()) / 255.0;
+    let mix = |t: u8, u: u8| (f32::from(t) + f32::from(u) * keep).round().min(255.0) as u8;
+    Color32::from_rgb(mix(top.r(), under.r()), mix(top.g(), under.g()), mix(top.b(), under.b()))
+}
+
+/// Small text needs 4.5:1 (WCAG AA).
+const AA: f64 = 4.5;
+
+/// `color`, moved towards `away` (white or black) only as far as it takes
+/// to reach AA contrast with every surface `on` gives for it.
+fn readable(color: Color32, away: Color32, on: impl Fn(Color32) -> Vec<Color32>) -> Color32 {
+    (0..=50)
+        .map(|step| color.lerp_to_gamma(away, step as f32 / 50.0))
+        .find(|c| on(*c).iter().all(|s| contrast(*c, *s) >= AA))
+        .unwrap_or(away)
 }
 
 static PALETTE: RwLock<Option<Palette>> = RwLock::new(None);
@@ -377,25 +472,97 @@ mod tests {
         assert!(lum(l.accent_text) < lum(l.accent));
     }
 
-    /// WCAG 2 relative luminance of an sRGB colour.
-    fn luminance(c: Color32) -> f64 {
-        let channel = |v: u8| {
-            let v = f64::from(v) / 255.0;
-            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-        };
-        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    /// Every pair of text colour and the surface it is drawn on, named.
+    fn pairs(pal: &Palette) -> Vec<(String, Color32, Color32)> {
+        let hovered_row = pal.card.lerp_to_gamma(pal.control_hover, 0.5);
+        let surfaces = [
+            ("base", pal.base),
+            ("card", pal.card),
+            ("hovered row", hovered_row),
+            ("row details", pal.recessed()),
+            ("table stripe", over(pal.subtle, pal.card)),
+            ("chosen item", over(pal.accent_wash(), pal.base)),
+            ("chosen card", over(pal.accent_wash(), pal.card)),
+        ];
+        let texts = [
+            ("text", pal.text),
+            ("text2", pal.text2),
+            ("text3", pal.text3),
+            ("accent_text", pal.accent_text),
+            ("good", pal.good),
+            ("caution", pal.caution),
+            ("bad", pal.bad),
+        ];
+        let mut pairs = Vec::new();
+        for (t, color) in texts {
+            for (s, surface) in surfaces {
+                // A chosen page in the navigation shows its name and icon;
+                // a chosen card adds a line in text2.
+                let drawn = match s {
+                    "chosen item" => matches!(t, "text" | "accent_text"),
+                    "chosen card" => matches!(t, "text" | "text2" | "accent_text"),
+                    _ => true,
+                };
+                if !drawn {
+                    continue;
+                }
+                pairs.push((format!("{t} on {s}"), color, surface));
+            }
+        }
+        // Badges, count pills and InfoBars, each on its own tint. A grey
+        // badge writes in text2 (see ui::badge).
+        for (t, color) in [
+            ("accent_text", pal.accent_text),
+            ("good", pal.good),
+            ("caution", pal.caution),
+            ("bad", pal.bad),
+            ("text3", pal.text3),
+        ] {
+            let ink = if color == pal.text3 { pal.text2 } else { color };
+            for (s, surface) in [("card", pal.card), ("hovered row", hovered_row), ("row details", pal.recessed())] {
+                pairs.push((format!("{t} badge on {s}"), ink, over(pal.tag_fill(color), surface)));
+            }
+            for (s, surface) in [("base", pal.base), ("card", pal.card), ("row details", pal.recessed())] {
+                let bar = over(pal.bar_fill(color), surface);
+                pairs.push((format!("text on a {t} InfoBar on {s}"), pal.text, bar));
+                pairs.push((format!("text2 on a {t} InfoBar on {s}"), pal.text2, bar));
+            }
+        }
+        // A page's main card, at the brightest point of its glow. Small
+        // text there is never text3 (see ui::caption); a card lit by the
+        // accent holds plain text and the accent, one lit by a status the
+        // status colours too (the Dashboard's score, Windows Update).
+        for (tint_name, tint) in [
+            ("accent", pal.accent),
+            ("good", pal.good),
+            ("caution", pal.caution),
+            ("bad", pal.bad),
+        ] {
+            let hero = over(pal.hero_wash(tint), pal.card);
+            for (t, color) in texts.iter().filter(|(t, _)| *t != "text3") {
+                if tint_name == "accent" && !matches!(*t, "text" | "text2" | "accent_text") {
+                    continue;
+                }
+                pairs.push((format!("{t} on a {tint_name} main card"), *color, hero));
+            }
+        }
+        // Primary buttons.
+        pairs.push(("on_accent on a primary button".into(), pal.on_accent, pal.accent_fill));
+        pairs
     }
 
-    fn contrast(a: Color32, b: Color32) -> f64 {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
-    /// A premultiplied colour painted over an opaque one, as egui blends.
-    fn over(top: Color32, under: Color32) -> Color32 {
-        let keep = 1.0 - f32::from(top.a()) / 255.0;
-        let mix = |t: u8, u: u8| (f32::from(t) + f32::from(u) * keep).round() as u8;
-        Color32::from_rgb(mix(top.r(), under.r()), mix(top.g(), under.g()), mix(top.b(), under.b()))
+    fn assert_readable(pal: &Palette, accent: [u8; 3]) {
+        for (name, ink, surface) in pairs(pal) {
+            let ratio = contrast(ink, surface);
+            assert!(
+                ratio >= AA,
+                "{} theme, accent #{:02X}{:02X}{:02X}: {name} is {ratio:.2}:1",
+                if pal.dark { "dark" } else { "light" },
+                accent[0],
+                accent[1],
+                accent[2]
+            );
+        }
     }
 
     #[test]
@@ -403,59 +570,67 @@ mod tests {
         // Most text in the app is 12 to 14 px, so everything is held to the
         // 4.5:1 that small text needs.
         for dark in [true, false] {
-            let pal = Palette::new(dark, DEFAULT_ACCENT);
-            let hovered_row = pal.card.lerp_to_gamma(pal.control_hover, 0.5);
-            let striped = over(pal.subtle, pal.card);
-            let surfaces = [
-                ("base", pal.base),
-                ("card", pal.card),
-                ("hovered row", hovered_row),
-                ("row details", pal.recessed()),
-                ("table stripe", striped),
-            ];
-            let texts = [
-                ("text", pal.text),
-                ("text2", pal.text2),
-                ("text3", pal.text3),
-                ("accent_text", pal.accent_text),
-                ("good", pal.good),
-                ("caution", pal.caution),
-                ("bad", pal.bad),
-            ];
-            let mut checks = Vec::new();
-            for (t, color) in texts {
-                for (s, surface) in surfaces {
-                    checks.push((format!("{t} on {s}"), color, surface));
-                }
-            }
-            // Badges, count pills and InfoBars, each on its own tint. A grey
-            // badge writes in text2 (see ui::badge).
-            for (t, color) in [
-                ("accent_text", pal.accent_text),
-                ("good", pal.good),
-                ("caution", pal.caution),
-                ("bad", pal.bad),
-                ("text3", pal.text3),
-            ] {
-                let ink = if color == pal.text3 { pal.text2 } else { color };
-                for (s, surface) in [("card", pal.card), ("hovered row", hovered_row), ("row details", pal.recessed())] {
-                    checks.push((format!("{t} badge on {s}"), ink, over(pal.tag_fill(color), surface)));
-                }
-                for (s, surface) in [("base", pal.base), ("card", pal.card), ("row details", pal.recessed())] {
-                    let bar = over(pal.bar_fill(color), surface);
-                    checks.push((format!("text on a {t} InfoBar on {s}"), pal.text, bar));
-                    checks.push((format!("text2 on a {t} InfoBar on {s}"), pal.text2, bar));
-                }
-            }
-            for (name, ink, surface) in checks {
-                let ratio = contrast(ink, surface);
-                assert!(
-                    ratio >= 4.5,
-                    "{} theme: {name} is {ratio:.2}:1",
-                    if dark { "dark" } else { "light" }
-                );
+            assert_readable(&Palette::new(dark, DEFAULT_ACCENT), DEFAULT_ACCENT);
+        }
+    }
+
+    /// Windows' 48 accent colours (Settings › Personalisation › Colours).
+    const WINDOWS_ACCENTS: [u32; 48] = [
+        0xFFB900, 0xFF8C00, 0xF7630C, 0xCA5010, 0xDA3B01, 0xEF6950, 0xD13438, 0xFF4343, 0xE74856, 0xE81123, 0xEA005E, 0xC30052, 0xE3008C,
+        0xBF0077, 0xC239B3, 0x9A0089, 0x0078D7, 0x0063B1, 0x8E8CD8, 0x6B69D6, 0x8764B8, 0x744DA9, 0xB146C2, 0x881798, 0x0099BC, 0x2D7D9A,
+        0x00B7C3, 0x038387, 0x00B294, 0x018574, 0x00CC6A, 0x10893E, 0x7A7574, 0x5D5A58, 0x68768A, 0x515C6B, 0x567C73, 0x486860, 0x498205,
+        0x107C10, 0x767676, 0x4C4A48, 0x69797E, 0x4A5459, 0x647C64, 0x525E54, 0x847545, 0x7E735F,
+    ];
+
+    #[test]
+    fn any_accent_colour_reads() {
+        let mut accents: Vec<[u8; 3]> = WINDOWS_ACCENTS
+            .iter()
+            .map(|c| [(c >> 16) as u8, (c >> 8) as u8, *c as u8])
+            .collect();
+        // And a custom colour of any hue, from near black to near white.
+        for hue in (0..360).step_by(15) {
+            for level in [0.0f32, 0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9, 1.0] {
+                let h = hue as f32 / 60.0;
+                let x = 1.0 - (h % 2.0 - 1.0).abs();
+                let (r, g, b) = match h as u32 {
+                    0 => (1.0, x, 0.0),
+                    1 => (x, 1.0, 0.0),
+                    2 => (0.0, 1.0, x),
+                    3 => (0.0, x, 1.0),
+                    4 => (x, 0.0, 1.0),
+                    _ => (1.0, 0.0, x),
+                };
+                // Full colour at 0.5, towards black below and white above.
+                let shade = |v: f32| {
+                    let v = if level < 0.5 {
+                        v * level * 2.0
+                    } else {
+                        v + (1.0 - v) * (level - 0.5) * 2.0
+                    };
+                    (v * 255.0).round() as u8
+                };
+                accents.push([shade(r), shade(g), shade(b)]);
             }
         }
+        for accent in accents {
+            for dark in [true, false] {
+                assert_readable(&Palette::new(dark, accent), accent);
+            }
+        }
+    }
+
+    #[test]
+    fn a_readable_accent_is_left_as_it_is() {
+        // Windows' default blue already reads: it keeps the usual mix.
+        let d = Palette::new(true, DEFAULT_ACCENT);
+        let l = Palette::new(false, DEFAULT_ACCENT);
+        assert_eq!(d.accent_text, mix(DEFAULT_ACCENT, [255, 255, 255], 0.55));
+        assert_eq!(l.accent_text, mix(DEFAULT_ACCENT, [0, 0, 0], 0.25));
+        // Gold on a light card needs darkening, a lot.
+        let gold = Palette::new(false, [0xFF, 0xB9, 0x00]);
+        assert!(contrast(gold.accent_text, gold.card) >= AA);
+        assert!(contrast(mix([0xFF, 0xB9, 0x00], [0, 0, 0], 0.25), gold.card) < 3.0);
     }
 
     #[test]
