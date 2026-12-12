@@ -69,6 +69,14 @@ pub fn open_folder(path: &std::path::Path) {
     let _ = path;
 }
 
+/// Opens Power Options in Control Panel, by its canonical name.
+pub fn open_power_options() {
+    #[cfg(windows)]
+    let _ = std::process::Command::new(pctools_win::process::windows_tool("control.exe"))
+        .args(["/name", "Microsoft.PowerOptions"])
+        .spawn();
+}
+
 /// Opens a Windows Settings page, e.g. "ms-settings:privacy-location".
 pub fn open_settings(uri: &str) {
     #[cfg(windows)]

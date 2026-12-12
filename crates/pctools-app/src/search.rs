@@ -20,6 +20,7 @@ pub enum Target {
     BuiltinApps,
     Latency,
     Duplicates,
+    Guide(pctools_core::guide::Problem),
     Tweak(&'static str),
     Help(&'static str),
 }
@@ -96,6 +97,31 @@ fn entries() -> Vec<Entry> {
         icon::TRASH,
         Target::BuiltinApps,
     ));
+    for (problem, words, glyph) in [
+        (
+            pctools_core::guide::Problem::Stutter,
+            "stutter lag fps frames choppy game video",
+            icon::GAME_CONTROLLER,
+        ),
+        (
+            pctools_core::guide::Problem::Sound,
+            "sound audio crackle crackling pops clicks dropouts cuts out speakers headphones",
+            icon::SPEAKER_HIGH,
+        ),
+        (
+            pctools_core::guide::Problem::WifiDrops,
+            "wifi wi-fi wireless disconnect disconnects drops dropping connection",
+            icon::WIFI_SLASH,
+        ),
+    ] {
+        out.push(Entry {
+            title: problem.title().into(),
+            kind: "Guided check".into(),
+            words: words.into(),
+            glyph,
+            target: Target::Guide(problem),
+        });
+    }
     out.push(tab(
         "Stutter",
         "crackle latency dpc drivers audio sound lag throttling slow processor speed diagnose",
@@ -140,6 +166,10 @@ fn rank(e: &Entry, query: &str) -> Option<u8> {
     }
     if !q.split_whitespace().all(|w| all.contains(w)) {
         return None;
+    }
+    // A guided check answers its symptom words, ahead of any page about them.
+    if matches!(e.target, Target::Guide(_)) {
+        return Some(0);
     }
     let base = if title.starts_with(&q) {
         0
@@ -334,8 +364,20 @@ mod tests {
         );
         assert!(find("zzzz").is_empty());
         // The words of a tab open that tab, not its page.
-        assert_eq!(find("crackle")[0], "Stutter");
-        assert_eq!(find("stutter")[0], "Stutter");
         assert_eq!(find("dpc")[0], "Stutter");
+        // Each guided check comes first for the words of its problem,
+        // ahead of help pages and of the page or tab about them.
+        for (word, guide) in [
+            ("stutter", "Games or video stutter"),
+            ("lag", "Games or video stutter"),
+            ("crackle", "Sound crackles or cuts out"),
+            ("sound", "Sound crackles or cuts out"),
+            ("wifi", "Wi-Fi keeps dropping"),
+            ("disconnect", "Wi-Fi keeps dropping"),
+            ("drops", "Wi-Fi keeps dropping"),
+        ] {
+            assert_eq!(find(word)[0], guide, "{word}: {:?}", find(word));
+        }
+        assert_eq!(find("diagnose")[0], "Diagnose");
     }
 }

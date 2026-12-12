@@ -339,11 +339,7 @@ fn render() {
             a.duplicates.reveal = Some(std::time::Instant::now());
         }),
     ];
-    for (name, setup) in tabs {
-        if !only.is_empty() && !only.split(',').any(|p| p.eq_ignore_ascii_case(name)) {
-            continue;
-        }
-        setup(&mut app);
+    let mut picture = |app: &mut PcToolsApp, name: &str| {
         let mut last = None;
         for _ in 0..240 {
             time += 1.0 / 60.0;
@@ -367,6 +363,57 @@ fn render() {
             }
         }
         canvas.save(&dir.join(format!("{name}.ppm")));
+    };
+    for (name, setup) in tabs {
+        if !only.is_empty() && !only.split(',').any(|p| p.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        setup(&mut app);
+        picture(&mut app, name);
+    }
+
+    // Every state of the three newer guided checks on Start here.
+    use crate::diagnose::GuideShot;
+    use pctools_core::guide::Problem;
+    let measuring = [
+        GuideShot::NotChosen,
+        GuideShot::NotMeasured,
+        GuideShot::Measuring,
+        GuideShot::Findings,
+        GuideShot::Clean,
+        GuideShot::Error,
+    ];
+    let wifi = [
+        GuideShot::Findings,
+        GuideShot::Clean,
+        GuideShot::NoWifi,
+        GuideShot::NoLocation,
+        GuideShot::LogOff,
+        GuideShot::Error,
+    ];
+    for (problem, shots) in [
+        (Problem::Stutter, &measuring[..]),
+        (Problem::Sound, &measuring[1..]),
+        (Problem::WifiDrops, &wifi[..]),
+    ] {
+        for &shot in shots {
+            let slug = match problem {
+                Problem::Stutter => "stutter",
+                Problem::Sound => "sound",
+                _ => "wifi",
+            };
+            let name = format!("guide-{slug}-{}", shot.slug());
+            if !only.is_empty()
+                && !only
+                    .split(',')
+                    .any(|p| p.eq_ignore_ascii_case(&name) || p.eq_ignore_ascii_case("guides"))
+            {
+                continue;
+            }
+            app.page = Page::Diagnose;
+            app.diagnose.show_guide_shot(problem, shot);
+            picture(&mut app, &name);
+        }
     }
 
     // Ctrl+K over the dashboard, with a word typed.

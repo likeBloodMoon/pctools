@@ -247,6 +247,34 @@ pub const TOPICS: &[Topic] = &[
         "From the maker and model the virtual machine's firmware reports (Win32_ComputerSystem).",
         "Measure on the PC itself to judge its hardware and drivers.",
     ),
+    t(
+        "drivers/old",
+        "An old driver",
+        "Drivers get fixes long after a device is sold, and the newest version usually works best with current Windows. An old driver isn't proof of a problem, but it is the first thing to rule out.",
+        "From the date on the driver Windows uses for the device (Win32_PnPSignedDriver). Only drivers from outside Windows count, and only once they are 5 years old.",
+        "Get the current driver from the device's maker, or for a laptop from the PC's maker, and install it. Software, Drivers lists them all with their dates and can back them up first.",
+    ),
+    t(
+        "guide/stutter",
+        "Checking why games or video stutter",
+        "Stutter usually means something holds the processor up for a moment, most often a driver, or slows it down: heat, the power plan, the battery. Memory that runs out, a nearly full or failing disk and old graphics drivers can add to it.",
+        "From the 15-second stutter measurement on Diagnose, Stutter, when one was made, and from what PC Tools already read: memory, free space and disk health, startup apps and the graphics driver.",
+        "Measure while the game or video stutters, then start with the findings marked likely. PC Tools can't see inside the game itself, its settings or its servers.",
+    ),
+    t(
+        "guide/sound",
+        "Checking why sound crackles or cuts out",
+        "Windows plays sound in short blocks, and a program held up longer than a block misses it: the sound clicks or drops out. Drivers holding the processor up are the usual cause; a sound device with a problem or an old sound driver can be too.",
+        "From the 15-second stutter measurement on Diagnose, Stutter, judged against the sound block sizes, and from the sound devices (Device Manager's sound, video and game controllers) and their drivers.",
+        "Measure while the sound crackles, then start with the findings marked likely. PC Tools can't see the speakers or headphones, their cable or Bluetooth link, or the program playing the sound.",
+    ),
+    t(
+        "guide/wifi-drops",
+        "Checking why Wi-Fi drops",
+        "Wi-Fi drops when the signal is too weak, when the channel is crowded, when power saving and the router don't agree, or when the adapter or its driver misbehaves. The router can drop it too, which PC Tools can't see.",
+        "From Windows' Wi-Fi log (the last 7 days), the connection right now, the networks heard around you, the power plan's Wi-Fi setting, and the adapter's driver and state.",
+        "Start with the findings marked likely. If nothing stands out, note when the drops happen (one room, on battery, after sleep) and check the router: restart it, update its firmware, and look at its own log.",
+    ),
     // Updates
     t(
         "updates/failed",
@@ -347,6 +375,27 @@ pub const TOPICS: &[Topic] = &[
         "Networks on the same or overlapping channels take turns, so a busy channel slows everyone on it.",
         "From the networks heard around you, weighted by signal strength and, on 2.4 GHz, by how much their channels overlap.",
         "Change the channel in the router's wireless settings to the quieter one suggested, or let the router pick automatically.",
+    ),
+    t(
+        "network/wifi-signal",
+        "A weak Wi-Fi signal",
+        "The further the PC is from the router, and the more walls and floors in between, the weaker the signal. Below about -67 dBm calls and video start to suffer; below about -75 dBm the connection slows down a lot and can drop.",
+        "From the Wi-Fi connection at the moment of the check, as Windows reports it (the WLAN API's signal strength). It changes as the PC or people move.",
+        "Move closer to the router or remove what is in between, raise the router off the floor, or add a mesh point or repeater where the signal is weak.",
+    ),
+    t(
+        "network/wifi-power",
+        "Wi-Fi saves power",
+        "The power plan has a \"Power Saving Mode\" for wireless adapters. When it saves power, the adapter sleeps briefly between transmissions. Microsoft notes that with routers that don't support this, the connection can drop or slow down. Windows' usual setting saves power on battery only.",
+        "From the active power plan's Wireless Adapter Settings, Power Saving Mode, for plugged in and on battery (the same value powercfg shows).",
+        "Open Power Options, Change plan settings, Change advanced power settings, Wireless Adapter Settings, Power Saving Mode, and set it to Maximum Performance for the power source the drops happen on.",
+    ),
+    t(
+        "network/wifi-disconnects",
+        "How often Wi-Fi disconnected",
+        "Windows writes down each time the PC leaves a Wi-Fi network. Many in a short time confirm that the connection drops; the reason code shows whether they keep having the same reason.",
+        "From WLAN AutoConfig event 8003 in the Microsoft-Windows-WLAN-AutoConfig/Operational log, by event number and reason code, never by the message text. Leaving a network when you switch networks or turn Wi-Fi off writes the same event, so they are counted too; disconnects while the PC slept or was in Modern Standby, or within a minute of either end, are set apart, by the times in Power-Troubleshooter event 1 (sleep) and Kernel-Power event 507 (standby). When the log reaches back less than 7 days, the count covers only the days it holds. Microsoft doesn't document the reason codes of this event, so PC Tools shows Windows' own words for them.",
+        "Note when the drops happen: in one room, on battery, after sleep. \"netsh wlan show wlanreport\" in a terminal run as administrator makes Windows' own report with every event.",
     ),
     t(
         "network/dns-typos",
@@ -573,6 +622,10 @@ mod tests {
             crate::guide::Go::Crashes,
             crate::guide::Go::Boot,
             crate::guide::Go::Sleep,
+            crate::guide::Go::Stutter,
+            crate::guide::Go::Network,
+            crate::guide::Go::Drivers,
+            crate::guide::Go::PowerOptions,
         ] {
             assert!(
                 topic(
@@ -581,6 +634,7 @@ mod tests {
                         title: String::new(),
                         detail: String::new(),
                         go: Some(go),
+                        confidence: None,
                         help: ""
                     }
                     .help()

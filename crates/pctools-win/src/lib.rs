@@ -35,6 +35,10 @@ pub use crate::windows::{
     WinRegistry, WindowsNet, WindowsProbe, dns_config, is_elevated, relaunch_as_admin, set_startup_enabled, wifi_status,
 };
 
+/// A network adapter's driver and problem code, from its GUID.
+#[cfg(windows)]
+pub use crate::windows::adapter_device;
+
 #[cfg(not(windows))]
 mod stub;
 #[cfg(not(windows))]
@@ -81,6 +85,17 @@ pub fn autostart_audit() -> Result<pctools_core::autostart::Audit, String> {
     return Ok(windows::signature::audit());
     #[cfg(not(windows))]
     Err("the autostart audit is only on Windows".into())
+}
+
+/// What the Wi-Fi drops guide reads, over the last `days` days.
+pub fn wifi_drops(days: u32) -> Result<pctools_core::guide::WifiReading, String> {
+    #[cfg(windows)]
+    return Ok(windows::wifi_reading(days));
+    #[cfg(not(windows))]
+    {
+        let _ = days;
+        Err("the Wi-Fi check is only on Windows".into())
+    }
 }
 
 /// The latency and throttling check: measures for `secs` seconds, or

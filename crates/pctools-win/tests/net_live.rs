@@ -130,3 +130,41 @@ fn dns_switch_and_restore() {
     assert_eq!(pctools_win::dns_config(&adapter.id).unwrap(), before);
     assert_eq!(action("dns-restore").preview(&ctx).status, Status::Skipped, "backup is cleared");
 }
+
+#[test]
+fn wifi_drops_guide_reads() {
+    let started = Instant::now();
+    let r = pctools_win::wifi_drops(7).expect("reads on Windows");
+    println!("{r:#?}");
+    let steps = pctools_core::guide::wifi_drops(&r);
+    println!("{steps:#?}\nin {:?}", started.elapsed());
+    assert!(!steps.is_empty());
+    // On a PC with Wi-Fi, a count is only given for what the log holds.
+    if r.disconnects.is_some() {
+        assert!(r.log_oldest.is_some() || r.disconnects.as_ref().is_some_and(Vec::is_empty));
+    }
+    // A CI runner has no Wi-Fi adapter: the guide says so, and only that.
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        assert_eq!(r.state(), pctools_core::guide::WifiState::NoAdapter);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].title, "This PC has no Wi-Fi adapter");
+        // Connected by cable, or through Hyper-V's virtual adapter.
+        assert!(r.connected_by.is_some(), "{:?}", r.connected_by);
+    }
+}
+
+/// The way from an adapter's GUID to its device, on the adapter the PC is
+/// connected through: CI runners have no Wi-Fi to try it on.
+#[test]
+fn an_adapter_leads_to_its_driver_and_state() {
+    let adapters = NET.adapters().expect("adapters");
+    let Some(a) = net::primary_adapter(&adapters) else {
+        println!("not connected, nothing to follow");
+        return;
+    };
+    let (driver, problem, notes) = pctools_win::adapter_device(&a.id);
+    println!("{} ({}): {driver:?}, problem {problem:?}, notes {notes:?}", a.description, a.id);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(problem, Some(0));
+    assert!(driver.is_some_and(|d| !d.device.is_empty()));
+}

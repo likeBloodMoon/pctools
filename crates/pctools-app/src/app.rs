@@ -325,7 +325,13 @@ impl PcToolsApp {
                 self.tweaks.show_startup();
                 self.page = Page::Tweaks;
             }
-            Go::Crashes | Go::Boot | Go::Sleep => self.page = Page::Diagnose,
+            Go::Crashes | Go::Boot | Go::Sleep | Go::Stutter => self.page = Page::Diagnose,
+            Go::Network => self.page = Page::Network,
+            Go::Drivers => {
+                self.software.show_drivers();
+                self.page = Page::Software;
+            }
+            Go::PowerOptions => crate::widgets::open_power_options(),
         }
     }
 
@@ -620,6 +626,9 @@ impl PcToolsApp {
             self.window.1 = maximized;
         });
         self.health.poll();
+        // So a measurement that ends while another page is open is dated
+        // when it ended.
+        self.diagnose.poll_measurement();
         if let Some(r) = self.health.done()
             && self.disk_history_for != Some(r.generated)
         {
@@ -807,6 +816,10 @@ impl PcToolsApp {
             Target::Duplicates => {
                 self.duplicates.reveal = Some(std::time::Instant::now());
                 self.page = Page::Storage;
+            }
+            Target::Guide(problem) => {
+                self.diagnose.show_problem(problem);
+                self.page = Page::Diagnose;
             }
             Target::Help(topic) => ui::open_help(ctx, topic),
         }
