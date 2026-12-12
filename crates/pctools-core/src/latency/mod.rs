@@ -423,6 +423,44 @@ pub fn virtual_machine(manufacturer: &str, model: &str) -> Option<&'static str> 
     }
 }
 
+/// Whether programs were held up during this run, from the wake-ups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// Long enough to matter: Caution or Bad, by the longest delay.
+    Yes(Severity),
+    No,
+    NotMeasured,
+}
+
+/// Whether the processor was held below full speed during this run, from
+/// the limit Windows reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slowed {
+    /// Held below 90% of its rated speed, the line for a caution.
+    Yes,
+    /// Held below full speed, but by less than that.
+    Slightly,
+    No,
+    NotMeasured,
+    /// In a virtual machine, whatever the counters said.
+    NotJudged,
+}
+
+/// What this run established, in one place. The verdict, the findings
+/// and the Details are all read from it, so they can't disagree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Assessment {
+    pub held: Held,
+    pub slowed: Slowed,
+    /// The lowest limit, the seconds below full speed, and the seconds
+    /// with a reading; on a real processor only.
+    pub limit: Option<(f64, usize, usize)>,
+    /// The plan's main maximum processor state, when it caps the
+    /// processor; a setting in force, so a cause, not a measurement.
+    pub plan_cap: Option<u32>,
+    pub memory_tight: bool,
+}
+
 /// The note when the timer couldn't be used.
 pub fn timer_failed(reason: &str) -> String {
     format!("How late programs wake couldn't be measured: {reason}.")
@@ -487,17 +525,38 @@ impl LatencyReport {
         Some((lowest, limits.iter().filter(|l| **l < FULL_SPEED).count(), limits.len()))
     }
 
-    /// Whether the speed limit can be judged: it was read, on a real
-    /// processor.
-    fn speed_judged(&self) -> bool {
-        self.virtual_machine.is_none() && self.lowest_limit().is_some()
+    /// Decides what this run established; see [`Assessment`].
+    pub fn assessment(&self) -> Assessment {
+        let vm = self.virtual_machine.is_some();
+        let held = match &self.lateness {
+            None => Held::NotMeasured,
+            Some(l) if l.severity() >= Severity::Caution => Held::Yes(l.severity()),
+            Some(_) => Held::No,
+        };
+        let limit = self.lowest_limit().filter(|_| !vm);
+        let slowed = match limit {
+            _ if vm => Slowed::NotJudged,
+            None => Slowed::NotMeasured,
+            Some((_, 0, _)) => Slowed::No,
+            Some((lowest, _, _)) if lowest < LIMIT_CAUTION => Slowed::Yes,
+            Some(_) => Slowed::Slightly,
+        };
+        Assessment {
+            held,
+            slowed,
+            limit,
+            // A virtual machine's plan doesn't set a real processor's speed.
+            plan_cap: self.power.max_state.filter(|&m| m < 100 && !vm),
+            memory_tight: self
+                .memory
+                .as_ref()
+                .is_some_and(|m| m.commit_fraction().is_some_and(|f| f >= COMMIT_TIGHT)),
+        }
     }
 
-    /// Held below full speed during this measurement, by a limit Windows
-    /// reported. Past events and plan settings are possible causes, not
-    /// measurements, so they don't count.
-    fn slowed(&self) -> bool {
-        self.speed_judged() && self.lowest_limit().is_some_and(|(_, n, _)| n > 0)
+    /// Whether any reading at all came in.
+    fn anything_read(&self) -> bool {
+        self.lateness.is_some() || self.seconds.iter().any(|s| s.processors > 0 || s.page_reads.is_some())
     }
 
     /// Average and highest reads from the disk to bring memory back.
@@ -550,7 +609,7 @@ impl LatencyReport {
             ));
             rows.push((
                 "Speed limit",
-                self.lowest_limit().map_or_else(not, |(lowest, n, read)| {
+                self.assessment().limit.map_or_else(not, |(lowest, n, read)| {
                     if n == 0 {
                         "none".to_string()
                     } else {
@@ -621,55 +680,58 @@ impl LatencyReport {
         rows
     }
 
-    /// The answer in one sentence. Each thing it says was measured in
-    /// this run; possible causes from before it are findings.
+    /// The answer in one sentence, from [`Self::assessment`]: what held
+    /// programs up, then what slowed the processor, then memory. Every
+    /// finding of Caution or worse has its part in it, and nothing else
+    /// in it alarms.
     pub fn verdict(&self) -> String {
-        let secs = self.measured_ms as f64 / 1000.0;
-        let prefix = if self.stopped {
-            format!("Stopped after {secs:.1} s. ")
-        } else {
-            String::new()
-        };
-        if self.lateness.is_none() && self.seconds.is_empty() {
-            return format!("{prefix}Nothing was measured.");
+        let a = self.assessment();
+        let memory = if a.memory_tight { "; memory is nearly used up" } else { "" };
+        if !self.anything_read() {
+            // Settings read after the run still stand.
+            let cap = a
+                .plan_cap
+                .map(|c| format!("; the power plan caps the processor at {c}%"))
+                .unwrap_or_default();
+            return format!("Nothing was measured{cap}{memory}.");
         }
-        let slowed = self.slowed();
-        let measured = self.lateness.is_some();
-        let text = match self.lateness.as_ref().filter(|l| l.severity() >= Severity::Caution) {
-            Some(l) => {
-                let how = if l.severity() == Severity::Bad {
+        let held = match (a.held, &self.lateness) {
+            (Held::Yes(severity), Some(l)) => format!(
+                "Programs were held up for as long as {}, {}",
+                ms(l.max_us),
+                if severity == Severity::Bad {
                     "long enough that sound can crackle"
                 } else {
                     "enough for crackles in music software set to low latency"
-                };
-                let also = if slowed {
-                    "; the processor was also held below full speed"
-                } else {
-                    ""
-                };
-                format!("Programs were held up for as long as {}, {how}{also}.", ms(l.max_us))
-            }
-            None if self.virtual_machine.is_some() => format!(
-                "{}; in a virtual machine the processor's speed can't be judged.",
-                if measured {
-                    "Nothing held programs up while measuring"
-                } else {
-                    "How late programs woke couldn't be measured"
                 }
             ),
-            None => match (measured, slowed, self.speed_judged()) {
-                (true, true, _) => "Nothing held programs up, but the processor was held below full speed.".into(),
-                (true, false, true) => "Nothing held programs up or slowed the processor down while measuring.".into(),
-                (true, false, false) => "Nothing held programs up; whether the processor was slowed down couldn't be read.".into(),
-                (false, true, _) => "The processor was held below full speed; how late programs woke couldn't be measured.".into(),
-                (false, false, true) => "The processor wasn't slowed down; how late programs woke couldn't be measured.".into(),
-                (false, false, false) => "Nothing was measured.".into(),
-            },
+            (Held::No, _) => "The test program woke on time".into(),
+            _ => "How late programs woke couldn't be measured".into(),
         };
-        format!("{prefix}{text}")
+        let slowed = match (a.slowed, a.limit, a.plan_cap) {
+            (Slowed::Yes, Some((lowest, _, _)), cap) => {
+                format!("the processor was held to {lowest:.0}% of its rated speed{}", also_cap(cap))
+            }
+            (Slowed::Slightly, Some((lowest, n, read)), cap) => format!(
+                "the processor's speed was limited to {lowest:.0}% in {n} of {read} seconds{}",
+                also_cap(cap)
+            ),
+            (Slowed::No, _, Some(cap)) => format!("the processor wasn't slowed down, but the power plan caps it at {cap}%"),
+            (Slowed::No, _, None) => "nothing slowed the processor down".into(),
+            (Slowed::NotJudged, _, _) => "in a virtual machine the processor's speed can't be judged".into(),
+            (_, _, Some(cap)) => format!("the processor's speed limit couldn't be read, and the power plan caps it at {cap}%"),
+            _ => "whether the processor was slowed down couldn't be read".into(),
+        };
+        format!("{held}; {slowed}{memory}.")
+    }
+
+    /// The worst finding's severity, which is also how the verdict reads.
+    pub fn severity(&self) -> Severity {
+        self.findings().iter().map(|f| f.severity).max().unwrap_or(Severity::Good)
     }
 
     pub fn findings(&self) -> Vec<Finding> {
+        let a = self.assessment();
         let mut f = Vec::new();
         if let Some(vm) = &self.virtual_machine {
             f.push(Finding {
@@ -708,14 +770,29 @@ impl LatencyReport {
                         crate::format::times(l.over_small_block as u64)
                     ),
                 ),
-                _ => (
-                    format!("Programs woke on time: at most {} late", ms(l.max_us)),
-                    format!(
-                        "A program asking to be woken 1 ms later, again and again, woke {} times; half the time under {} late. Nothing held programs up long enough to make sound crackle.",
-                        l.wakes,
-                        ms(l.median_us)
-                    ),
-                ),
+                _ => {
+                    // The test program wasn't pinned, so a processor busy
+                    // with drivers may not have held it up; say how busy.
+                    let busiest = self
+                        .busiest_drivers()
+                        .map(|(i, d)| {
+                            format!(
+                                " It may have run on a quieter processor: drivers took up to {:.1}% of processor {}'s time, in second {}.",
+                                d.total(),
+                                d.cpu.label(),
+                                i + 1
+                            )
+                        })
+                        .unwrap_or_default();
+                    (
+                        format!("The test program woke on time: at most {} late", ms(l.max_us)),
+                        format!(
+                            "PC Tools' test program asks to be woken 1 ms later, again and again. It woke {} times, half the time under {} late, and never late enough to make sound crackle.{busiest}",
+                            l.wakes,
+                            ms(l.median_us)
+                        ),
+                    )
+                }
             };
             f.push(Finding {
                 severity: l.severity(),
@@ -733,15 +810,14 @@ impl LatencyReport {
                 help: "latency/driver-time",
             });
         }
-        if self.virtual_machine.is_none()
-            && let Some((lowest, seconds, read)) = self.lowest_limit().filter(|(_, n, _)| *n > 0)
-        {
-            let plan = match self.power.max_state.filter(|&m| m < 100) {
-                Some(m) => format!(" The power plan allows only {m}%, which may explain it."),
-                None => " The power plan allows full speed, so something else set the limit: usually heat or a laptop's power budget, sometimes energy saver or the power mode setting.".into(),
+        if let (Slowed::Yes | Slowed::Slightly, Some((lowest, seconds, read))) = (a.slowed, a.limit) {
+            let plan = match self.power.max_state {
+                Some(m) if m < 100 => format!(" The power plan's main setting allows only {m}%, which may explain it."),
+                Some(_) => " The power plan's main setting allows full speed, so something else likely set the limit: usually heat or a laptop's power budget, sometimes energy saver or the power mode setting.".into(),
+                None => " The power plan's limit couldn't be read.".into(),
             };
             f.push(Finding {
-                severity: if lowest < LIMIT_CAUTION {
+                severity: if a.slowed == Slowed::Yes {
                     Severity::Caution
                 } else {
                     Severity::Info
@@ -751,7 +827,7 @@ impl LatencyReport {
                 help: "latency/speed-limit",
             });
         }
-        if let Some(m) = self.power.max_state.filter(|&m| m < 100) {
+        if let Some(m) = a.plan_cap {
             f.push(Finding {
                 severity: Severity::Caution,
                 title: format!("The power plan lets the processor reach only {m}% of its speed"),
@@ -795,7 +871,7 @@ impl LatencyReport {
                 .map(|s| format!(", the longest stretch {}", stretch(s)))
                 .unwrap_or_default();
             // Only what this run measured can say it didn't happen now.
-            let now = if self.speed_judged() && !self.slowed() {
+            let now = if a.slowed == Slowed::No {
                 " While measuring, the processor had no limit."
             } else {
                 ""
@@ -804,7 +880,7 @@ impl LatencyReport {
                 severity: Severity::Info,
                 title: format!("The firmware held the processor below full speed in the last {FIRMWARE_DAYS} days"),
                 detail: format!(
-                    "Windows logged it {}{processors}{longest}, the last on {}. The PC's firmware (BIOS or UEFI) usually does this for heat, a power limit set in it, a weak power supply, or after a change of power settings.{now}",
+                    "Windows logged it {}{processors}{longest}, the last on {}. The PC's firmware (BIOS or UEFI) usually does this because of heat, a power limit set in it or a weak power supply, or after a change of power settings.{now}",
                     crate::format::times(fl.reports as u64),
                     fl.last
                         .map(|t| t.format("%-d %b %H:%M").to_string())
@@ -813,11 +889,7 @@ impl LatencyReport {
                 help: "latency/firmware-limit",
             });
         }
-        if let Some(m) = self
-            .memory
-            .as_ref()
-            .filter(|m| m.commit_fraction().is_some_and(|f| f >= COMMIT_TIGHT))
-        {
+        if let Some(m) = self.memory.as_ref().filter(|_| a.memory_tight) {
             f.push(Finding {
                 severity: Severity::Caution,
                 title: "Memory is nearly used up".into(),
@@ -832,6 +904,11 @@ impl LatencyReport {
         f.sort_by_key(|f| std::cmp::Reverse(f.severity));
         f
     }
+}
+
+/// The plan's cap, said after a measured limit.
+fn also_cap(cap: Option<u32>) -> String {
+    cap.map(|c| format!(", and the power plan caps it at {c}%")).unwrap_or_default()
 }
 
 /// "45 seconds", "7 minutes", "3 hours".

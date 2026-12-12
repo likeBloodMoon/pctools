@@ -337,7 +337,7 @@ fn tiles(ui: &mut Ui, r: &LatencyReport, findings: &[pctools_core::sleep::Findin
                 mhz.map(|m| format!("of rated, {:.1} GHz", m / 1000.0))
                     .unwrap_or_else(|| "of rated".into()),
             ),
-            None if !real => (dash(), "Not real in a VM".into()),
+            None if !real => (dash(), "Virtual machine".into()),
             None => (dash(), "Not measured".into()),
         };
         ui::stat_tile(&mut cols[2], icon::GAUGE, "Speed", &value, &detail, Level::Neutral);
@@ -352,7 +352,7 @@ fn tiles(ui: &mut Ui, r: &LatencyReport, findings: &[pctools_core::sleep::Findin
                     .find(|f| f.help == "latency/speed-limit")
                     .map_or(Level::Info, |f| level(f.severity)),
             ),
-            None if !real => (dash(), "Not real in a VM".into(), Level::Neutral),
+            None if !real => (dash(), "Virtual machine".into(), Level::Neutral),
             None => (dash(), "Not measured".into(), Level::Neutral),
         };
         ui::stat_tile(&mut cols[3], icon::THERMOMETER, "Limit", &value, &detail, lvl);
@@ -386,12 +386,8 @@ impl LatencyView {
                 };
             }
             Shot::VirtualMachine => {
-                // As a Hyper-V CI runner reads: no speed counters, a fixed plan.
-                for s in &mut r.seconds {
-                    s.speed_percent = None;
-                    s.mhz = None;
-                    s.limit_percent = None;
-                }
+                // A Hyper-V CI runner reads speed and limit like any PC;
+                // they are left out of the page because they aren't real.
                 let samples: Vec<_> = (0..=15_000)
                     .map(|i| latency::Sample {
                         at_ms: i,

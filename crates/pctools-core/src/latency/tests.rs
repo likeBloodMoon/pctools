@@ -101,13 +101,10 @@ fn a_clean_pc() {
     assert_eq!(l.severity(), Severity::Good);
     assert_eq!(l.per_second_us.len(), 15);
     let r = report(Some(l), vec![quiet_second(); 15]);
-    assert_eq!(
-        r.verdict(),
-        "Nothing held programs up or slowed the processor down while measuring."
-    );
+    assert_eq!(r.verdict(), "The test program woke on time; nothing slowed the processor down.");
     let f = r.findings();
     assert_eq!(f[0].severity, Severity::Good, "{:?}", titles(&r));
-    assert_eq!(f[0].title, "Programs woke on time: at most 0.1 ms late");
+    assert_eq!(f[0].title, "The test program woke on time: at most 0.1 ms late");
     assert!(f.iter().all(|f| f.severity == Severity::Good), "{:?}", titles(&r));
 }
 
@@ -136,7 +133,7 @@ fn dpc_spikes_hold_programs_up() {
     let r = report(Some(l), seconds);
     assert_eq!(
         r.verdict(),
-        "Programs were held up for as long as 14 ms, long enough that sound can crackle."
+        "Programs were held up for as long as 14 ms, long enough that sound can crackle; nothing slowed the processor down."
     );
     let f = r.findings();
     assert_eq!(f[0].severity, Severity::Bad);
@@ -185,7 +182,7 @@ fn a_throttled_laptop() {
     assert!(f.iter().any(|f| f.title == "Running on battery"));
     assert_eq!(
         r.verdict(),
-        "Nothing held programs up, but the processor was held below full speed."
+        "The test program woke on time; the processor was held to 60% of its rated speed."
     );
     // The plan's own cap is named as part of the reason.
     r.power.max_state = Some(70);
@@ -301,7 +298,7 @@ fn a_stopped_measurement() {
     assert_eq!(r.lateness.as_ref().map(|l| l.per_second_us.len()), Some(1));
     assert_eq!(
         r.verdict(),
-        "Stopped after 0.4 s. Nothing held programs up; whether the processor was slowed down couldn't be read."
+        "The test program woke on time; whether the processor was slowed down couldn't be read."
     );
     // Stopped before the first wake-up.
     assert_eq!(Lateness::from_samples(&[], 0, 15), None);
@@ -310,15 +307,12 @@ fn a_stopped_measurement() {
         measured_ms: 2,
         ..Default::default()
     };
-    assert_eq!(r.verdict(), "Stopped after 0.0 s. Nothing was measured.");
+    assert_eq!(r.verdict(), "Nothing was measured.");
     // Stopped after six seconds of fifteen.
     let mut r = report(Lateness::from_samples(&wakes(6, |_| 3000), 6000, 15), vec![quiet_second(); 6]);
     r.stopped = true;
     r.measured_ms = 6000;
-    assert!(
-        r.verdict()
-            .starts_with("Stopped after 6.0 s. Programs were held up for as long as 3.0 ms")
-    );
+    assert!(r.verdict().starts_with("Programs were held up for as long as 3.0 ms"));
 }
 
 #[test]
@@ -497,7 +491,7 @@ fn power_settings() {
     // Information, not a slowdown on their own.
     assert_eq!(
         r.verdict(),
-        "The processor wasn't slowed down; how late programs woke couldn't be measured."
+        "How late programs woke couldn't be measured; nothing slowed the processor down."
     );
     assert_eq!(Plan::Other("Gaming".into()).label(), "Gaming");
     assert_eq!(Plan::HighPerformance.label(), "High performance");
@@ -573,7 +567,7 @@ fn every_finding_has_a_help_page_and_worst_comes_first() {
         ..Default::default()
     };
     let f = r.findings();
-    assert!(f.len() >= 9, "{:?}", titles(&r));
+    assert!(f.len() >= 8, "{:?}", titles(&r));
     for x in &f {
         assert!(crate::help::topic(x.help).is_some(), "{}", x.help);
         assert!(!x.title.contains('!') && !x.detail.contains('!'), "{}", x.title);
@@ -803,60 +797,132 @@ fn nothing_measured_says_each_reason_once() {
     assert_eq!(e.matches("couldn't").count(), 2);
 }
 
-/// What the verdict says, each claim checked against the readings in the
-/// same report, and against what its findings and Details say.
-fn check_verdict(r: &LatencyReport) {
+/// Which part of the verdict a report reached, so the property test can
+/// show it reached every one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Branch {
+    Nothing,
+    Held(Held),
+    Slowed(Slowed),
+    PlanCap,
+    MemoryTight,
+}
+
+/// Each claim of the verdict against the findings and Details of the same
+/// report, both ways: every finding of Caution or worse has its part in
+/// the verdict, and the verdict alarms only where such a finding is.
+fn check_verdict(r: &LatencyReport) -> Vec<Branch> {
     let v = r.verdict();
     let f = r.findings();
     let facts = r.facts();
     let fact = |k: &str| facts.iter().find(|(l, _)| *l == k).map(|(_, v)| v.as_str());
-    let vm = r.virtual_machine.is_some();
-    let limited = r.lowest_limit().is_some_and(|(_, n, _)| n > 0);
-    let severity = r.lateness.as_ref().map(|l| l.severity());
-    if v.contains("held below full speed") {
-        assert!(!vm && limited, "{v}");
-        assert!(f.iter().any(|f| f.help == "latency/speed-limit"), "{v}");
+    let finding = |help: &str| f.iter().find(|f| f.help == help && f.severity >= Severity::Caution);
+    let a = r.assessment();
+    let nothing = v.starts_with("Nothing was measured");
+    let mut reached = if nothing {
+        assert!(r.lateness.is_none() && r.seconds.iter().all(|s| s.processors == 0 && s.page_reads.is_none()));
+        vec![Branch::Nothing]
+    } else {
+        vec![Branch::Held(a.held), Branch::Slowed(a.slowed)]
+    };
+
+    // Held up.
+    let late = finding("latency/late-wakeups");
+    assert_eq!(v.contains("Programs were held up for as long as"), late.is_some(), "{v}");
+    if let Some(l) = &r.lateness {
+        if late.is_some() {
+            assert!(v.contains(&ms(l.max_us)), "{v}");
+        }
+        assert_eq!(
+            v.contains("long enough that sound can crackle"),
+            l.severity() == Severity::Bad,
+            "{v}"
+        );
+    }
+    assert_eq!(v.starts_with("The test program woke on time"), a.held == Held::No, "{v}");
+    assert_eq!(
+        v.contains("How late programs woke couldn't") || nothing,
+        r.lateness.is_none(),
+        "{v}"
+    );
+
+    // Slowed down, during the run only.
+    let limit = finding("latency/speed-limit");
+    assert_eq!(v.contains("was held to"), limit.is_some(), "{v}");
+    if v.contains("held to") || v.contains("limited to") {
         assert!(fact("Speed limit").is_some_and(|s| s.starts_with("down to")), "{v}");
+        assert!(f.iter().any(|f| f.help == "latency/speed-limit"), "{v}");
     }
-    if v.contains("or slowed the processor down") || v.contains("wasn't slowed down") {
-        assert!(!vm && r.lowest_limit().is_some() && !limited, "{v}");
-        assert!(f.iter().all(|f| f.help != "latency/speed-limit"), "{v}");
+    if v.contains("nothing slowed the processor down") || v.contains("wasn't slowed down") {
         assert_eq!(fact("Speed limit"), Some("none"), "{v}");
+        assert!(f.iter().all(|f| f.help != "latency/speed-limit"), "{v}");
     }
-    if vm {
-        assert!(!v.contains("slowed") && !v.contains("full speed"), "{v}");
+    if r.virtual_machine.is_some() {
+        for word in ["slowed", "full speed", "held to", "limited to", "caps"] {
+            assert!(!v.contains(word), "{v}");
+        }
     }
-    if v.contains("Nothing held programs up") {
-        assert_eq!(severity, Some(Severity::Good), "{v}");
+
+    // A plan cap in force is always said, and never under "nothing slowed".
+    let plan = finding("latency/power");
+    assert_eq!(v.contains("power plan caps"), plan.is_some(), "{v}");
+    if plan.is_some() {
+        assert!(!v.contains("nothing slowed"), "{v}");
+        reached.push(Branch::PlanCap);
     }
-    if v.contains("Programs were held up") {
-        assert!(severity >= Some(Severity::Caution), "{v}");
-        let l = r.lateness.as_ref().unwrap();
-        assert!(v.contains(&ms(l.max_us)), "{v}");
-        assert!(f.iter().any(|f| f.title.starts_with("Programs were held up")), "{v}");
+
+    let memory = finding("memory/commit");
+    assert_eq!(v.contains("memory is nearly used up"), memory.is_some(), "{v}");
+    if memory.is_some() {
+        reached.push(Branch::MemoryTight);
     }
-    if v.contains("how late programs woke couldn't be measured") || v.contains("How late programs woke couldn't") {
-        assert!(r.lateness.is_none(), "{v}");
+
+    // The verdict reads as bad as the worst finding, and no worse.
+    let alarming = [
+        "Programs were held up",
+        "was held to",
+        "power plan caps",
+        "memory is nearly used up",
+    ]
+    .iter()
+    .any(|m| v.contains(m));
+    let worst = r.severity();
+    assert_eq!(alarming, worst >= Severity::Caution, "{v}");
+    assert_eq!(v.contains("long enough that sound can crackle"), worst == Severity::Bad, "{v}");
+
+    // No finding of Caution or worse goes unsaid.
+    for x in f.iter().filter(|f| f.severity >= Severity::Caution) {
+        assert!(
+            ["latency/late-wakeups", "latency/speed-limit", "latency/power", "memory/commit"].contains(&x.help),
+            "{} isn't in the verdict: {v}",
+            x.help
+        );
     }
-    if v.contains("Nothing was measured") {
-        assert!(r.lateness.is_none(), "{v}");
-    }
-    assert_eq!(v.starts_with("Stopped after"), r.stopped, "{v}");
+    reached
 }
 
 #[test]
 fn every_verdict_claim_is_backed_by_a_reading() {
     let mut g = Lcg(0xC1A1);
-    for _ in 0..2000 {
+    let mut reached: Vec<(Branch, usize)> = Vec::new();
+    for _ in 0..4000 {
         let secs = g.below(16) as usize;
         let seconds: Vec<Second> = (0..secs)
             .map(|_| {
                 let mut s = quiet_second();
-                s.limit_percent = match g.below(4) {
+                s.limit_percent = match g.below(5) {
                     0 => None,
-                    1 => Some(f64::from(50 + g.below(51))),
+                    1 => Some(f64::from(50 + g.below(40))),
+                    2 => Some(f64::from(90 + g.below(10))),
                     _ => Some(100.0),
                 };
+                // Drivers and page reads without any limit reading.
+                if g.below(6) == 0 {
+                    s.limit_percent = None;
+                }
+                if g.below(10) == 0 {
+                    s = Second::default();
+                }
                 s
             })
             .collect();
@@ -872,11 +938,109 @@ fn every_verdict_claim_is_backed_by_a_reading() {
         let mut r = report(lateness, seconds);
         r.stopped = g.below(5) == 0;
         r.virtual_machine = (g.below(4) == 0).then(|| "Hyper-V".to_string());
-        r.power.max_state = Some(if g.below(3) == 0 { 60 + g.below(40) } else { 100 });
+        r.power.max_state = match g.below(4) {
+            0 => Some(60 + g.below(40)),
+            1 => None,
+            _ => Some(100),
+        };
         r.firmware_limits = Some(FirmwareLimits {
             reports: g.below(3) as usize,
             ..Default::default()
         });
-        check_verdict(&r);
+        r.memory = (g.below(4) == 0).then(|| Memory {
+            commit_used: 95,
+            commit_limit: 100,
+            ..Default::default()
+        });
+        for b in check_verdict(&r) {
+            match reached.iter_mut().find(|(x, _)| *x == b) {
+                Some((_, n)) => *n += 1,
+                None => reached.push((b, 1)),
+            }
+        }
     }
+    // Every part of the verdict was reached, so none of the checks above
+    // passed for want of a case.
+    let all = [
+        Branch::Nothing,
+        Branch::Held(Held::Yes(Severity::Bad)),
+        Branch::Held(Held::Yes(Severity::Caution)),
+        Branch::Held(Held::No),
+        Branch::Held(Held::NotMeasured),
+        Branch::Slowed(Slowed::Yes),
+        Branch::Slowed(Slowed::Slightly),
+        Branch::Slowed(Slowed::No),
+        Branch::Slowed(Slowed::NotMeasured),
+        Branch::Slowed(Slowed::NotJudged),
+        Branch::PlanCap,
+        Branch::MemoryTight,
+    ];
+    for b in all {
+        let n = reached.iter().find(|(x, _)| *x == b).map_or(0, |(_, n)| *n);
+        assert!(n > 0, "{b:?} was never reached: {reached:?}");
+    }
+}
+
+fn clean() -> Option<Lateness> {
+    Lateness::from_samples(&wakes(15, |_| 100), 15_004, 15)
+}
+
+#[test]
+fn a_plan_cap_is_in_the_verdict_not_contradicted_by_it() {
+    let mut r = report(clean(), vec![quiet_second(); 15]);
+    r.power.max_state = Some(80);
+    let v = r.verdict();
+    assert!(v.contains("power plan caps it at 80%"), "{v}");
+    assert!(!v.contains("nothing slowed"), "{v}");
+}
+
+#[test]
+fn nothing_was_measured_only_when_nothing_was() {
+    let mut s = quiet_second();
+    s.limit_percent = None;
+    let r = report(None, vec![s; 15]);
+    assert_ne!(r.verdict(), "Nothing was measured.");
+    assert!(
+        r.verdict().contains("How late programs woke couldn't be measured"),
+        "{}",
+        r.verdict()
+    );
+}
+
+#[test]
+fn a_small_limit_gets_a_descriptive_verdict() {
+    let mut seconds = vec![quiet_second(); 14];
+    seconds.push(limited_second(Some(99.0)));
+    let v = report(clean(), seconds).verdict();
+    assert!(!v.contains("held below full speed") && !v.contains("held to"), "{v}");
+    assert!(v.contains("limited to 99% in 1 of 15 seconds"), "{v}");
+}
+
+#[test]
+fn an_unread_plan_is_not_said_to_allow_full_speed() {
+    let mut r = report(clean(), vec![limited_second(Some(70.0)); 15]);
+    r.power.max_state = None;
+    let f = r.findings().into_iter().find(|f| f.help == "latency/speed-limit").unwrap();
+    assert!(!f.detail.contains("allows full speed"), "{}", f.detail);
+    assert!(f.detail.contains("limit couldn't be read"), "{}", f.detail);
+}
+
+#[test]
+fn busy_drivers_with_clean_wake_ups_are_described_not_waved_away() {
+    let busy: Vec<CpuReading> = (0..8)
+        .map(|n| reading(cpu(0, n), if n == 0 { 35.0 } else { 0.1 }, 0.0, 110.0, 3600.0, 100.0))
+        .collect();
+    let r = report(clean(), vec![summarize(&busy, None); 15]);
+    let v = r.verdict();
+    assert!(!v.contains("Nothing held programs up"), "{v}");
+    let good = r.findings().into_iter().find(|f| f.help == "latency/late-wakeups").unwrap();
+    assert!(good.detail.contains("35.0% of processor 0"), "{}", good.detail);
+}
+
+#[test]
+fn the_verdict_leaves_stopping_to_the_page() {
+    let mut r = report(clean(), vec![quiet_second(); 6]);
+    r.stopped = true;
+    r.measured_ms = 6400;
+    assert!(!r.verdict().starts_with("Stopped"), "{}", r.verdict());
 }
