@@ -1,6 +1,5 @@
-//! The duplicate finder's view of Windows files: hard links by file ID,
-//! cloud placeholders by the attributes Windows marks them with, and files
-//! Windows keeps elsewhere (CompactOS) by asking its overlay filter.
+//! The duplicate finder's view of Windows files: hard links by file ID, and
+//! cloud placeholders by the attributes Windows marks them with.
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata, OpenOptions};
@@ -11,19 +10,14 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 
 use pctools_core::duplicates::{Facts, FileId, FileSystem, Found};
-use windows::Win32::Foundation::{
-    ERROR_HANDLE_EOF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_MORE_DATA, ERROR_NOT_SUPPORTED,
-    ERROR_OBJECT_NOT_EXTERNALLY_BACKED, HANDLE, WIN32_ERROR,
-};
+use windows::Win32::Foundation::{ERROR_HANDLE_EOF, ERROR_MORE_DATA, GetLastError, HANDLE, NO_ERROR, SetLastError};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_OPEN_NO_RECALL,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileAttributeTagInfo, FileIdInfo, FindClose, FindFirstFileNameW, FindNextFileNameW, GetFileInformationByHandle,
-    GetFileInformationByHandleEx, GetVolumePathNameW,
+    FILE_SHARE_WRITE, FileAttributeTagInfo, FileIdInfo, FindClose, FindFirstFileNameW, FindNextFileNameW, GetCompressedFileSizeW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumePathNameW,
 };
-use windows::Win32::System::IO::DeviceIoControl;
-use windows::Win32::System::Ioctl::FSCTL_GET_EXTERNAL_BACKING;
 use windows::Win32::System::SystemServices::{IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK};
 use windows::core::{HSTRING, PWSTR};
 
@@ -96,52 +90,12 @@ fn found(file: &File) -> io::Result<Found> {
         }
     };
     let write = &info.ftLastWriteTime;
-    let facts = Facts {
+    Ok(Found::File(Facts {
         id,
         size: (info.nFileSizeHigh as u64) << 32 | info.nFileSizeLow as u64,
         modified: ((write.dwHighDateTime as u64) << 32 | write.dwLowDateTime as u64) as i128,
         links: info.nNumberOfLinks as u64,
-    };
-    Ok(Found::File(facts))
-}
-
-/// Whether Windows keeps the file's bytes elsewhere and hands them over
-/// through its overlay filter: compressed with CompactOS, or backed by a
-/// system image. Such a file shows no reparse point; only this asks.
-fn backed(file: &File) -> io::Result<bool> {
-    // Room for the header and what each provider adds after it.
-    let mut out = [0u8; 256];
-    let mut returned = 0u32;
-    // SAFETY: the output buffer is valid and writable for its stated length.
-    let asked = unsafe {
-        DeviceIoControl(
-            HANDLE(file.as_raw_handle()),
-            FSCTL_GET_EXTERNAL_BACKING,
-            None,
-            0,
-            Some(out.as_mut_ptr().cast()),
-            out.len() as u32,
-            Some(&mut returned),
-            None,
-        )
-    };
-    let is = |e: &windows::core::Error, codes: &[WIN32_ERROR]| codes.iter().any(|c| e.code() == c.to_hresult());
-    match asked {
-        Ok(()) => Ok(true),
-        Err(e) if is(&e, &[ERROR_MORE_DATA, ERROR_INSUFFICIENT_BUFFER]) => Ok(true),
-        // Not backed, or a file system or share without the filter (its
-        // "invalid device request" arrives as an invalid function).
-        Err(e)
-            if is(
-                &e,
-                &[ERROR_OBJECT_NOT_EXTERNALLY_BACKED, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED],
-            ) =>
-        {
-            Ok(false)
-        }
-        // Anything else leaves it unknown, so the file isn't judged.
-        Err(e) => Err(io::Error::other(e)),
-    }
+    }))
 }
 
 impl FileSystem for WinFiles {
@@ -159,27 +113,21 @@ impl FileSystem for WinFiles {
             .share_mode(SHARE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(path)?;
-        match found(&file)? {
-            Found::File(facts) if backed(&file)? => Ok(Found::Backed(facts)),
-            other => Ok(other),
-        }
+        found(&file)
     }
 
     /// Opens the name itself, so a link put in its place since it was
     /// identified is opened as the link, fails the ID check and is never
-    /// followed; a downloaded cloud file's bytes are on the disk. A file
-    /// Windows keeps elsewhere is opened normally instead, through the
-    /// filter that hands over its bytes (which would follow such a link on
-    /// the open); its volume and file ID are checked before the first byte
-    /// is read, so a link's target is never read. No recall either way: if
-    /// the data has gone back to the cloud, the open is refused rather than
-    /// starting a download.
-    fn open(&self, path: &Path, backed: bool) -> io::Result<File> {
-        let mut flags = FILE_FLAG_SEQUENTIAL_SCAN.0 | FILE_FLAG_OPEN_NO_RECALL.0;
-        if !backed {
-            flags |= FILE_FLAG_OPEN_REPARSE_POINT.0;
-        }
-        OpenOptions::new().read(true).share_mode(SHARE).custom_flags(flags).open(path)
+    /// followed. Windows still hands over the real bytes of a file it
+    /// compressed (CompactOS), and a downloaded cloud file's bytes are on
+    /// the disk. Never a recall: if the data has gone back to the cloud, the
+    /// open is refused rather than starting a download.
+    fn open(&self, path: &Path) -> io::Result<File> {
+        OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE)
+            .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN.0 | FILE_FLAG_OPEN_NO_RECALL.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(path)
     }
 
     fn state(&self, file: &File) -> io::Result<Found> {
@@ -230,6 +178,25 @@ impl FileSystem for WinFiles {
                 };
             }
         }
+    }
+
+    fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
+        std::fs::canonicalize(path)
+    }
+
+    /// As Explorer's "Size on disk" counts a compressed or sparse file. Only
+    /// its attributes are read.
+    fn on_disk(&self, path: &Path) -> Option<u64> {
+        let mut high = 0u32;
+        // SAFETY: a valid path string, and `high` is writable. The error is
+        // cleared first: the low part alone can't tell a failure from a size.
+        let low = unsafe {
+            SetLastError(NO_ERROR);
+            GetCompressedFileSizeW(&HSTRING::from_wide(&verbatim(path)), Some(&mut high))
+        };
+        // SAFETY: reads this thread's last error, set by the call above.
+        let failed = low == u32::MAX && unsafe { GetLastError() } != NO_ERROR;
+        (!failed).then_some((high as u64) << 32 | low as u64)
     }
 }
 

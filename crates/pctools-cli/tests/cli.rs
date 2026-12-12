@@ -110,9 +110,11 @@ fn duplicates_as_json_and_text() {
         "group_count",
         "copies",
         "wasted",
+        "estimated",
         "files",
         "skipped",
         "left_out",
+        "root_left_out",
         "cancelled",
         "duration_ms",
     ] {
@@ -124,6 +126,10 @@ fn duplicates_as_json_and_text() {
     assert_eq!(json["minimum_size"], 1024 * 1024);
     assert_eq!((json["group_count"].as_u64(), json["copies"].as_u64()), (Some(1), Some(3)));
     assert_eq!(json["wasted"], 2 * bytes.len());
+    assert_eq!(
+        (json["estimated"].as_bool(), json["root_left_out"].as_bool()),
+        (Some(false), Some(false))
+    );
     assert_eq!(json["files"], 5, "every name over 1 MB, the hard link included");
     let group = &json["groups"][0];
     assert_eq!(group["size"], bytes.len());
@@ -138,7 +144,7 @@ fn duplicates_as_json_and_text() {
     assert!(
         files
             .iter()
-            .all(|f| f["names"][0].is_string() && f["elsewhere"].as_array().is_some_and(Vec::is_empty))
+            .all(|f| f["names"][0].is_string() && f["elsewhere"].as_array().is_some_and(Vec::is_empty) && f["on_disk"].as_u64().is_some())
     );
 
     // --top limits the list, never the totals.

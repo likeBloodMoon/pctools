@@ -283,8 +283,9 @@ fn render() {
         ("duplicates-leftout", |a| {
             a.page = Page::Storage;
             let mut d = crate::demo::duplicates();
-            d.root = r"C:\Windows".into();
-            d.left_out = vec![d.root.clone()];
+            d.root = r"C:\Windows\System32".into();
+            d.left_out = vec![r"C:\Windows".into()];
+            d.root_left_out = true;
             d.groups.clear();
             (d.group_count, d.copies, d.wasted, d.files) = (0, 0, 0, 0);
             d.skipped = Default::default();

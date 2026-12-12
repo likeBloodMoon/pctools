@@ -79,7 +79,7 @@ impl FileSystem for Plain {
         Ok(Self::found(&fs::symlink_metadata(path)?, path))
     }
 
-    fn open(&self, path: &Path, _backed: bool) -> io::Result<PlainFile> {
+    fn open(&self, path: &Path) -> io::Result<PlainFile> {
         Ok(PlainFile {
             inner: fs::File::open(path)?,
             path: path.to_path_buf(),
@@ -92,6 +92,15 @@ impl FileSystem for Plain {
 
     fn all_names(&self, _path: &Path) -> io::Result<Vec<PathBuf>> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
+        fs::canonicalize(path)
+    }
+
+    /// Its size: the tests that need less on disk say so with the fake.
+    fn on_disk(&self, path: &Path) -> Option<u64> {
+        fs::symlink_metadata(path).ok().map(|m| m.len())
     }
 }
 
@@ -335,11 +344,73 @@ fn folders_to_leave_out() {
     assert_eq!(names(&d), vec![vec![vec!["c"], vec!["a"]]], "WindowsApps is not inside Windows");
     assert_eq!(d.left_out, vec![root.join("Windows")]);
 
-    // Searching inside a folder that is left out finds nothing and says why.
+    // Searching inside a folder that is left out finds nothing and names
+    // the folder it is in.
     let d = find(&root.join("Windows"), &o, &Plain, &ScanProgress::default()).unwrap();
-    assert!(d.groups.is_empty());
-    assert_eq!(d.left_out, vec![root.join("Windows")]);
+    assert!(d.groups.is_empty() && d.root_left_out);
+    assert_eq!(d.left_out, vec![root.join("WINDOWS")]);
     fs::remove_dir_all(root).unwrap();
+}
+
+/// A root deep inside the Recycle Bin is left out for the Recycle Bin's
+/// reason, not the system folders'.
+#[test]
+fn a_root_inside_a_left_out_folder_gets_that_folders_reason() {
+    let base = temp("binroot");
+    let bin = base.join("$Recycle.Bin");
+    let root = bin.join("S-1-5-21-1000");
+    put(&root, "a", &content(32, 4000));
+    put(&root, "b", &content(32, 4000));
+    let o = Options {
+        leave_out: vec![base.join("Windows"), bin.clone()],
+        ..options(1, 1)
+    };
+    let d = find(&root, &o, &Plain, &ScanProgress::default()).unwrap();
+    assert!(d.root_left_out);
+    assert_eq!(d.left_out, vec![bin]);
+    assert_eq!(why_left_out(&d.left_out[0]), "it holds files you deleted");
+    fs::remove_dir_all(base).unwrap();
+}
+
+/// Where a drive can't say what its folders really are, the search goes
+/// on with the paths as written unless a folder to leave out is on the same
+/// drive, where another spelling could reach it.
+#[test]
+fn a_root_whose_real_path_is_unknown() {
+    let root = temp("noreal");
+    put(&root, "a", &content(33, 4000));
+    put(&root, "b", &content(33, 4000));
+    let fake = Fake {
+        no_real_path: vec![root.clone()],
+        ..Fake::default()
+    };
+    // Nothing to leave out: searched as written.
+    let d = find(&root, &options(1, 1), &fake, &ScanProgress::default()).unwrap();
+    assert_eq!(names(&d), vec![vec![vec!["a"], vec!["b"]]]);
+    // A folder to leave out on the same drive (on Unix, one tree): refused,
+    // and said plainly.
+    let o = Options {
+        leave_out: vec![root.join("Windows")],
+        ..options(1, 1)
+    };
+    let e = find(&root, &o, &fake, &ScanProgress::default()).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "Windows couldn't say which folder this really is, so it isn't searched: a Windows folder could be behind it"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn drives_as_windows_names_them() {
+    let same = |a: &str, b: &str| same_drive_as(a.as_bytes(), b.as_bytes(), true);
+    assert!(same(r"C:\Users\me", r"c:\Windows"));
+    assert!(same(r"\\?\C:\Users", r"C:\Windows"));
+    assert!(!same(r"R:\", r"C:\Windows"));
+    assert!(same(r"\\srv\share\x", r"\\SRV\Share"));
+    assert!(!same(r"\\srv\share\x", r"\\srv\other\x"));
+    assert!(!same(r"\\srv\share", r"C:\Windows"));
+    assert!(same_drive_as(b"/mnt/ram", b"/usr", false), "Unix is one tree");
 }
 
 #[test]
@@ -441,7 +512,7 @@ fn folders_to_leave_out_are_known_by_their_real_path() {
         ..options(1, 1)
     };
     let d = find(&base.join("windows-alias"), &o, &Plain, &ScanProgress::default()).unwrap();
-    assert!(d.root_left_out());
+    assert!(d.root_left_out);
     fs::remove_dir_all(base).unwrap();
 }
 
@@ -481,8 +552,8 @@ fn a_root_that_is_left_out_says_so() {
         ..options(1, 1)
     };
     let d = find(&root, &o, &Plain, &ScanProgress::default()).unwrap();
-    assert!(d.root_left_out());
-    assert!(!run(&root, 1).root_left_out());
+    assert!(d.root_left_out);
+    assert!(!run(&root, 1).root_left_out);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -540,8 +611,8 @@ impl FileSystem for Linked<'_> {
         Ok(self.links(path, self.0.identify(path)?))
     }
 
-    fn open(&self, path: &Path, backed: bool) -> io::Result<FakeFile> {
-        self.0.open(path, backed)
+    fn open(&self, path: &Path) -> io::Result<FakeFile> {
+        self.0.open(path)
     }
 
     fn state(&self, file: &FakeFile) -> io::Result<Found> {
@@ -550,6 +621,14 @@ impl FileSystem for Linked<'_> {
 
     fn all_names(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
         self.0.all_names(path)
+    }
+
+    fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
+        self.0.real_path(path)
+    }
+
+    fn on_disk(&self, path: &Path) -> Option<u64> {
+        self.0.on_disk(path)
     }
 }
 
@@ -565,35 +644,35 @@ impl Linked<'_> {
     }
 }
 
-/// Only `identify` says a file is backed elsewhere; its data handle, opened
-/// through the filter, is the same plain file, and it is compared. A data
-/// handle that still claims to be backed isn't what was looked at: refused.
+/// Space freed is space on disk: a compressed copy frees what it takes,
+/// and the copy kept is the one that takes the least. A size on disk that
+/// can't be read counts in full, and the result says it is the most.
 #[test]
-fn backed_files_are_opened_through_the_filter_and_compared() {
-    let root = temp("backed");
+fn the_space_freed_is_what_the_copies_take_on_disk() {
+    let root = temp("ondisk");
     let bytes = content(30, 9000);
-    for n in ["packed", "packed-too", "plain", "odd"] {
+    for n in ["packed", "packed-too", "plain"] {
         put(&root, n, &bytes);
     }
     let fake = Fake {
-        backed: vec!["packed", "packed-too", "odd"],
-        stays_backed: vec!["odd"],
+        on_disk: vec![("packed", Some(1000)), ("packed-too", Some(1000))],
         ..Fake::default()
     };
     let d = run_fake(&root, &fake);
     assert_eq!(names(&d), vec![vec![vec!["packed"], vec!["packed-too"], vec!["plain"]]]);
-    assert_eq!(
-        d.skipped,
-        Skipped {
-            changed: 1,
-            ..Skipped::default()
-        },
-        "a data handle that claims to be backed is refused"
-    );
-    let opened = fake.opened_as.lock().unwrap();
-    for (name, through_filter) in opened.iter() {
-        assert_eq!(*through_filter, name != "plain", "{name}");
-    }
+    // Keep one packed copy; removing the plain one and the other frees
+    // 9000 + 1000.
+    assert_eq!((d.groups[0].wasted, d.wasted), (10_000, 10_000));
+    assert!(!d.estimated && !d.groups[0].estimated);
+    assert_eq!(d.groups[0].files[0].on_disk, Some(1000));
+
+    let fake = Fake {
+        on_disk: vec![("packed", Some(1000)), ("packed-too", None)],
+        ..Fake::default()
+    };
+    let d = run_fake(&root, &fake);
+    assert_eq!(d.wasted, 18_000, "the unknown one counts in full: 9000 + 9000");
+    assert!(d.estimated && d.groups[0].estimated);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -658,13 +737,10 @@ struct Fake {
     names_of: Vec<(&'static str, Vec<PathBuf>)>,
     /// Presses Stop on a given read.
     stop: Option<Arc<StopAt>>,
-    /// Names whose bytes Windows keeps elsewhere: `identify` says so, a data
-    /// handle through the filter doesn't.
-    backed: Vec<&'static str>,
-    /// Names whose data handle still claims to be backed.
-    stays_backed: Vec<&'static str>,
-    /// Names opened, and whether through the filter.
-    opened_as: Mutex<Vec<(String, bool)>>,
+    /// What these names take on the disk, instead of their size.
+    on_disk: Vec<(&'static str, Option<u64>)>,
+    /// Names whose real path can't be found.
+    no_real_path: Vec<PathBuf>,
     opened: Mutex<Vec<String>>,
     read_from: Mutex<Vec<String>>,
 }
@@ -693,7 +769,6 @@ struct FakeFile {
     read: bool,
     cloud: bool,
     touched: bool,
-    stays_backed: bool,
 }
 
 fn base(path: &Path) -> String {
@@ -750,25 +825,20 @@ impl FileSystem for Fake {
         if self.no_id.contains(&base(path).as_str()) {
             return Ok(Found::NoId);
         }
-        match Plain.identify(path)? {
-            Found::File(f) if self.backed.contains(&base(path).as_str()) => Ok(Found::Backed(f)),
-            other => Ok(other),
-        }
+        Plain.identify(path)
     }
 
-    fn open(&self, path: &Path, backed: bool) -> io::Result<FakeFile> {
+    fn open(&self, path: &Path) -> io::Result<FakeFile> {
         let name = base(path);
         self.opened.lock().unwrap().push(name.clone());
-        self.opened_as.lock().unwrap().push((name.clone(), backed));
         if self.cannot_open.contains(&name.as_str()) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
         Ok(FakeFile {
             stop: self.stop.clone(),
-            inner: Plain.open(path, backed)?,
+            inner: Plain.open(path)?,
             cloud: self.cloud_when_open.contains(&name.as_str()),
             touched: self.touched.contains(&name.as_str()),
-            stays_backed: self.stays_backed.contains(&name.as_str()),
             name,
             read: false,
         })
@@ -789,10 +859,7 @@ impl FileSystem for Fake {
             self.read_from.lock().unwrap().push(file.name.clone());
             self.hook(&file.name);
         }
-        match found {
-            Found::File(f) if file.stays_backed => Ok(Found::Backed(f)),
-            other => Ok(other),
-        }
+        Ok(found)
     }
 
     fn all_names(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
@@ -802,6 +869,20 @@ impl FileSystem for Fake {
             .find(|(n, _)| *n == name)
             .map(|(_, all)| all.clone())
             .ok_or_else(|| io::ErrorKind::Unsupported.into())
+    }
+
+    fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
+        if self.no_real_path.iter().any(|p| p == path) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        Plain.real_path(path)
+    }
+
+    fn on_disk(&self, path: &Path) -> Option<u64> {
+        match self.on_disk.iter().find(|(n, _)| *n == base(path)) {
+            Some((_, n)) => *n,
+            None => Plain.on_disk(path),
+        }
     }
 }
 
@@ -1139,11 +1220,7 @@ fn rounds_split_files_a_hash_could_not() {
         let seed = if i < 3 { 100 + i } else { i % 2 };
         let path = put(&root, &format!("{i:02}"), &content(seed, 70_000));
         let Ok(Found::File(facts)) = Plain.identify(&path) else { panic!() };
-        files.push(Candidate {
-            names: vec![path],
-            facts,
-            backed: false,
-        });
+        files.push(Candidate { names: vec![path], facts });
     }
     let mut lost = vec![None; files.len()];
     let progress = ScanProgress::default();
@@ -1168,11 +1245,7 @@ fn compare_with_an_anchor_returns_what_differs() {
     for (i, seed) in [1u8, 1, 2, 1, 3].iter().enumerate() {
         let path = put(&root, &format!("{i}"), &content(*seed, 300_000));
         let Ok(Found::File(facts)) = Plain.identify(&path) else { panic!() };
-        files.push(Candidate {
-            names: vec![path],
-            facts,
-            backed: false,
-        });
+        files.push(Candidate { names: vec![path], facts });
     }
     let mut lost = vec![None; files.len()];
     let (same, mut differ) = compare(&Plain, &files, &[0, 1, 2, 3, 4], Some(0), &mut lost, &ScanProgress::default());

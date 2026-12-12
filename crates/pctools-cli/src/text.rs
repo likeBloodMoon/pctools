@@ -171,12 +171,12 @@ pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
         d.root.display(),
         format_bytes(d.minimum_size)
     );
-    if d.root_left_out() {
+    if d.root_left_out {
         let _ = writeln!(
             out,
             "{} is left out because {}; --include-system looks there too.",
             d.root.display(),
-            pctools_core::duplicates::why_left_out(&d.root)
+            d.left_out.first().map_or("", |f| pctools_core::duplicates::why_left_out(f))
         );
         return out;
     } else if d.files == 0 {
@@ -186,7 +186,8 @@ pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
     } else {
         let _ = writeln!(
             out,
-            "{} could be freed by keeping one of each: {} in {}.",
+            "{}{} could be freed by keeping one of each: {} in {}.",
+            if d.estimated { "Up to " } else { "" },
             format_bytes(d.wasted),
             count(d.copies, "file"),
             count(d.group_count, "group")
@@ -201,7 +202,14 @@ pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
             format_bytes(g.size)
         );
         for m in &g.files {
-            let _ = writeln!(out, "    {}", m.names[0].display());
+            match m.on_disk.filter(|&n| n < g.size) {
+                Some(n) => {
+                    let _ = writeln!(out, "    {}  (takes {} on disk)", m.names[0].display(), format_bytes(n));
+                }
+                None => {
+                    let _ = writeln!(out, "    {}", m.names[0].display());
+                }
+            }
             for other in &m.names[1..] {
                 let _ = writeln!(out, "      the same file (a hard link): {}", other.display());
             }

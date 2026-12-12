@@ -1596,7 +1596,8 @@ pub fn drivers() -> Vec<pctools_core::drivers::Driver> {
 
 /// A finished search of a user folder: a twice-downloaded ISO, a phone
 /// video imported three times, a backup with a hard link, installers saved
-/// again and again, and a game file with a name outside the folder.
+/// again and again, and a compressed game file with a name outside the
+/// folder.
 pub fn duplicates() -> pctools_core::duplicates::Duplicates {
     use pctools_core::duplicates::{DEFAULT_MINIMUM, Duplicates, Group, Member, Skipped};
     // Whole strings rather than joins, so the separators are Windows' on
@@ -1608,17 +1609,26 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
             .collect(),
         links,
         elsewhere: Vec::new(),
+        // Set to the group's size below, unless a copy takes less.
+        on_disk: None,
+    };
+    // A copy takes its whole size on disk unless it says otherwise.
+    let group = |size: u64, mut files: Vec<Member>| {
+        for f in &mut files {
+            f.on_disk.get_or_insert(size);
+        }
+        Group::new(size, files)
     };
     let mb = 1024 * 1024;
     let mut groups = vec![
-        Group::new(
+        group(
             5_820 * mb,
             vec![
                 file(&[r"Downloads\Win11_24H2_EnglishInternational_x64.iso"], 1),
                 file(&[r"Desktop\ISO\Win11_24H2_EnglishInternational_x64.iso"], 1),
             ],
         ),
-        Group::new(
+        group(
             1_130 * mb,
             vec![
                 file(&[r"Pictures\Phone import 2025-08\VID_20250814_183201.mp4"], 1),
@@ -1626,24 +1636,26 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
                 file(&[r"Videos\Holiday\Lake day.mp4"], 1),
             ],
         ),
-        Group::new(
+        group(
             3_070 * mb,
             vec![
+                // Compressed by a tool such as CompactGUI.
                 Member {
                     elsewhere: vec![r"C:\Program Files\Game\Data\terrain_highres.pak".into()],
+                    on_disk: Some(2_150 * mb),
                     ..file(&[r"Games\Mods\terrain_highres.pak"], 2)
                 },
                 file(&[r"Downloads\terrain_highres.pak"], 1),
             ],
         ),
-        Group::new(
+        group(
             812 * mb,
             vec![
                 file(&[r"Documents\Backups\Project backup.zip", r"Documents\Projects\latest.zip"], 2),
                 file(&[r"Downloads\Project backup (1).zip"], 1),
             ],
         ),
-        Group::new(
+        group(
             245 * mb,
             vec![
                 file(&[r"Downloads\VSCodeUserSetup-x64-1.104.exe"], 1),
@@ -1654,7 +1666,7 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
         ),
     ];
     for (i, name) in ["DSC_0412.NEF", "DSC_0413.NEF", "DSC_0415.NEF", "DSC_0420.NEF"].iter().enumerate() {
-        groups.push(Group::new(
+        groups.push(group(
             (48 - i as u64) * mb,
             vec![
                 file(&[&format!(r"Pictures\Raw\2025-06 Wedding\{name}")], 1),
@@ -1662,7 +1674,7 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
             ],
         ));
     }
-    groups.push(Group::new(
+    groups.push(group(
         12 * mb + 1_337,
         vec![
             file(&[r"Documents\University\Thesis final.pdf"], 1),
@@ -1677,6 +1689,7 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
         group_count: groups.len() as u64,
         copies: groups.iter().map(|g| g.files.len() as u64).sum(),
         wasted: groups.iter().map(|g| g.wasted).sum(),
+        estimated: false,
         groups,
         files: 4_812,
         skipped: Skipped {
@@ -1688,6 +1701,7 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
             no_id: 0,
         },
         left_out: Vec::new(),
+        root_left_out: false,
         cancelled: false,
         duration_ms: 38_420,
     }

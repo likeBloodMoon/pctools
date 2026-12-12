@@ -1,7 +1,7 @@
 //! The duplicate finder on a real Windows file system: a hard link, a file
 //! marked offline, a symbolic link, an odd name, a long path, and files
-//! Windows compressed (CompactOS). Makes and removes a temporary folder; nothing else
-//! is touched.
+//! Windows compressed (CompactOS). Makes and removes a temporary folder;
+//! nothing else is touched.
 
 #![cfg(windows)]
 
@@ -10,18 +10,13 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use std::sync::Mutex;
-
 use pctools_core::duplicates::{FileSystem, Found, Options};
 use pctools_core::usage::ScanProgress;
 use pctools_win::duplicates::WinFiles;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_OFFLINE, FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, GetCompressedFileSizeW, GetShortPathNameW, LockFile,
-    SetFileAttributesW,
+    FILE_ATTRIBUTE_OFFLINE, GetCompressedFileSizeW, GetShortPathNameW, LockFile, SetFileAttributesW,
 };
-use windows::Win32::System::IO::DeviceIoControl;
-use windows::Win32::System::Ioctl::FSCTL_GET_EXTERNAL_BACKING;
 use windows::core::HSTRING;
 
 fn fresh(name: &str) -> PathBuf {
@@ -109,8 +104,18 @@ fn finds_exactly_the_copies() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-/// Compresses files the way CompactOS does. False, with the reason
-/// printed, when `compact` couldn't.
+/// What a file takes on the disk, as Explorer's "Size on disk" counts it.
+fn on_disk(path: &Path) -> u64 {
+    let mut high = 0u32;
+    // SAFETY: a valid path string, and `high` is writable.
+    let low = unsafe { GetCompressedFileSizeW(&HSTRING::from(path.as_os_str()), Some(&mut high)) };
+    (high as u64) << 32 | low as u64
+}
+
+/// Compresses files the way CompactOS does and checks that they now take
+/// less room than their size. False, with a SKIPPED line in the log, when
+/// `compact` can't run here; when it says it worked, the files must be
+/// smaller on disk.
 fn compact(files: &[PathBuf]) -> bool {
     let out = std::process::Command::new(pctools_win::process::windows_tool("compact.exe"))
         .args(["/c", "/exe:xpress4k"])
@@ -119,9 +124,14 @@ fn compact(files: &[PathBuf]) -> bool {
         .unwrap();
     println!("compact: {}", String::from_utf8_lossy(&out.stdout));
     if !out.status.success() {
-        println!("compact couldn't compress here ({}); nothing to test", out.status);
+        println!("SKIPPED: compact couldn't compress here ({})", out.status);
+        return false;
     }
-    out.status.success()
+    for f in files {
+        let size = std::fs::metadata(f).unwrap().len();
+        assert!(on_disk(f) < size, "{} takes {} of {size} bytes on disk", f.display(), on_disk(f));
+    }
+    true
 }
 
 fn names_in(d: &pctools_core::duplicates::Duplicates) -> Vec<Vec<OsString>> {
@@ -131,82 +141,10 @@ fn names_in(d: &pctools_core::duplicates::Duplicates) -> Vec<Vec<OsString>> {
         .collect()
 }
 
-/// What a file takes on the disk, or None if it can't be read.
-fn on_disk(path: &Path) -> Option<u64> {
-    let mut high = 0u32;
-    // SAFETY: a valid path string, and `high` is writable.
-    let low = unsafe { GetCompressedFileSizeW(&HSTRING::from(path.as_os_str()), Some(&mut high)) };
-    (low != u32::MAX).then_some((high as u64) << 32 | low as u64)
-}
-
-/// Asks Windows' overlay filter whether it keeps the file's bytes
-/// elsewhere: how many bytes it answered with, or the error.
-fn external_backing(file: &std::fs::File) -> Result<u32, windows::core::HRESULT> {
-    use std::os::windows::io::AsRawHandle;
-    let mut out = [0u8; 256];
-    let mut returned = 0u32;
-    // SAFETY: the output buffer is valid and writable for its length.
-    unsafe {
-        DeviceIoControl(
-            HANDLE(file.as_raw_handle()),
-            FSCTL_GET_EXTERNAL_BACKING,
-            None,
-            0,
-            Some(out.as_mut_ptr().cast()),
-            out.len() as u32,
-            Some(&mut returned),
-            None,
-        )
-    }
-    .map(|()| returned)
-    .map_err(|e| e.code())
-}
-
-/// Compressed for certain: it takes less room than its size, or Windows'
-/// overlay filter says it keeps the bytes elsewhere.
-fn is_compressed(path: &Path, size: u64) -> bool {
-    on_disk(path).is_some_and(|n| n < size) || std::fs::File::open(path).is_ok_and(|f| external_backing(&f).is_ok())
-}
-
-/// Everything a compressed file looks like from each kind of handle, printed
-/// so that a failing run says why: what the overlay filter answers, and what
-/// a handle opened as the name itself and a normal handle read and report.
-fn describe(path: &Path, expected: &[u8]) {
-    use std::io::{Read, Seek};
-    use std::os::windows::fs::OpenOptionsExt;
-    println!("{}: {} bytes, {:?} on disk", path.display(), expected.len(), on_disk(path));
-    println!("  identify: {:?}", WinFiles.identify(path));
-    for (how, flags) in [
-        (
-            "as the name itself, no recall",
-            FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_OPEN_NO_RECALL.0,
-        ),
-        ("normally", 0),
-    ] {
-        let Ok(mut f) = std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path) else {
-            println!("  {how}: can't open");
-            continue;
-        };
-        let backing = external_backing(&f);
-        let meta = f.metadata().map(|m| (m.len(), format!("{:#x}", m.file_attributes())));
-        // From the middle, where the test's bytes aren't zeros: a sparse,
-        // raw stream would read zeros there.
-        let at = expected.len() / 2;
-        let mut got = [0u8; 16];
-        let read = f
-            .seek(std::io::SeekFrom::Start(at as u64))
-            .and_then(|_| f.read(&mut got))
-            .map_err(|e| e.kind());
-        println!(
-            "  {how}: external backing {backing:?}, size and attributes {meta:?}, bytes at {at}: {read:?} {got:?}, as written: {}",
-            read.is_ok_and(|n| got[..n] == expected[at..at + n])
-        );
-    }
-}
-
-/// Files Windows compressed with `compact /exe` show no reparse point; only
-/// its overlay filter knows them. Identical ones match each other and a
-/// plain copy, one a byte apart doesn't, and none is counted as changed.
+/// Files Windows compressed with `compact /exe` show no reparse point, and
+/// opened as the name itself they still hand over their real bytes: were
+/// the raw stream read, all three would read alike and three.bin would join
+/// the group. The space freed is what they take on disk.
 #[test]
 fn compressed_files_are_compared_by_their_real_bytes() {
     let root = fresh("wof");
@@ -217,16 +155,13 @@ fn compressed_files_are_compared_by_their_real_bytes() {
     for (path, b) in packed.iter().zip([&bytes, &bytes, &other]) {
         put(path, b);
     }
-    // Compressed for certain only if they take less room than their size.
-    if !compact(&packed) || !packed.iter().all(|p| is_compressed(p, 400_000)) {
-        println!("the files weren't compressed here; nothing to test");
+    if !compact(&packed) {
         let _ = std::fs::remove_dir_all(&root);
         return;
     }
     // Written after compact ran, so it stays a plain file.
-    put(&root.join("plain.bin"), &bytes);
-    describe(&packed[0], &bytes);
-    describe(&root.join("plain.bin"), &bytes);
+    let plain = root.join("plain.bin");
+    put(&plain, &bytes);
 
     let options = Options {
         minimum_size: 1,
@@ -236,6 +171,12 @@ fn compressed_files_are_compared_by_their_real_bytes() {
     println!("{}", serde_json::to_string_pretty(&d).unwrap());
     assert_eq!(names_in(&d), [["one.bin", "plain.bin", "two.bin"]]);
     assert_eq!(d.skipped, Default::default(), "none counted as changed");
+    // Keep the copy that takes the least; the others free what they take.
+    let sizes = [on_disk(&packed[0]), on_disk(&plain), on_disk(&packed[1])];
+    let on_disk_seen: Vec<_> = d.groups[0].files.iter().map(|m| m.on_disk).collect();
+    assert_eq!(on_disk_seen, sizes.map(Some));
+    assert_eq!(d.wasted, sizes.iter().sum::<u64>() - sizes.iter().min().unwrap());
+    assert!(!d.estimated);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -248,11 +189,10 @@ fn lock_start(file: &std::fs::File) {
 }
 
 /// WinFiles, except that right after the victim is identified its name is
-/// taken by a symbolic link to `target`. What identify said is kept.
+/// taken by a symbolic link to `target`.
 struct Swapped {
     victim: PathBuf,
     target: PathBuf,
-    seen: Mutex<Option<Found>>,
 }
 
 impl FileSystem for Swapped {
@@ -265,15 +205,14 @@ impl FileSystem for Swapped {
     fn identify(&self, path: &Path) -> std::io::Result<Found> {
         let found = WinFiles.identify(path)?;
         if path == self.victim {
-            *self.seen.lock().unwrap() = Some(found);
             std::fs::remove_file(path).unwrap();
             std::os::windows::fs::symlink_file(&self.target, path).unwrap();
         }
         Ok(found)
     }
 
-    fn open(&self, path: &Path, backed: bool) -> std::io::Result<std::fs::File> {
-        WinFiles.open(path, backed)
+    fn open(&self, path: &Path) -> std::io::Result<std::fs::File> {
+        WinFiles.open(path)
     }
 
     fn state(&self, file: &std::fs::File) -> std::io::Result<Found> {
@@ -282,6 +221,14 @@ impl FileSystem for Swapped {
 
     fn all_names(&self, path: &Path) -> std::io::Result<Vec<PathBuf>> {
         WinFiles.all_names(path)
+    }
+
+    fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        WinFiles.real_path(path)
+    }
+
+    fn on_disk(&self, path: &Path) -> Option<u64> {
+        WinFiles.on_disk(path)
     }
 }
 
@@ -296,7 +243,7 @@ fn a_link_put_in_a_files_place_is_never_followed() {
         put(&root.join(name), &bytes);
     }
     if std::os::windows::fs::symlink_file(root.join("a.bin"), root.join("probe")).is_err() {
-        println!("symbolic links can't be made here; nothing to test");
+        println!("SKIPPED: symbolic links can't be made here");
         let _ = std::fs::remove_dir_all(&root);
         return;
     }
@@ -309,7 +256,6 @@ fn a_link_put_in_a_files_place_is_never_followed() {
     let fs = Swapped {
         victim: std::path::absolute(root.join("victim.bin")).unwrap(),
         target: root.join("gone.bin"),
-        seen: Mutex::new(None),
     };
     let d = pctools_core::duplicates::find(&root, &options, &fs, &ScanProgress::default()).unwrap();
     println!("{}", serde_json::to_string_pretty(&d).unwrap());
@@ -371,11 +317,9 @@ fn every_name_of_a_hard_linked_file_is_found() {
 }
 
 /// A link that takes a compressed file's name between the look at it and
-/// the reading: whichever way the file is opened (as the name itself, or
-/// through the filter if Windows says it keeps the bytes elsewhere), the
-/// link's target is never read. Its first bytes are locked, so a read would
-/// have made it unreadable; the checks before the first byte make it
-/// changed.
+/// the reading is opened as the link itself, so its target is never read:
+/// its first bytes are locked, and a read would have made it unreadable
+/// instead of changed.
 #[test]
 fn a_link_put_in_a_compressed_files_place_is_not_read() {
     let root = fresh("swap-packed");
@@ -389,8 +333,10 @@ fn a_link_put_in_a_compressed_files_place_is_not_read() {
     let probe = root.join("probe");
     let can_link = std::os::windows::fs::symlink_file(&target, &probe).is_ok();
     let _ = std::fs::remove_file(&probe);
+    if !can_link {
+        println!("SKIPPED: symbolic links can't be made here");
+    }
     if !can_link || !compact(&[root.join("victim.bin")]) {
-        println!("symbolic links or compact aren't available here; nothing to test");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&elsewhere);
         return;
@@ -400,7 +346,6 @@ fn a_link_put_in_a_compressed_files_place_is_not_read() {
     let fs = Swapped {
         victim: std::path::absolute(root.join("victim.bin")).unwrap(),
         target: target.clone(),
-        seen: Mutex::new(None),
     };
     let options = Options {
         minimum_size: 1,
@@ -409,7 +354,6 @@ fn a_link_put_in_a_compressed_files_place_is_not_read() {
     };
     let d = pctools_core::duplicates::find(&root, &options, &fs, &ScanProgress::default()).unwrap();
     println!("{}", serde_json::to_string_pretty(&d).unwrap());
-    println!("identify said {:?} before the swap", fs.seen.lock().unwrap());
     assert_eq!(names_in(&d), [["a.bin", "b.bin"]]);
     assert_eq!((d.skipped.changed, d.skipped.unreadable), (1, 0), "the target was never read");
     drop(held);
@@ -471,9 +415,9 @@ fn a_left_out_folder_is_left_out_however_it_is_spelled() {
         Some(s) => {
             println!("short name: {}", s.display());
             expect_left_out(&run(&root, &s).unwrap(), "left out by its 8.3 name");
-            assert!(run(&s, &keep).unwrap().root_left_out(), "searched by its 8.3 name");
+            assert!(run(&s, &keep).unwrap().root_left_out, "searched by its 8.3 name");
         }
-        None => println!("this volume keeps no 8.3 names; skipping those"),
+        None => println!("SKIPPED: this volume keeps no 8.3 names"),
     }
 
     let outside = fresh("spelled-junction");
@@ -483,9 +427,9 @@ fn a_left_out_folder_is_left_out_however_it_is_spelled() {
         let d = run(&root, &keep).unwrap();
         expect_left_out(&d, "a junction inside the root");
         assert_eq!(d.skipped.special, 1, "the junction is passed over, not followed");
-        assert!(run(&into_keep, &keep).unwrap().root_left_out(), "searched through a junction");
+        assert!(run(&into_keep, &keep).unwrap().root_left_out, "searched through a junction");
     } else {
-        println!("junctions can't be made here; skipping those");
+        println!("SKIPPED: junctions can't be made here");
     }
     // The junction inside the root is gone before the other spellings run.
     let _ = std::fs::remove_dir(&into_root);
@@ -495,7 +439,7 @@ fn a_left_out_folder_is_left_out_however_it_is_spelled() {
     let device = PathBuf::from(format!(r"\\.\{}", root.display()));
     match run(&device, &keep) {
         Ok(d) => expect_left_out(&d, "the device form of the root"),
-        Err(e) => println!("the device form can't be listed here ({e}); skipping it"),
+        Err(e) => println!("SKIPPED: the device form can't be listed here ({e})"),
     }
 
     let _ = std::fs::remove_dir(&into_keep);

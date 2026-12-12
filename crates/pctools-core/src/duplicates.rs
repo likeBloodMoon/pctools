@@ -80,10 +80,6 @@ pub struct Facts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
     File(Facts),
-    /// A file whose bytes Windows keeps elsewhere and hands over through its
-    /// own filter (compressed with CompactOS, or backed by a system image).
-    /// Only `identify` says so; its data is opened through the filter.
-    Backed(Facts),
     /// The data is somewhere else, such as a cloud placeholder.
     NotHere,
     /// A link, a junction or another special entry: not followed, not read.
@@ -102,14 +98,18 @@ pub trait FileSystem: Sync {
     fn not_on_this_pc(&self, listed: &Metadata) -> bool;
     /// What is behind a name, without reading data or following a link.
     fn identify(&self, path: &Path) -> io::Result<Found>;
-    /// Opens a file's data: through Windows' filter if `identify` said it
-    /// is backed elsewhere, otherwise as the name itself. Must never start
-    /// a download.
-    fn open(&self, path: &Path, backed: bool) -> io::Result<Self::File>;
+    /// Opens a file's data as the name itself, never following a link that
+    /// took its place and never starting a download.
+    fn open(&self, path: &Path) -> io::Result<Self::File>;
     /// What an open file is now.
     fn state(&self, file: &Self::File) -> io::Result<Found>;
     /// Every name the file behind `path` has on its volume.
     fn all_names(&self, path: &Path) -> io::Result<Vec<PathBuf>>;
+    /// The folder or file `path` really is, links and short names resolved.
+    fn real_path(&self, path: &Path) -> io::Result<PathBuf>;
+    /// What the file takes on the disk, less than its size when it is
+    /// compressed or sparse; None when that can't be read.
+    fn on_disk(&self, path: &Path) -> Option<u64>;
 }
 
 /// The file system through std. Enough on Linux, where hard links are
@@ -148,7 +148,7 @@ impl FileSystem for StdFiles {
         Ok(Self::found(&std::fs::symlink_metadata(path)?))
     }
 
-    fn open(&self, path: &Path, _backed: bool) -> io::Result<std::fs::File> {
+    fn open(&self, path: &Path) -> io::Result<std::fs::File> {
         std::fs::File::open(path)
     }
 
@@ -159,6 +159,16 @@ impl FileSystem for StdFiles {
     /// Unix keeps no list of a file's names.
     fn all_names(&self, _path: &Path) -> io::Result<Vec<PathBuf>> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn real_path(&self, path: &Path) -> io::Result<PathBuf> {
+        std::fs::canonicalize(path)
+    }
+
+    fn on_disk(&self, path: &Path) -> Option<u64> {
+        use std::os::unix::fs::MetadataExt;
+        // Unix counts allocated 512-byte blocks.
+        std::fs::symlink_metadata(path).ok().map(|m| m.blocks().saturating_mul(512))
     }
 }
 
@@ -177,6 +187,9 @@ pub struct Member {
     /// list them.
     #[serde(serialize_with = "lossy_all")]
     pub elsewhere: Vec<PathBuf>,
+    /// What it takes on the disk: less than its size when it is compressed
+    /// or sparse. None when that couldn't be read.
+    pub on_disk: Option<u64>,
 }
 
 impl Member {
@@ -191,8 +204,11 @@ pub struct Group {
     /// Size of each one.
     pub size: u64,
     pub files: Vec<Member>,
-    /// What keeping one and removing the others would free.
+    /// The disk space that keeping one and removing the others would free.
     pub wasted: u64,
+    /// A file's space on disk couldn't be read, so its full size was
+    /// counted: `wasted` is the most it could be.
+    pub estimated: bool,
 }
 
 impl Group {
@@ -203,13 +219,26 @@ impl Group {
             f.elsewhere.sort();
         }
         files.sort_by(|a, b| a.names.cmp(&b.names));
+        // What removing each one frees: its space on disk, or its size when
+        // that's unknown.
+        let freed: Vec<u64> = files
+            .iter()
+            .filter(|f| f.freeable())
+            .map(|f| f.on_disk.unwrap_or(size).min(size))
+            .collect();
+        let sum = freed.iter().fold(0u64, |a, &b| a.saturating_add(b));
         // Keep a file with names elsewhere if there is one: removing its
-        // names here would free nothing anyway.
-        let freeable = files.iter().filter(|f| f.freeable()).count() as u64;
-        let removable = freeable.min(files.len() as u64 - 1);
+        // names here would free nothing anyway. Otherwise keep the one that
+        // takes the least room.
+        let wasted = if freed.len() < files.len() {
+            sum
+        } else {
+            sum - freed.iter().min().copied().unwrap_or(0)
+        };
         Self {
             size,
-            wasted: size.saturating_mul(removable),
+            wasted,
+            estimated: files.iter().any(|f| f.on_disk.is_none()),
             files,
         }
     }
@@ -303,22 +332,20 @@ pub struct Duplicates {
     pub group_count: u64,
     pub copies: u64,
     pub wasted: u64,
+    /// Some file's space on disk couldn't be read: `wasted` is the most it
+    /// could be.
+    pub estimated: bool,
     /// Names of files at or over the minimum size that were looked at.
     pub files: u64,
     pub skipped: Skipped,
     /// Folders not searched because Windows and programs keep copies there
-    /// on purpose.
+    /// on purpose; when the root is in one, that folder alone.
     #[serde(serialize_with = "lossy_all")]
     pub left_out: Vec<PathBuf>,
+    /// The folder searched is in one of those left out, so nothing was.
+    pub root_left_out: bool,
     pub cancelled: bool,
     pub duration_ms: u64,
-}
-
-impl Duplicates {
-    /// The folder searched is itself one of those left out.
-    pub fn root_left_out(&self) -> bool {
-        self.left_out.first() == Some(&self.root) && self.files == 0
-    }
 }
 
 /// Why a folder is left out, to finish "left out because …".
@@ -424,6 +451,36 @@ fn within_as(path: &[u8], folder: &[u8], windows: bool) -> bool {
     p.len() >= f.len() && p[..f.len()].eq_ignore_ascii_case(&f) && (p.len() == f.len() || p[f.len()] == sep || f.last() == Some(&sep))
 }
 
+/// The drive a path is on, as compared for `same_drive`: `c:` or
+/// `\\server\share` on Windows; on Unix everything is one tree.
+fn drive_key(path: &[u8], windows: bool) -> Vec<u8> {
+    if !windows {
+        return Vec::new();
+    }
+    let key = folder_key(path, windows);
+    let end = if key.starts_with(br"\\") {
+        // \\server\share: up to the separator after the share's name.
+        key.iter()
+            .enumerate()
+            .filter(|(_, c)| **c == b'\\')
+            .nth(3)
+            .map_or(key.len(), |(i, _)| i)
+    } else if key.get(1) == Some(&b':') {
+        2
+    } else {
+        key.len()
+    };
+    key[..end].to_ascii_lowercase()
+}
+
+fn same_drive_as(a: &[u8], b: &[u8], windows: bool) -> bool {
+    drive_key(a, windows) == drive_key(b, windows)
+}
+
+fn same_drive(a: &Path, b: &Path) -> bool {
+    same_drive_as(a.as_os_str().as_encoded_bytes(), b.as_os_str().as_encoded_bytes(), cfg!(windows))
+}
+
 fn within(path: &Path, folder: &Path) -> bool {
     within_as(
         path.as_os_str().as_encoded_bytes(),
@@ -448,12 +505,12 @@ struct Roots<'a> {
 }
 
 impl Roots<'_> {
-    /// Whether `path`, under the root as given, is a folder to leave out,
+    /// The folder to leave out that `path`, under the root as given, is in,
     /// written either way. The walk never follows a link, so the real path
     /// of anything it lists is the real root plus the same names.
-    fn left_out(&self, path: &Path) -> bool {
+    fn left_out_by(&self, path: &Path) -> Option<&PathBuf> {
         let real = self.real.join(path.strip_prefix(self.given).unwrap_or(path));
-        self.leave_out.iter().any(|f| within(path, f) || within(&real, f))
+        self.leave_out.iter().find(|f| within(path, f) || within(&real, f))
     }
 }
 
@@ -474,7 +531,7 @@ fn list<F: FileSystem>(queue: &WorkQueue, roots: &Roots, options: &Options, fs: 
                     } else if kind.is_dir() {
                         if fs.not_on_this_pc(&meta) {
                             out.skipped.not_on_this_pc += 1;
-                        } else if roots.left_out(&path) {
+                        } else if roots.left_out_by(&path).is_some() {
                             out.left_out.push(path);
                         } else {
                             found.push((path, 0));
@@ -517,29 +574,41 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
         group_count: 0,
         copies: 0,
         wasted: 0,
+        estimated: false,
         files: 0,
         skipped: Skipped::default(),
         left_out: Vec::new(),
+        root_left_out: false,
         cancelled: false,
         duration_ms: 0,
     };
     // Checked before anything is read, so a missing folder is an error.
     std::fs::read_dir(root)?;
-    // Short 8.3 names, junctions and device paths reach the same folders
-    // by other spellings; the real paths settle it. A root
-    // whose real path can't be had isn't searched: a folder to leave out
-    // could hide behind it.
-    let real_root = std::fs::canonicalize(root)
-        .map_err(|e| io::Error::new(e.kind(), format!("can't tell which folder {} really is: {e}", root.display())))?;
+    // Short 8.3 names, junctions and device paths reach the same folders by
+    // other spellings; the real paths settle it. Some RAM disks and virtual
+    // drives can't say what their folders really are: those are compared as
+    // written, unless a folder to leave out is on the same drive, where
+    // another spelling could reach it.
+    let real_root = match fs.real_path(root) {
+        Ok(real) => real,
+        Err(_) if !options.leave_out.iter().any(|f| same_drive(root, f)) => root.clone(),
+        Err(e) => {
+            return Err(io::Error::new(
+                e.kind(),
+                "Windows couldn't say which folder this really is, so it isn't searched: a Windows folder could be behind it",
+            ));
+        }
+    };
     let mut leave_out = options.leave_out.clone();
-    leave_out.extend(options.leave_out.iter().filter_map(|f| std::fs::canonicalize(f).ok()));
+    leave_out.extend(options.leave_out.iter().filter_map(|f| fs.real_path(f).ok()));
     let roots = Roots {
         given: root,
         real: &real_root,
         leave_out,
     };
-    if roots.left_out(root) {
-        result.left_out.push(root.to_path_buf());
+    if let Some(folder) = roots.left_out_by(root) {
+        result.left_out.push(folder.clone());
+        result.root_left_out = true;
         return Ok(result);
     }
 
@@ -613,7 +682,7 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
             // Compared by real path: the listing keeps the root as typed,
             // short 8.3 names included, and the file system answers with
             // long ones.
-            let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let real = |p: &Path| fs.real_path(p).unwrap_or_else(|_| p.to_path_buf());
             let have: Vec<PathBuf> = m.names.iter().map(|n| real(n)).collect();
             for name in all {
                 let r = real(&name);
@@ -641,6 +710,7 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
     result.group_count = result.groups.len() as u64;
     result.copies = result.groups.iter().map(|g| g.files.len() as u64).sum();
     result.wasted = result.groups.iter().fold(0u64, |sum, g| sum.saturating_add(g.wasted));
+    result.estimated = result.groups.iter().any(|g| g.estimated);
     result.cancelled = progress.cancel.load(Ordering::Relaxed);
     result.duration_ms = started.elapsed().as_millis() as u64;
     Ok(result)
@@ -683,8 +753,6 @@ fn compare_sizes<F: FileSystem>(
 struct Candidate {
     names: Vec<PathBuf>,
     facts: Facts,
-    /// How its data is opened; decided once, not compared.
-    backed: bool,
 }
 
 /// The groups among names listed with `size` bytes. A hard-linked name that
@@ -704,18 +772,17 @@ fn same_size<F: FileSystem>(
     for name in names {
         progress.files.fetch_add(1, Ordering::Relaxed);
         match fs.identify(name) {
-            Ok(found @ (Found::File(facts) | Found::Backed(facts))) if facts.size == size => match by_id.entry(facts.id) {
+            Ok(Found::File(facts)) if facts.size == size => match by_id.entry(facts.id) {
                 Entry::Occupied(e) => files[*e.get()].names.push(name.clone()),
                 Entry::Vacant(e) => {
                     e.insert(files.len());
                     files.push(Candidate {
                         names: vec![name.clone()],
                         facts,
-                        backed: matches!(found, Found::Backed(_)),
                     });
                 }
             },
-            Ok(Found::File(facts) | Found::Backed(facts)) => match moved.map(|m| m.lock()) {
+            Ok(Found::File(facts)) => match moved.map(|m| m.lock()) {
                 Some(Ok(mut m)) if facts.links > 1 => m.push((name.clone(), facts.size)),
                 _ => skipped.changed += 1,
             },
@@ -758,6 +825,7 @@ fn same_size<F: FileSystem>(
                     names: files[i].names.clone(),
                     links: files[i].facts.links,
                     elsewhere: Vec::new(),
+                    on_disk: fs.on_disk(&files[i].names[0]),
                 })
                 .collect();
             Group::new(size, members)
@@ -783,7 +851,6 @@ fn unchanged<F: FileSystem>(fs: &F, file: &F::File, then: &Facts) -> Result<(), 
     match fs.state(file) {
         Ok(Found::File(now)) if now == *then => Ok(()),
         Ok(Found::NotHere) => Err(Lost::NotHere),
-        // Anything else isn't the plain file that was looked at.
         Ok(_) => Err(Lost::Changed),
         Err(_) => Err(Lost::Unreadable),
     }
@@ -792,7 +859,7 @@ fn unchanged<F: FileSystem>(fs: &F, file: &F::File, then: &Facts) -> Result<(), 
 /// Opens a candidate's data, but only if it is still the same file and its
 /// data is still on this PC: checked before the first byte is read.
 fn open<F: FileSystem>(fs: &F, c: &Candidate) -> Result<F::File, Lost> {
-    let file = fs.open(&c.names[0], c.backed).map_err(|_| Lost::Unreadable)?;
+    let file = fs.open(&c.names[0]).map_err(|_| Lost::Unreadable)?;
     unchanged(fs, &file, &c.facts)?;
     Ok(file)
 }

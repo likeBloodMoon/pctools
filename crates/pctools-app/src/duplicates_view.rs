@@ -246,19 +246,23 @@ fn status(v: &DuplicatesView, ui: &mut Ui, is_admin: bool) {
         );
         ui.add_space(6.0);
     }
-    if found.root_left_out() {
+    if found.root_left_out {
+        let why = found.left_out.first().map_or("", |f| why_left_out(f));
         ui::info_bar(
             ui,
             Level::Info,
             "Left out",
-            &format!("{} is left out because {}.", found.root.display(), why_left_out(&found.root)),
+            &format!(
+                "{} isn't searched because {why}. Pick a folder of your own, such as Documents or Downloads.",
+                found.root.display()
+            ),
         );
         return;
     }
     if found.group_count > 0 {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(format!("{} could be freed", format_bytes(found.wasted)))
+                RichText::new(format!("{}{} could be freed", up_to(found.estimated), format_bytes(found.wasted)))
                     .size(18.0)
                     .strong(),
             );
@@ -352,6 +356,11 @@ fn name_and_folder(path: &Path) -> (String, String) {
     (name, parts.next().unwrap_or_default().to_string())
 }
 
+/// "up to " before a figure that is the most it could be.
+fn up_to(estimated: bool) -> &'static str {
+    if estimated { "up to " } else { "" }
+}
+
 /// "in Downloads, Desktop and 2 more folders": where the copies are.
 fn places(g: &Group) -> String {
     let mut folders: Vec<String> = Vec::new();
@@ -384,7 +393,12 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
     let open = v.open.contains(&key);
     let name = title(g);
     let linked = g.files.iter().any(|m| m.links > 1);
-    let description = format!("{} copies of {}, {}", g.files.len(), format_bytes(g.size), places(g));
+    let mut description = format!("{} copies of {}, {}", g.files.len(), format_bytes(g.size), places(g));
+    match g.files.iter().filter(|m| m.on_disk.is_some_and(|n| n < g.size)).count() {
+        0 => {}
+        1 => description.push_str(", one takes less on disk"),
+        n => description.push_str(&format!(", {n} take less on disk")),
+    }
     ui.style_mut().interaction.selectable_labels = false;
     let row = ui::settings_row(ui, icon::COPY, &name, &description, |ui| {
         ui.label(RichText::new(if open { icon::CARET_UP } else { icon::CARET_DOWN }).color(pal.text2));
@@ -395,7 +409,11 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
         });
         ui::fixed(ui, 80.0, egui::Align::Max, |ui| {
             ui.label(RichText::new(format_bytes(g.wasted)).strong())
-                .on_hover_text("Space you would get back by keeping one copy")
+                .on_hover_text(if g.estimated {
+                    "At most this much disk space back by keeping one copy: a copy's size on disk couldn't be read"
+                } else {
+                    "Disk space you would get back by keeping one copy"
+                })
         });
     });
     let row = row
@@ -406,7 +424,11 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
         egui::WidgetInfo::labeled(
             egui::Role::Button,
             true,
-            format!("{name}: {description}. {} could be freed.", format_bytes(g.wasted)),
+            format!(
+                "{name}: {description}. {}{} could be freed.",
+                up_to(g.estimated),
+                format_bytes(g.wasted)
+            ),
         )
     });
     ui::focus_ring(ui, &row, row.rect);
@@ -422,6 +444,12 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
             for (i, m) in g.files.iter().enumerate() {
                 ui.push_id(i, |ui| {
                     path_line(ui, icon::FILE, &m.names[0], "");
+                    if let Some(n) = m.on_disk.filter(|&n| n < g.size) {
+                        ui.horizontal(|ui| {
+                            ui.add_space(22.0);
+                            ui::caption(ui, &format!("Takes {} on disk: it is compressed or sparse.", format_bytes(n)));
+                        });
+                    }
                     for other in &m.names[1..] {
                         path_line(ui, icon::LINK, other, "Same file, another name:");
                     }
@@ -539,6 +567,7 @@ mod tests {
             names: vec![PathBuf::from(p)],
             links: 1,
             elsewhere: Vec::new(),
+            on_disk: Some(5),
         };
         let g = Group::new(5, vec![member("/u/Downloads/a"), member("/u/Downloads/b")]);
         assert_eq!(places(&g), "all in Downloads");
