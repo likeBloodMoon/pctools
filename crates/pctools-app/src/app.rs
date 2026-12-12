@@ -137,6 +137,7 @@ pub struct PcToolsApp {
     pub diagnose: crate::diagnose::DiagnosePage,
     pub winspace: crate::winspace::WinSpace,
     pub drives: crate::drives::Drives,
+    pub duplicates: crate::duplicates_view::DuplicatesView,
     /// Ctrl+K.
     search: crate::search::Search,
     /// Drive space and wear over time, reread after each health check.
@@ -201,6 +202,7 @@ impl PcToolsApp {
             diagnose: crate::diagnose::DiagnosePage::default(),
             winspace: crate::winspace::WinSpace::default(),
             drives: crate::drives::Drives::default(),
+            duplicates: crate::duplicates_view::DuplicatesView::new(),
             search: crate::search::Search::default(),
             disk_history: Vec::new(),
             disk_history_for: None,
@@ -266,7 +268,7 @@ impl PcToolsApp {
     fn mark(&self, page: Page) -> ui::NavMark {
         let busy = match page {
             Page::Dashboard | Page::Health => self.health.is_running(),
-            Page::Storage => self.scan.job.is_running() || self.drives.busy(),
+            Page::Storage => self.scan.job.is_running() || self.drives.busy() || self.duplicates.busy(),
             Page::Maintenance => self.maintenance.job.is_running() || self.maintenance.schedules.busy(),
             Page::Diagnose => self.diagnose.busy(),
             Page::Repair => self.repair.busy(),
@@ -550,6 +552,7 @@ impl PcToolsApp {
         self.maintenance.job.poll();
         if self.health.is_running()
             || self.scan.job.is_running()
+            || self.duplicates.busy()
             || self.maintenance.job.is_running()
             || self.network.busy()
             || self.tweaks.busy()
@@ -709,6 +712,10 @@ impl PcToolsApp {
             Target::BuiltinApps => {
                 self.software.show_builtin();
                 self.page = Page::Software;
+            }
+            Target::Duplicates => {
+                self.duplicates.reveal = Some(std::time::Instant::now());
+                self.page = Page::Storage;
             }
             Target::Help(topic) => ui::open_help(ctx, topic),
         }

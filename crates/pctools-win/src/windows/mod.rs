@@ -38,6 +38,7 @@ pub(crate) fn drivers() -> Result<Vec<pctools_core::drivers::Driver>> {
         })
         .collect())
 }
+pub(crate) mod dupes;
 mod elevation;
 pub(crate) mod eventlog;
 mod events;

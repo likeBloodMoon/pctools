@@ -12,6 +12,7 @@ mod demo;
 mod diagnose;
 mod drivers_view;
 mod drives;
+mod duplicates_view;
 mod history;
 mod job;
 mod maintenance;

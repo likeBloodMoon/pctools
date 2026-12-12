@@ -319,6 +319,14 @@ pub const TOPICS: &[Topic] = &[
         "PC Tools pings the router and the internet side by side, so loss on one but not the other shows where it starts.",
         "Restart the modem, check its cable, and if it keeps happening, report it to the provider with these numbers.",
     ),
+    // Storage
+    t(
+        "storage/duplicates",
+        "Identical files",
+        "Two or more files with exactly the same bytes: a download saved twice, photos imported again, a backup copy left in place. Every copy past the first takes space for nothing.",
+        "PC Tools lists the files of the same size, compares their first and last few KB, then reads the rest side by side and compares every byte, so a match is never a guess. Several names for one file (hard links) count as one file. Files only in OneDrive or another cloud aren't opened, so nothing is downloaded. Windows, Program Files and ProgramData are left out.",
+        "Open a group and decide which copy to keep. PC Tools never deletes anything: show a copy in Explorer and remove it there if you don't need it. Leave copies inside a program's own folder alone; the program expects them.",
+    ),
     // What Windows itself uses
     t(
         "windows-space/component-store",

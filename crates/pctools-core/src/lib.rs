@@ -15,6 +15,7 @@ pub mod crashes;
 pub mod diskhistory;
 pub mod drivers;
 pub mod drives;
+pub mod duplicates;
 pub mod exit;
 pub mod format;
 pub mod growth;

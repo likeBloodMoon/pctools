@@ -132,7 +132,11 @@ fn render() {
         Ok("light") => ThemeChoice::Light,
         _ => ThemeChoice::Dark,
     };
-    let (w, h, ppp) = (1600.0_f32, 1000.0_f32, 1.0_f32);
+    let w = std::env::var("PCTOOLS_SHOTS_WIDTH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1600.0_f32);
+    let (h, ppp) = (1000.0_f32, 1.0_f32);
     let ctx = egui::Context::default();
     let mut app = PcToolsApp::with_context(
         &ctx,
@@ -194,7 +198,7 @@ fn render() {
 
     // Tabs and opened rows that the pages above don't show.
     type Setup = fn(&mut PcToolsApp);
-    let tabs: [(&str, Setup); 4] = [
+    let tabs: [(&str, Setup); 10] = [
         ("autostart", |a| {
             a.page = Page::Diagnose;
             a.diagnose.show_autostart();
@@ -210,6 +214,67 @@ fn render() {
         ("cleanup", |a| {
             a.page = Page::Maintenance;
             a.maintenance.open_row("temp");
+        }),
+        // Identical files in each state, scrolled into view.
+        ("duplicates", |a| {
+            a.page = Page::Storage;
+            a.duplicates.job = crate::job::Job::Done(Ok(crate::demo::duplicates()));
+            a.duplicates.reveal = Some(std::time::Instant::now());
+        }),
+        ("duplicates-idle", |a| {
+            a.page = Page::Storage;
+            a.duplicates.job = crate::job::Job::Idle;
+            a.duplicates.reveal = Some(std::time::Instant::now());
+        }),
+        ("duplicates-searching", |a| {
+            use std::sync::atomic::Ordering;
+            a.page = Page::Storage;
+            let (tx, rx) = std::sync::mpsc::channel();
+            // Never answers: the picture is of a search in progress.
+            std::mem::forget(tx);
+            let now = std::time::Instant::now();
+            a.duplicates.job = crate::job::Job::Running {
+                rx,
+                started: now.checked_sub(std::time::Duration::from_secs(14)).unwrap_or(now),
+            };
+            a.duplicates.progress = std::sync::Arc::new(pctools_core::usage::ScanProgress::default());
+            a.duplicates.progress.set_step("Comparing files of the same size");
+            a.duplicates.progress.files.store(1_204, Ordering::Relaxed);
+            a.duplicates.progress.bytes.store(3_650_000_000, Ordering::Relaxed);
+            a.duplicates.previous = Some(crate::demo::duplicates());
+            a.duplicates.reveal = Some(std::time::Instant::now());
+        }),
+        ("duplicates-stopped", |a| {
+            a.page = Page::Storage;
+            let mut d = crate::demo::duplicates();
+            d.groups.truncate(3);
+            d.group_count = 3;
+            d.copies = d.groups.iter().map(|g| g.files.len() as u64).sum();
+            d.wasted = d.groups.iter().map(|g| g.wasted).sum();
+            d.cancelled = true;
+            a.duplicates.job = crate::job::Job::Done(Ok(d));
+            a.duplicates.reveal = Some(std::time::Instant::now());
+        }),
+        ("duplicates-none", |a| {
+            a.page = Page::Storage;
+            let mut d = crate::demo::duplicates();
+            d.groups.clear();
+            (d.group_count, d.copies, d.wasted) = (0, 0, 0);
+            d.skipped = pctools_core::duplicates::Skipped {
+                not_on_this_pc: 12,
+                ..Default::default()
+            };
+            d.left_out = vec![r"C:\ProgramData".into(), r"C:\Program Files".into(), r"C:\Windows".into()];
+            d.root = r"C:\".into();
+            a.duplicates.job = crate::job::Job::Done(Ok(d));
+            a.duplicates.reveal = Some(std::time::Instant::now());
+        }),
+        ("duplicates-error", |a| {
+            a.page = Page::Storage;
+            a.duplicates.job = crate::job::Job::Done(Err(
+                r"Cannot search D:\Old photos: The system cannot find the path specified. (os error 3)".into(),
+            ));
+            a.duplicates.reveal = Some(std::time::Instant::now());
         }),
     ];
     for (name, setup) in tabs {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0 (in progress)
+
+- **Identical files** on Storage: finds files with exactly the same bytes under a folder (your user folder unless you pick another), largest waste first, with what keeping one of each would free. Same-size files are narrowed by their first and last few KB, then read side by side and compared byte for byte, so a match is never a hash guess. Several names for one file (hard links) are listed together and count once, and a file that also has a name outside the folder isn't counted as space you'd get back. Files only in OneDrive or another cloud, and files marked offline, are counted and never opened, so nothing is downloaded. Links and junctions aren't followed, a file that changes while it's read is left out, and Windows, Program Files, ProgramData, the Recycle Bin and System Volume Information are left out. Each copy shows in Explorer or copies its path; nothing is deleted. Stop keeps the groups already compared. CLI: `duplicates`.
+
 ## 0.9.0 (in progress)
 
 - **Step by step**: every Windows Update install, app update, app removal, repair and cleanup has a small arrow under it that opens its steps as a timeline: what ran, for how long, how far along it is, what it found and what the tool printed. It opens by itself when a step fails, and "Copy all" puts the whole run on the clipboard.

@@ -162,6 +162,83 @@ pub fn storage(r: &StorageReport) -> String {
     out
 }
 
+pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
+    use pctools_core::format::count;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Identical files under {} ({} and larger)",
+        d.root.display(),
+        format_bytes(d.minimum_size)
+    );
+    if d.files == 0 {
+        let _ = writeln!(out, "No files of {} or larger here.", format_bytes(d.minimum_size));
+    } else if d.group_count == 0 {
+        let _ = writeln!(out, "No identical files among the {} looked at.", count(d.files, "file"));
+    } else {
+        let _ = writeln!(
+            out,
+            "{} could be freed by keeping one of each: {}, {}.",
+            format_bytes(d.wasted),
+            count(d.group_count, "group"),
+            count(d.copies, "file")
+        );
+    }
+    for g in &d.groups {
+        let _ = writeln!(
+            out,
+            "\n{:>10}  {} copies of {}",
+            format_bytes(g.wasted),
+            g.files.len(),
+            format_bytes(g.size)
+        );
+        for m in &g.files {
+            let _ = writeln!(out, "    {}", m.names[0].display());
+            for other in &m.names[1..] {
+                let _ = writeln!(out, "      the same file (a hard link): {}", other.display());
+            }
+            let outside = m.links.saturating_sub(m.names.len() as u64);
+            if outside > 0 {
+                let _ = writeln!(
+                    out,
+                    "      and {} outside this folder, so removing it here frees nothing",
+                    count(outside, "more name")
+                );
+            }
+        }
+    }
+    let hidden = d.group_count.saturating_sub(d.groups.len() as u64);
+    if hidden > 0 {
+        let _ = writeln!(out, "\n{} more; --top shows them.", count(hidden, "group"));
+    }
+    let _ = writeln!(
+        out,
+        "\nLooked at {} in {:.1} s.",
+        count(d.files, "file"),
+        d.duration_ms as f64 / 1000.0
+    );
+    if d.cancelled {
+        let _ = writeln!(out, "Stopped early: only part of the folder was compared.");
+    }
+    let reasons = d.skipped.reasons();
+    if !reasons.is_empty() {
+        let _ = writeln!(out, "\nSkipped");
+        for r in reasons {
+            let _ = writeln!(out, "  {r}");
+        }
+    }
+    if !d.left_out.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nLeft out, because Windows and programs keep copies there on purpose (--include-system looks there too)"
+        );
+        for p in &d.left_out {
+            let _ = writeln!(out, "  {}", p.display());
+        }
+    }
+    out
+}
+
 pub fn windows_space(s: &pctools_core::winspace::WindowsSpace) -> String {
     use pctools_core::winspace::Advice;
     let mut out = format!(

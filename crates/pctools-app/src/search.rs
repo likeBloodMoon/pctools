@@ -18,6 +18,7 @@ pub enum Target {
     WindowsUpdate,
     AppUpdates,
     BuiltinApps,
+    Duplicates,
     Tweak(&'static str),
     Help(&'static str),
 }
@@ -36,7 +37,7 @@ struct Entry {
 fn page_words(p: Page) -> &'static str {
     match p {
         Page::Dashboard => "score overview findings",
-        Page::Storage => "space disk drive scan largest folders files trim defrag optimise grew",
+        Page::Storage => "space disk drive scan largest folders files trim defrag optimise grew duplicate identical copies",
         Page::Health => {
             "system report secure boot certificates activation devices memory ram exclusions defender bitlocker firewall battery"
         }
@@ -94,6 +95,13 @@ fn entries() -> Vec<Entry> {
         icon::TRASH,
         Target::BuiltinApps,
     ));
+    out.push(Entry {
+        title: "Identical files".into(),
+        kind: "Storage".into(),
+        words: "duplicate duplicates copies same files space hard links".into(),
+        glyph: icon::COPY,
+        target: Target::Duplicates,
+    });
     for t in TWEAKS {
         out.push(Entry {
             title: t.title.into(),
@@ -304,6 +312,12 @@ mod tests {
         assert!(find("recall").iter().any(|t| t.contains("Recall")), "{:?}", find("recall"));
         assert!(find("bing").iter().any(|t| t == "No web results in Windows search"));
         assert!(find("secure boot").iter().any(|t| t == "Secure Boot certificates from 2011"));
+        assert_eq!(find("identical")[0], "Identical files");
+        assert!(
+            find("duplicate")[..2].contains(&"Identical files".to_string()),
+            "{:?}",
+            find("duplicate")
+        );
         assert!(find("zzzz").is_empty());
     }
 }

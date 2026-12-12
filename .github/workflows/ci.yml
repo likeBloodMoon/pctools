@@ -75,6 +75,10 @@ jobs:
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           "Program Files took $($sw.ElapsedMilliseconds) ms"
           $sw.Restart()
+          .\target\ci\pctools-cli.exe duplicates --path $env:USERPROFILE --top 5
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          "duplicates in the user folder took $($sw.ElapsedMilliseconds) ms"
+          $sw.Restart()
           .\target\ci\pctools-cli.exe windows-space
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           "windows-space took $($sw.ElapsedMilliseconds) ms"

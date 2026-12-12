@@ -13,6 +13,7 @@ pub mod crashes;
 pub mod dism;
 pub mod drivers;
 pub mod drives;
+pub mod duplicates;
 pub mod journal;
 pub mod netsettings;
 pub mod process;
