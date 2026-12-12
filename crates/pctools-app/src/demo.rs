@@ -1469,7 +1469,8 @@ pub mod diagnose {
                 energy_saver: Some(false),
             },
             firmware_limits: Some(FirmwareLimits {
-                events: 2,
+                reports: 24,
+                processors: 12,
                 last: Some(Local::now() - Duration::hours(26)),
                 longest_secs: Some(412),
             }),

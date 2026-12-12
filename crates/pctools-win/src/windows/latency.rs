@@ -39,6 +39,10 @@ const PDH_FMT_NOCAP100: u32 = 0x0000_8000;
 
 const FORMAT: PDH_FMT = PDH_FMT(PDH_FMT_DOUBLE.0 | PDH_FMT_NOCAP100);
 
+/// Event 37 comes once per processor, so a busy week on a big processor
+/// can bring many; more than this is read as "at least".
+const FIRMWARE_MAX_EVENTS: usize = 1000;
+
 /// A timer that hasn't fired after this long is broken, not late.
 const TIMER_GIVE_UP_MS: u32 = 5000;
 
@@ -60,11 +64,13 @@ pub(crate) fn measure(secs: u32, progress: &LatencyProgress) -> Result<LatencyRe
     });
     let (start, seconds) = counters.map_err(|_| "the counters stopped unexpectedly".to_string())?;
     let wakes = wakes.unwrap_or_else(|_| Err("the timer thread stopped unexpectedly".to_string()));
-    let measured_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let measured = start.elapsed();
+    let measured_ms = u64::try_from(measured.as_millis()).unwrap_or(u64::MAX);
     let mut r = LatencyReport {
         planned_secs: secs,
         measured_ms,
-        stopped: progress.cancelled(),
+        // A Stop pressed after the last second changed nothing.
+        stopped: progress.cancelled() && measured < length,
         ..Default::default()
     };
     if let (Err(w), Err(c)) = (&wakes, &seconds) {
@@ -93,8 +99,15 @@ pub(crate) fn measure(secs: u32, progress: &LatencyProgress) -> Result<LatencyRe
         "*[System[Provider[@Name='Microsoft-Windows-Kernel-Processor-Power'] and EventID=37 and TimeCreated[timediff(@SystemTime) <= {}]]]",
         u64::from(FIRMWARE_DAYS) * 86_400_000
     );
-    match super::eventlog::query("System", &xpath, 500) {
-        Ok(events) => r.firmware_limits = Some(FirmwareLimits::from_events(&events)),
+    match super::eventlog::query("System", &xpath, FIRMWARE_MAX_EVENTS) {
+        Ok(events) => {
+            if events.len() == FIRMWARE_MAX_EVENTS {
+                r.notes.push(format!(
+                    "Only the newest {FIRMWARE_MAX_EVENTS} firmware speed limit reports were read."
+                ));
+            }
+            r.firmware_limits = Some(FirmwareLimits::from_events(&events));
+        }
         Err(e) => r.notes.push(format!("The firmware's speed limits couldn't be read: {e:#}")),
     }
     r.memory = memory();
@@ -144,7 +157,7 @@ impl Raised {
         // Control on, state off: always run at full speed.
         if power_throttling(THREAD_POWER_THROTTLING_EXECUTION_SPEED).is_err() {
             notes.push(
-                "Windows' power saving couldn't be switched off for the measuring thread, so on battery the delays may read a little high."
+                "Windows' power saving couldn't be switched off for the measuring thread, so Windows may have run it slower to save power."
                     .into(),
             );
         }
@@ -249,7 +262,7 @@ impl Counters {
             query,
         };
         if c.dpc.is_none() && c.interrupt.is_none() && c.performance.is_none() && c.limit.is_none() {
-            return Err("this Windows doesn't offer the processor counters".into());
+            return Err("Windows' processor counters aren't available on this PC".into());
         }
         let missing: Vec<&str> = [
             (c.dpc.is_none() || c.interrupt.is_none(), "time in drivers"),
@@ -261,7 +274,7 @@ impl Counters {
         .filter_map(|(gone, what)| gone.then_some(what))
         .collect();
         if !missing.is_empty() {
-            notes.push(format!("This Windows doesn't offer some readings: {}.", missing.join(", ")));
+            notes.push(format!("Windows' counters didn't offer some readings: {}.", missing.join(", ")));
         }
         Ok(c)
     }

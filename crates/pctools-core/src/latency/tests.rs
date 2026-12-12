@@ -101,7 +101,10 @@ fn a_clean_pc() {
     assert_eq!(l.severity(), Severity::Good);
     assert_eq!(l.per_second_us.len(), 15);
     let r = report(Some(l), vec![quiet_second(); 15]);
-    assert_eq!(r.verdict(), "Nothing held the processor up or slowed it down while measuring.");
+    assert_eq!(
+        r.verdict(),
+        "Nothing held programs up or slowed the processor down while measuring."
+    );
     let f = r.findings();
     assert_eq!(f[0].severity, Severity::Good, "{:?}", titles(&r));
     assert_eq!(f[0].title, "Programs woke on time: at most 0.1 ms late");
@@ -159,7 +162,8 @@ fn a_throttled_laptop() {
     let mut r = report(Some(Lateness::from_samples(&wakes(15, |_| 200), 15_000).unwrap()), seconds);
     r.power.on_battery = Some(true);
     r.firmware_limits = Some(FirmwareLimits {
-        events: 3,
+        reports: 24,
+        processors: 8,
         last: None,
         longest_secs: Some(5400),
     });
@@ -171,8 +175,13 @@ fn a_throttled_laptop() {
     assert!(limit.detail.starts_with("In 10 of 15 seconds"));
     assert!(limit.detail.contains("usually heat"));
     let fw = f.iter().find(|f| f.help == "latency/firmware-limit").unwrap();
-    assert_eq!(fw.title, "The firmware limited the processor's speed 3 times in 7 days");
-    assert!(fw.detail.contains("once for 90 minutes, last on an unknown date"), "{}", fw.detail);
+    assert_eq!(fw.title, "The firmware held the processor below full speed in the last 7 days");
+    assert!(
+        fw.detail
+            .starts_with("Windows logged it 24 times for 8 processors, the longest stretch 90 minutes, the last on an unknown date."),
+        "{}",
+        fw.detail
+    );
     assert!(f.iter().any(|f| f.title == "Running on battery"));
     assert_eq!(
         r.verdict(),
@@ -265,10 +274,7 @@ fn missing_readings() {
     assert_eq!(r.page_reads(), None);
     assert_eq!(r.busiest_drivers(), None);
     assert!(r.findings().is_empty(), "{:?}", titles(&r));
-    assert_eq!(
-        r.verdict(),
-        "The processor wasn't slowed down; how late programs woke couldn't be measured."
-    );
+    assert_eq!(r.verdict(), "Nothing was measured.");
     let empty = LatencyReport::default();
     assert_eq!(empty.verdict(), "Nothing was measured.");
     assert!(empty.findings().is_empty());
@@ -295,7 +301,7 @@ fn a_stopped_measurement() {
     assert_eq!(r.lateness.as_ref().map(|l| l.per_second_us.len()), Some(1));
     assert_eq!(
         r.verdict(),
-        "Stopped after 0 s. Nothing held the processor up or slowed it down while measuring."
+        "Stopped after 0 s. Nothing held programs up; whether the processor was slowed down couldn't be read."
     );
     // Stopped before the first wake-up.
     assert_eq!(Lateness::from_samples(&[], 0), None);
@@ -455,7 +461,7 @@ fn threshold_boundaries() {
     let firmware = |n: usize| {
         let mut r = report(None, vec![quiet_second()]);
         r.firmware_limits = Some(FirmwareLimits {
-            events: n,
+            reports: n,
             ..Default::default()
         });
         has(&r, "latency/firmware-limit")
@@ -496,28 +502,32 @@ fn power_settings() {
 
 #[test]
 fn firmware_limit_events() {
-    let event = |id: u32, secs: &str, time: &str| {
+    let event = |id: u32, number: u32, secs: &str, time: &str| {
         format!(
-            "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Kernel-Processor-Power' Guid='{{0f67e49f-fe51-4e9f-b490-6f2948cc6027}}'/><EventID>{id}</EventID><Version>0</Version><Level>3</Level><TimeCreated SystemTime='{time}'/></System><EventData><Data Name='Group'>0</Data><Data Name='Number'>3</Data><Data Name='CapDurationInSeconds'>{secs}</Data><Data Name='PpcChanges'>0</Data><Data Name='TpcChanges'>1</Data></EventData></Event>"
+            "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Kernel-Processor-Power' Guid='{{0f67e49f-fe51-4e9f-b490-6f2948cc6027}}'/><EventID>{id}</EventID><Version>0</Version><Level>3</Level><TimeCreated SystemTime='{time}'/></System><EventData><Data Name='Group'>0</Data><Data Name='Number'>{number}</Data><Data Name='CapDurationInSeconds'>{secs}</Data><Data Name='PpcChanges'>0</Data><Data Name='TpcChanges'>1</Data></EventData></Event>"
         )
     };
+    // One slowdown on two processors, reported once each, then again.
     let events = vec![
-        event(37, "62", "2026-12-10T08:00:00.0000000Z"),
-        event(37, "3600", "2026-12-11T09:30:00.0000000Z"),
-        event(37, "", "2026-12-09T09:30:00.0000000Z"),
-        event(55, "1", "2026-12-11T10:00:00.0000000Z"),
+        event(37, 0, "62", "2026-12-10T08:00:00.0000000Z"),
+        event(37, 1, "62", "2026-12-10T08:00:00.0010000Z"),
+        event(37, 0, "3600", "2026-12-11T09:30:00.0000000Z"),
+        event(37, 1, "", "2026-12-09T09:30:00.0000000Z"),
+        event(55, 2, "1", "2026-12-11T10:00:00.0000000Z"),
     ];
     let f = FirmwareLimits::from_events(&events);
-    assert_eq!((f.events, f.longest_secs), (3, Some(3600)));
+    assert_eq!((f.reports, f.processors, f.longest_secs), (4, 2, Some(3600)));
     assert_eq!(
         f.last.map(|t| t.with_timezone(&chrono::Utc).to_rfc3339()),
         Some("2026-12-11T09:30:00+00:00".into())
     );
     // The same id from another provider is not it.
     assert_eq!(
-        parse_firmware_limit(&event(37, "5", "x").replace("Kernel-Processor-Power", "Other")),
+        parse_firmware_limit(&event(37, 0, "5", "x").replace("Kernel-Processor-Power", "Other")),
         None
     );
+    // A processor number that can't be one doesn't count as a report.
+    assert_eq!(parse_firmware_limit(&event(37, 70_000, "5", "x")), None);
     assert_eq!(FirmwareLimits::from_events(&[]), FirmwareLimits::default());
 }
 
@@ -546,7 +556,8 @@ fn every_finding_has_a_help_page_and_worst_comes_first() {
             energy_saver: Some(true),
         },
         firmware_limits: Some(FirmwareLimits {
-            events: 2,
+            reports: 2,
+            processors: 0,
             last: None,
             longest_secs: None,
         }),
@@ -658,6 +669,15 @@ fn facts_describe_what_was_read() {
     assert_eq!(get("Power plan"), "Balanced, processor 5% to 100%");
     assert_eq!(get("Running on"), "mains, energy saver off");
     assert_eq!(get("Firmware limits, 7 days"), "none");
+    r.firmware_limits = Some(FirmwareLimits {
+        reports: 16,
+        processors: 8,
+        ..Default::default()
+    });
+    assert_eq!(
+        r.facts().into_iter().find(|(l, _)| *l == "Firmware limits, 7 days").map(|(_, v)| v),
+        Some("16 reports, 8 processors".to_string())
+    );
     assert_eq!(get("Memory read from disk"), "2 reads a second on average, at most 2");
     assert_eq!(get("Processors read"), "8 of 8");
     assert_eq!(get("Memory in use"), "8.0 GB of 16.0 GB");

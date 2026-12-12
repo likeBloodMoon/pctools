@@ -337,34 +337,61 @@ pub struct Power {
 }
 
 /// Times the firmware held a processor below full speed, from
-/// Kernel-Processor-Power event 37.
+/// Kernel-Processor-Power event 37. Windows logs one per processor, so a
+/// single slowdown of an 8-core processor is 8 reports.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct FirmwareLimits {
-    pub events: usize,
+    pub reports: usize,
+    /// Different processors the reports name.
+    pub processors: usize,
     pub last: Option<DateTime<Local>>,
-    /// The longest stretch one event reported.
+    /// The longest stretch one report gave.
     pub longest_secs: Option<u64>,
 }
 
-/// One event 37: when, and how long the processor had been held back
-/// since the last report. `None` for any other event.
-pub fn parse_firmware_limit(xml: &str) -> Option<(Option<DateTime<Local>>, Option<u64>)> {
+/// One event 37: when, which processor, and how long it had been held
+/// back since the last report.
+#[derive(Debug, PartialEq)]
+struct LimitReport {
+    time: Option<DateTime<Local>>,
+    cpu: Option<Cpu>,
+    secs: Option<u64>,
+}
+
+/// `None` for any other event.
+fn parse_firmware_limit(xml: &str) -> Option<LimitReport> {
     let (id, time) = crate::boot::header(xml);
     if id != 37 || !xml.contains("Microsoft-Windows-Kernel-Processor-Power") {
         return None;
     }
-    let secs = crate::boot::data(xml, "CapDurationInSeconds").and_then(|v| v.trim().parse().ok());
-    Some((time, secs))
+    let num = |name: &str| crate::boot::data(xml, name).and_then(|v| v.trim().parse::<u64>().ok());
+    let cpu = match (num("Group"), num("Number")) {
+        (Some(g), Some(n)) => Some(Cpu {
+            group: u16::try_from(g).ok()?,
+            number: u16::try_from(n).ok()?,
+        }),
+        _ => None,
+    };
+    Some(LimitReport {
+        time,
+        cpu,
+        secs: num("CapDurationInSeconds"),
+    })
 }
 
 impl FirmwareLimits {
     pub fn from_events(events: &[String]) -> Self {
         let mut f = FirmwareLimits::default();
-        for (time, secs) in events.iter().filter_map(|x| parse_firmware_limit(x)) {
-            f.events += 1;
-            f.last = f.last.max(time);
-            f.longest_secs = f.longest_secs.max(secs);
+        let mut cpus: Vec<Cpu> = Vec::new();
+        for r in events.iter().filter_map(|x| parse_firmware_limit(x)) {
+            f.reports += 1;
+            f.last = f.last.max(r.time);
+            f.longest_secs = f.longest_secs.max(r.secs);
+            if let Some(c) = r.cpu.filter(|c| !cpus.contains(c)) {
+                cpus.push(c);
+            }
         }
+        f.processors = cpus.len();
         f
     }
 }
@@ -518,10 +545,14 @@ impl LatencyReport {
         if let Some(f) = &self.firmware_limits {
             rows.push((
                 "Firmware limits, 7 days",
-                if f.events == 0 {
-                    "none".to_string()
-                } else {
-                    crate::format::times(f.events as u64)
+                match (f.reports, f.processors) {
+                    (0, _) => "none".to_string(),
+                    (n, 0) => crate::format::count(n as u64, "report"),
+                    (n, p) => format!(
+                        "{}, {}",
+                        crate::format::count(n as u64, "report"),
+                        crate::format::count(p as u64, "processor")
+                    ),
                 },
             ));
         }
@@ -589,8 +620,17 @@ impl LatencyReport {
                 format!("Programs were held up for as long as {}, {how}{also}.", ms(l.max_us))
             }
             (None, true) => "Nothing held programs up, but the processor was held below full speed.".to_string(),
-            (None, false) if self.lateness.is_some() => "Nothing held the processor up or slowed it down while measuring.".to_string(),
-            (None, false) => "The processor wasn't slowed down; how late programs woke couldn't be measured.".to_string(),
+            // Not slowed only counts where the speed limit was read; in a
+            // virtual machine it isn't a real processor's anyway.
+            (None, false) => match (
+                self.lateness.is_some(),
+                self.lowest_limit().is_some() || self.virtual_machine.is_some(),
+            ) {
+                (true, true) => "Nothing held programs up or slowed the processor down while measuring.".to_string(),
+                (true, false) => "Nothing held programs up; whether the processor was slowed down couldn't be read.".to_string(),
+                (false, true) => "The processor wasn't slowed down; how late programs woke couldn't be measured.".to_string(),
+                (false, false) => "Nothing was measured.".to_string(),
+            },
         };
         format!("{prefix}{text}")
     }
@@ -638,7 +678,7 @@ impl LatencyReport {
                 _ => (
                     format!("Programs woke on time: at most {} late", ms(l.max_us)),
                     format!(
-                        "A program asking to wake every millisecond did so {} times; half were under {} late. Nothing held the processor up long enough to make sound crackle.",
+                        "A program asking to wake every millisecond did so {} times; half were under {} late. Nothing held programs up long enough to make sound crackle.",
                         l.wakes,
                         ms(l.median_us)
                     ),
@@ -665,7 +705,7 @@ impl LatencyReport {
         {
             let plan = match self.power.max_state.filter(|&m| m < 100) {
                 Some(m) => format!(" The power plan allows only {m}%, which explains some of it."),
-                None => " The power plan allows full speed, so it was the PC itself: usually heat, a laptop's power budget, energy saver or the power mode setting.".into(),
+                None => " The power plan allows full speed, so something else set the limit: usually heat or a laptop's power budget, sometimes energy saver or the power mode setting.".into(),
             };
             f.push(Finding {
                 severity: Severity::Caution,
@@ -711,16 +751,21 @@ impl LatencyReport {
                 help: "latency/power",
             });
         }
-        if let Some(fl) = self.firmware_limits.as_ref().filter(|f| f.events > 0) {
-            let longest = fl.longest_secs.map(|s| format!(", once for {}", stretch(s))).unwrap_or_default();
+        if let Some(fl) = self.firmware_limits.as_ref().filter(|f| f.reports > 0) {
+            let processors = match fl.processors {
+                0 => String::new(),
+                n => format!(" for {}", crate::format::count(n as u64, "processor")),
+            };
+            let longest = fl
+                .longest_secs
+                .map(|s| format!(", the longest stretch {}", stretch(s)))
+                .unwrap_or_default();
             f.push(Finding {
                 severity: Severity::Caution,
-                title: format!(
-                    "The firmware limited the processor's speed {} in {FIRMWARE_DAYS} days",
-                    crate::format::times(fl.events as u64)
-                ),
+                title: format!("The firmware held the processor below full speed in the last {FIRMWARE_DAYS} days"),
                 detail: format!(
-                    "Windows recorded that the PC's firmware (BIOS or UEFI) kept the processor below full speed{longest}, last on {}. Heat, a power limit set in the firmware or a weak power supply are the usual causes.",
+                    "Windows logged it {}{processors}{longest}, the last on {}. The PC's firmware (BIOS or UEFI) does this for heat, a power limit set in it, or a weak power supply.",
+                    crate::format::times(fl.reports as u64),
                     fl.last
                         .map(|t| t.format("%-d %b %H:%M").to_string())
                         .unwrap_or_else(|| "an unknown date".into())
