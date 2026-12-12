@@ -30,6 +30,9 @@
 - **A step that can't say how far it is shows a sweeping bar** instead of an empty one. Windows Update gives no install percentage for many updates (the Malicious Software Removal Tool scans the PC while it "installs" and jumps from 0 to 100% at the end), and the step now says so, and why that update takes a while.
 - **Things on the right of a row line up**: badges ("Tight", "Critical", "Comfortable", "Leave alone"), sizes and On/Off labels sit in fixed-width slots, so meters and values no longer shift from row to row with the length of the text beside them.
 - **Checking for updates shows something at once**: while Microsoft's servers are asked, which Windows Update can take minutes over, the page shows what was waiting at Windows Update's last check.
+- **Easier to read and to use from the keyboard**: small grey text and grey badges are darker in light mode and lighter in dark mode, so all text meets the WCAG AA contrast for its size. Every button, tab, arrow and ? button shows a ring when it has keyboard focus, and a focused button no longer looks disabled. The arrows and ? buttons are easier to hit, and a row that opens also opens from its text.
+- **Fits a small window**: at the smallest size the sidebar's page list scrolls above Restart as admin and the theme switch instead of running under them, the Network page fits a 900 px window, and a row's text takes the room its buttons leave instead of wrapping early.
+- **Pages agree with each other**: one blue screen counts as one crash on the Dashboard and Health, as it does on Diagnose (Windows logs it twice), the start-up chart's line is the same "usual" start the verdict gives, and the speed test's chart legend shows the same results as the tiles under it.
 
 ## 0.8.0
 
