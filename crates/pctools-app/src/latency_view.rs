@@ -163,10 +163,10 @@ fn measuring(v: &mut LatencyView, ui: &mut Ui) {
 fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
     let pal = p();
     let findings = r.findings();
-    let worst = findings.iter().map(|f| f.severity).max().unwrap_or(Severity::Good);
-    let tone = match worst {
-        Severity::Good | Severity::Info => Level::Good,
-        s => level(s),
+    let tone = match r.tone() {
+        None => Level::Neutral,
+        Some(Severity::Good | Severity::Info) => Level::Good,
+        Some(s) => level(s),
     };
     let mut again = false;
     ui::hero_card(ui, tone.color(), |ui| {
@@ -192,7 +192,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
         });
     });
     ui.add_space(12.0);
-    tiles(ui, r, &findings);
+    tiles(ui, r);
     ui.add_space(12.0);
 
     if !findings.is_empty() {
@@ -317,7 +317,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
     again
 }
 
-fn tiles(ui: &mut Ui, r: &LatencyReport, findings: &[pctools_core::sleep::Finding]) {
+fn tiles(ui: &mut Ui, r: &LatencyReport) {
     let dash = || "–".to_string();
     ui.columns(4, |cols| {
         let (value, detail, lvl) = match &r.lateness {
@@ -341,20 +341,8 @@ fn tiles(ui: &mut Ui, r: &LatencyReport, findings: &[pctools_core::sleep::Findin
             None => (dash(), "Not measured".into()),
         };
         ui::stat_tile(&mut cols[2], icon::GAUGE, "Speed", &value, &detail, Level::Neutral);
-        let (value, detail, lvl) = match r.lowest_limit().filter(|_| real) {
-            Some((_, 0, _)) => ("None".to_string(), "full speed".to_string(), Level::Good),
-            Some((lowest, n, read)) => (
-                format!("{lowest:.0}%"),
-                format!("{n} of {read} seconds"),
-                // The same judgement as the finding's.
-                findings
-                    .iter()
-                    .find(|f| f.help == "latency/speed-limit")
-                    .map_or(Level::Info, |f| level(f.severity)),
-            ),
-            None if !real => (dash(), "Virtual machine".into(), Level::Neutral),
-            None => (dash(), "Not measured".into(), Level::Neutral),
-        };
+        let (value, detail, tone) = r.limit_tile();
+        let lvl = tone.map_or(Level::Neutral, level);
         ui::stat_tile(&mut cols[3], icon::THERMOMETER, "Limit", &value, &detail, lvl);
     });
 }

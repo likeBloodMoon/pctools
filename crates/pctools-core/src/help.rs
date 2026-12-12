@@ -207,7 +207,7 @@ pub const TOPICS: &[Topic] = &[
     // Stutter and crackle
     t(
         "latency/late-wakeups",
-        "Programs were held up",
+        "How late programs woke",
         "Sound, video and games have to be on time: Windows plays sound in 10 ms blocks, and a program held up longer than a block can miss it, so the sound clicks or crackles and frames stutter. While drivers handle a device, nothing else can run on that processor, so a slow driver holds up every program on it.",
         "For the length of the test, a program thread at the highest normal priority asks a high-resolution timer to wake it 1 ms later, again and again, and PC Tools notes how late each wake-up is. Sound threads can run at a higher priority than that, so a delay seen here doesn't always reach the sound. This is what a program experiences, not a measurement inside Windows' kernel, so it can't say which driver caused a delay.",
         "Usually a driver: update the Wi-Fi, Bluetooth, network, graphics and audio drivers from the PC's or the part's maker, and unplug USB devices one at a time while measuring again. Turning Wi-Fi or Bluetooth off for a test shows quickly whether they are the cause. A BIOS update sometimes helps too.",

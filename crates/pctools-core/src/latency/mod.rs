@@ -39,6 +39,11 @@ const FULL_SPEED: f64 = 99.5;
 /// smaller limits are reported without judging them.
 const LIMIT_CAUTION: f64 = 90.0;
 
+/// From this share of a second in drivers, a clean result says the test
+/// program may have run on a quieter processor. Only when to mention it,
+/// not a judgement: no published line exists for driver time.
+const DRIVERS_NOTABLE: f64 = 10.0;
+
 /// How far back the firmware's speed limits are looked for.
 pub const FIRMWARE_DAYS: u32 = 7;
 
@@ -613,7 +618,7 @@ impl LatencyReport {
                     if n == 0 {
                         "none".to_string()
                     } else {
-                        format!("down to {lowest:.0}%, in {n} of {read} seconds")
+                        format!("down to {lowest:.0}%, {}", in_seconds(n, read))
                     }
                 }),
             ));
@@ -664,10 +669,7 @@ impl LatencyReport {
             ));
         }
         if let Some((avg, max)) = self.page_reads() {
-            rows.push((
-                "Memory read from disk",
-                format!("{avg:.0} reads a second on average, at most {max:.0}"),
-            ));
+            rows.push(("Memory read from disk", format!("{avg:.0} a second on average, at most {max:.0}")));
         }
         let read = self.processors_read();
         rows.push((
@@ -709,11 +711,14 @@ impl LatencyReport {
             _ => "How late programs woke couldn't be measured".into(),
         };
         let slowed = match (a.slowed, a.limit, a.plan_cap) {
-            (Slowed::Yes, Some((lowest, _, _)), cap) => {
-                format!("the processor was held to {lowest:.0}% of its rated speed{}", also_cap(cap))
-            }
+            (Slowed::Yes, Some((lowest, n, read)), cap) => format!(
+                "the processor was held to {lowest:.0}% of its rated speed {}{}",
+                in_seconds(n, read),
+                also_cap(cap)
+            ),
             (Slowed::Slightly, Some((lowest, n, read)), cap) => format!(
-                "the processor's speed was limited to {lowest:.0}% in {n} of {read} seconds{}",
+                "the processor's speed was limited to {lowest:.0}% {}{}",
+                in_seconds(n, read),
                 also_cap(cap)
             ),
             (Slowed::No, _, Some(cap)) => format!("the processor wasn't slowed down, but the power plan caps it at {cap}%"),
@@ -728,6 +733,36 @@ impl LatencyReport {
     /// The worst finding's severity, which is also how the verdict reads.
     pub fn severity(&self) -> Severity {
         self.findings().iter().map(|f| f.severity).max().unwrap_or(Severity::Good)
+    }
+
+    /// How the headline looks: the worst finding's severity, or `None`
+    /// (neutral) when the run established neither good nor bad.
+    pub fn tone(&self) -> Option<Severity> {
+        let worst = self.severity();
+        let a = self.assessment();
+        let nothing = a.held == Held::NotMeasured && matches!(a.slowed, Slowed::NotMeasured | Slowed::NotJudged);
+        (worst >= Severity::Caution || !nothing).then_some(worst)
+    }
+
+    /// The Limit tile: value, caption and tone (`None` for neutral).
+    pub fn limit_tile(&self) -> (String, String, Option<Severity>) {
+        let a = self.assessment();
+        match (a.slowed, a.limit) {
+            (Slowed::Yes | Slowed::Slightly, Some((lowest, n, read))) => (
+                format!("{lowest:.0}%"),
+                format!("{n} of {}", crate::format::count(read as u64, "second")),
+                Some(if a.slowed == Slowed::Yes {
+                    Severity::Caution
+                } else {
+                    Severity::Info
+                }),
+            ),
+            // The counter showed none, but the plan's cap is in force.
+            (Slowed::No, _) if a.plan_cap.is_some() => ("None".into(), "but the plan caps it".into(), None),
+            (Slowed::No, _) => ("None".into(), "full speed".into(), Some(Severity::Good)),
+            (Slowed::NotJudged, _) => ("–".into(), "Virtual machine".into(), None),
+            _ => ("–".into(), "Not measured".into(), None),
+        }
     }
 
     pub fn findings(&self) -> Vec<Finding> {
@@ -772,23 +807,29 @@ impl LatencyReport {
                 ),
                 _ => {
                     // The test program wasn't pinned, so a processor busy
-                    // with drivers may not have held it up; say how busy.
+                    // with drivers may not have held it up. DRIVERS_NOTABLE
+                    // only decides when to say so; it judges nothing.
                     let busiest = self
                         .busiest_drivers()
                         .map(|(i, d)| {
-                            format!(
-                                " It may have run on a quieter processor: drivers took up to {:.1}% of processor {}'s time, in second {}.",
+                            let took = format!(
+                                "took at most {:.1}% of any processor's time (processor {}, second {}).",
                                 d.total(),
                                 d.cpu.label(),
                                 i + 1
-                            )
+                            );
+                            if d.total() >= DRIVERS_NOTABLE {
+                                format!(" It may have run on a quieter processor: drivers {took}")
+                            } else {
+                                format!(" Drivers {took}")
+                            }
                         })
                         .unwrap_or_default();
                     (
                         format!("The test program woke on time: at most {} late", ms(l.max_us)),
                         format!(
-                            "PC Tools' test program asks to be woken 1 ms later, again and again. It woke {} times, half the time under {} late, and never late enough to make sound crackle.{busiest}",
-                            l.wakes,
+                            "PC Tools' test program asks to be woken 1 ms later, again and again. It woke {}, half the time under {} late, and never late enough to make sound crackle.{busiest}",
+                            crate::format::times(l.wakes as u64),
                             ms(l.median_us)
                         ),
                     )
@@ -822,8 +863,11 @@ impl LatencyReport {
                 } else {
                     Severity::Info
                 },
-                title: format!("The processor was held to {lowest:.0}% of its rated speed"),
-                detail: format!("In {seconds} of {read} seconds, Windows reported a limit on how fast the processor may run.{plan}"),
+                title: format!(
+                    "The processor was held to {lowest:.0}% of its rated speed {}",
+                    in_seconds(seconds, read)
+                ),
+                detail: format!("Windows reported a limit on how fast the processor may run.{plan}"),
                 help: "latency/speed-limit",
             });
         }
@@ -871,7 +915,7 @@ impl LatencyReport {
                 .map(|s| format!(", the longest stretch {}", stretch(s)))
                 .unwrap_or_default();
             // Only what this run measured can say it didn't happen now.
-            let now = if a.slowed == Slowed::No {
+            let now = if a.slowed == Slowed::No && a.plan_cap.is_none() {
                 " While measuring, the processor had no limit."
             } else {
                 ""
@@ -904,6 +948,11 @@ impl LatencyReport {
         f.sort_by_key(|f| std::cmp::Reverse(f.severity));
         f
     }
+}
+
+/// "in 1 of 1 second", "in 4 of 15 seconds".
+fn in_seconds(n: usize, of: usize) -> String {
+    format!("in {n} of {}", crate::format::count(of as u64, "second"))
 }
 
 /// The plan's cap, said after a measured limit.
