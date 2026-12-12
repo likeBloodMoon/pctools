@@ -77,7 +77,6 @@ impl SoftwarePage {
         self.tab = Tab::Apps;
     }
 
-    #[cfg(test)]
     pub fn show_drivers(&mut self) {
         self.tab = Tab::Drivers;
     }

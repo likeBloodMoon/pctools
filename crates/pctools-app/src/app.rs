@@ -315,7 +315,13 @@ impl PcToolsApp {
                 self.tweaks.show_startup();
                 self.page = Page::Tweaks;
             }
-            Go::Crashes | Go::Boot | Go::Sleep => self.page = Page::Diagnose,
+            Go::Crashes | Go::Boot | Go::Sleep | Go::Stutter => self.page = Page::Diagnose,
+            Go::Network => self.page = Page::Network,
+            Go::Drivers => {
+                self.software.show_drivers();
+                self.page = Page::Software;
+            }
+            Go::PowerOptions => crate::widgets::open_power_options(),
         }
     }
 
@@ -712,6 +718,10 @@ impl PcToolsApp {
             }
             Target::Latency => {
                 self.diagnose.show_latency();
+                self.page = Page::Diagnose;
+            }
+            Target::Guide(problem) => {
+                self.diagnose.show_problem(problem);
                 self.page = Page::Diagnose;
             }
             Target::Help(topic) => ui::open_help(ctx, topic),

@@ -6,7 +6,9 @@ use egui_phosphor::regular as icon;
 use pctools_core::boot::{BootReport, top_slow, verdict};
 use pctools_core::crashes::{Confidence, CrashReport, Kind, bugcheck, worst_apps};
 
-use pctools_core::guide::{self, Go, Problem, UpdateFailure};
+use pctools_core::crashes::Confidence as Sure;
+use pctools_core::drivers::Driver;
+use pctools_core::guide::{self, Go, Measured, Problem, UpdateFailure, WifiReading};
 use pctools_core::health::HealthReport;
 
 use crate::charts;
@@ -36,6 +38,9 @@ pub struct DiagnosePage {
     autostart: crate::autostart_view::AutostartView,
     latency: crate::latency_view::LatencyView,
     update_failures: Job<Result<Vec<UpdateFailure>, String>>,
+    /// For the stutter and sound guides.
+    drivers: Job<Result<Vec<Driver>, String>>,
+    wifi: Job<Result<WifiReading, String>>,
 }
 
 impl DiagnosePage {
@@ -45,12 +50,23 @@ impl DiagnosePage {
 
     /// Reading what Windows recorded, which "Read again" repeats.
     fn reading(&self) -> bool {
-        self.crashes.is_running() || self.boot.is_running() || self.sleep.is_running() || self.update_failures.is_running()
+        self.crashes.is_running()
+            || self.boot.is_running()
+            || self.sleep.is_running()
+            || self.update_failures.is_running()
+            || self.drivers.is_running()
+            || self.wifi.is_running()
     }
 
     /// Opens the stutter check, for Ctrl+K.
     pub fn show_latency(&mut self) {
         self.tab = Tab::Latency;
+    }
+
+    /// Opens Start here with a problem chosen, for Ctrl+K.
+    pub fn show_problem(&mut self, problem: Problem) {
+        self.tab = Tab::Start;
+        self.problem = Some(problem);
     }
 }
 
@@ -70,11 +86,101 @@ impl DiagnosePage {
     }
 }
 
+/// The states of the newer guided checks, for pictures of Start here.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub enum GuideShot {
+    NotChosen,
+    NotMeasured,
+    Measuring,
+    Findings,
+    Clean,
+    NoWifi,
+    Error,
+}
+
+#[cfg(test)]
+impl GuideShot {
+    pub fn slug(self) -> &'static str {
+        match self {
+            GuideShot::NotChosen => "not-chosen",
+            GuideShot::NotMeasured => "not-measured",
+            GuideShot::Measuring => "measuring",
+            GuideShot::Findings => "findings",
+            GuideShot::Clean => "clean",
+            GuideShot::NoWifi => "no-wifi",
+            GuideShot::Error => "error",
+        }
+    }
+}
+
+#[cfg(test)]
+impl DiagnosePage {
+    pub fn show_guide_shot(&mut self, problem: Problem, shot: GuideShot) {
+        use crate::latency_view::{LatencyView, Shot};
+        self.tab = Tab::Start;
+        self.problem = Some(problem);
+        self.drivers = Job::Done(Ok(demo::drivers()));
+        self.latency = LatencyView::default();
+        let mut wifi = demo::diagnose::wifi_drops();
+        match shot {
+            GuideShot::NotChosen => self.problem = None,
+            GuideShot::NotMeasured => {}
+            GuideShot::Measuring => self.latency = LatencyView::shot(Shot::Measuring),
+            GuideShot::Findings => self.latency = LatencyView::shot(Shot::Findings),
+            GuideShot::Clean => {
+                self.latency = LatencyView::shot(Shot::Clean);
+                // A strong 5 GHz connection on a quiet channel, plugged in.
+                if let Some(c) = wifi.status.as_mut().and_then(|s| s.connection.as_mut()) {
+                    c.rssi_dbm = -49;
+                    c.band = Some(pctools_core::net::wifi::Band::Ghz5);
+                    c.channel = Some(36);
+                }
+                wifi.power_saving_dc = Some(0);
+                wifi.disconnects = Some(Vec::new());
+            }
+            GuideShot::NoWifi => {
+                wifi = WifiReading {
+                    connected_by: Some(pctools_core::net::AdapterKind::Ethernet),
+                    days: 7,
+                    ..Default::default()
+                }
+            }
+            GuideShot::Error => self.latency = LatencyView::shot(Shot::Error),
+        }
+        self.wifi = Job::Done(match shot {
+            GuideShot::Error => Err("the Wi-Fi check is only on Windows".into()),
+            _ => Ok(wifi),
+        });
+    }
+}
+
 pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&HealthReport>) -> Option<Go> {
     d.crashes.poll();
     d.boot.poll();
     d.sleep.poll();
     d.update_failures.poll();
+    d.drivers.poll();
+    d.wifi.poll();
+    d.latency.poll();
+    if d.problem.is_some_and(Problem::measures) && matches!(d.drivers, Job::Idle) {
+        d.drivers = Job::spawn(ui.ctx(), || {
+            if demo::enabled() {
+                Ok(demo::drivers())
+            } else {
+                pctools_win::drivers::list()
+            }
+        });
+    }
+    if d.problem == Some(Problem::WifiDrops) && matches!(d.wifi, Job::Idle) {
+        d.wifi = Job::spawn(ui.ctx(), || {
+            if demo::enabled() {
+                Ok(demo::diagnose::wifi_drops())
+            } else {
+                pctools_win::wifi_drops(7)
+            }
+        });
+    }
     let wants_sleep = d.tab == Tab::Sleep || d.problem == Some(Problem::BatteryDrain);
     if d.problem == Some(Problem::FailingUpdates) && matches!(d.update_failures, Job::Idle) {
         d.update_failures = Job::spawn(ui.ctx(), || {
@@ -165,6 +271,8 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
         d.boot = Job::Idle;
         d.sleep = Job::Idle;
         d.update_failures = Job::Idle;
+        d.drivers = Job::Idle;
+        d.wifi = Job::Idle;
     }
     // Steps that point at another tab of this page are handled here.
     match go {
@@ -180,6 +288,10 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
             d.tab = Tab::Sleep;
             None
         }
+        Some(Go::Stutter) => {
+            d.tab = Tab::Latency;
+            None
+        }
         other => other,
     }
 }
@@ -190,6 +302,9 @@ fn problem_glyph(p: Problem) -> &'static str {
         Problem::Crashes => icon::WARNING_OCTAGON,
         Problem::BatteryDrain => icon::BATTERY_WARNING,
         Problem::FailingUpdates => icon::ARROWS_CLOCKWISE,
+        Problem::Stutter => icon::GAME_CONTROLLER,
+        Problem::Sound => icon::SPEAKER_HIGH,
+        Problem::WifiDrops => icon::WIFI_SLASH,
     }
 }
 
@@ -229,6 +344,10 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
     }
     let problem = d.problem?;
     ui::section(ui, &format!("{}: what was found", problem.title()));
+    if problem.measures() {
+        measurement_card(d, ui);
+        ui.add_space(8.0);
+    }
     let Some(health) = health else {
         ui::loading_card(ui, "Running the health check first…");
         return None;
@@ -245,6 +364,27 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
             }
             None => None,
         },
+        Problem::Stutter | Problem::Sound => d.drivers.done().map(|drivers| {
+            let measured = match d.latency.result() {
+                _ if d.latency.busy() => Measured::Running,
+                Some((Ok(r), _)) => Measured::Done(r),
+                Some((Err(e), _)) => Measured::Failed(e),
+                None => Measured::NotYet,
+            };
+            if problem == Problem::Stutter {
+                guide::stutter(measured, health, drivers)
+            } else {
+                guide::sound(measured, health, drivers)
+            }
+        }),
+        Problem::WifiDrops => match d.wifi.done() {
+            Some(Ok(r)) => Some(guide::wifi_drops(r)),
+            Some(Err(e)) => {
+                ui::info_bar(ui, Level::Bad, "Wi-Fi couldn't be checked", e);
+                return None;
+            }
+            None => None,
+        },
     };
     let Some(steps) = steps else {
         ui::loading_card(ui, "Checking…");
@@ -258,9 +398,20 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(level.icon()).size(20.0).color(level.color()));
                     ui.vertical(|ui| {
-                        ui.set_max_width((ui.available_width() - 190.0).max(240.0));
-                        ui.horizontal(|ui| {
+                        // Room for the button, which "See the measurement" needs most of.
+                        let button = if s.go.is_some() { 220.0 } else { 0.0 };
+                        ui.set_max_width((ui.available_width() - button).max(240.0));
+                        // Wrapped, so a long title with its badge stays clear of the button.
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(&s.title).font(theme::semibold(15.0)).color(pal.text));
+                            if let Some(sure) = &s.confidence {
+                                let (label, color) = match sure {
+                                    Sure::High => ("likely", pal.bad),
+                                    Sure::Medium => ("possible", pal.caution),
+                                    Sure::Low => ("a lead", pal.text3),
+                                };
+                                ui::badge(ui, label, color);
+                            }
                             ui::help_button(ui, s.help());
                         });
                         ui.label(RichText::new(&s.detail).color(pal.text2));
@@ -278,6 +429,60 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
         ui.add_space(6.0);
     }
     go
+}
+
+/// The stutter measurement the stutter and sound guides build on: the
+/// offer to measure, the run while it goes, or how old the last one is.
+fn measurement_card(d: &mut DiagnosePage, ui: &mut Ui) {
+    if d.latency.busy() {
+        crate::latency_view::measuring(&mut d.latency, ui);
+        return;
+    }
+    let mut start = false;
+    ui::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            let (text, button) = match d.latency.result() {
+                Some((Ok(r), age)) => {
+                    let length = if r.stopped {
+                        format!("{:.1} of {} seconds, stopped early", r.measured_ms as f64 / 1000.0, r.planned_secs)
+                    } else {
+                        format!("{} seconds", r.planned_secs)
+                    };
+                    (
+                        format!("These findings use the measurement made {}, over {length}.", ago(age)),
+                        "Measure again".to_string(),
+                    )
+                }
+                Some((Err(_), _)) => (
+                    "The measurement couldn't run. The first card below says why.".to_string(),
+                    "Try again".to_string(),
+                ),
+                None => (
+                    "Measure while it happens: start, then play what stutters or crackles until it finishes. Until then, the findings below come from what PC Tools already knows.".to_string(),
+                    format!("Measure for {} seconds", pctools_core::latency::DEFAULT_SECS),
+                ),
+            };
+            ui.vertical(|ui| {
+                ui.set_max_width((ui.available_width() - 220.0).max(240.0));
+                ui.label(RichText::new(text).color(p().text2));
+            });
+            ui.with_layout(eframe::egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
+                start = ui::button(ui, icon::PULSE, &button).clicked();
+            });
+        });
+    });
+    if start {
+        d.latency.start(ui.ctx());
+    }
+}
+
+/// "just now", "4 minutes ago", "2 hours ago".
+fn ago(age: std::time::Duration) -> String {
+    match age.as_secs() {
+        s if s < 60 => "just now".into(),
+        s if s < 3600 => format!("{} ago", pctools_core::format::count(s / 60, "minute")),
+        s => format!("{} ago", pctools_core::format::count(s / 3600, "hour")),
+    }
 }
 
 fn kind_style(kind: Kind) -> (&'static str, Level) {

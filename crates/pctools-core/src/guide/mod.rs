@@ -1,7 +1,11 @@
 //! Guided checks: start from the problem you have ("it starts slowly",
-//! "it crashes", "the battery drains", "updates fail") and get an ordered
-//! list of what was found, each with where to fix it. Pure: it reads the
-//! reports the other modules make.
+//! "it crashes", "the battery drains", "updates fail", "games stutter",
+//! "sound crackles", "Wi-Fi drops") and get an ordered list of what was
+//! found, each with where to fix it. Pure: it reads the reports the other
+//! modules make.
+
+mod timing;
+mod wifi;
 
 use chrono::{DateTime, Local};
 use serde::Serialize;
@@ -11,6 +15,8 @@ use crate::crashes::{Confidence, CrashReport, Kind};
 use crate::health::HealthReport;
 use crate::model::{Pressure, RESTART_PENDING};
 use crate::sleep::{Severity, SleepReport};
+pub use timing::{Measured, sound, stutter};
+pub use wifi::{Disconnect, WifiReading, WifiState, parse_disconnect, wifi_drops};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -19,10 +25,21 @@ pub enum Problem {
     Crashes,
     BatteryDrain,
     FailingUpdates,
+    Stutter,
+    Sound,
+    WifiDrops,
 }
 
 impl Problem {
-    pub const ALL: [Problem; 4] = [Problem::SlowStart, Problem::Crashes, Problem::BatteryDrain, Problem::FailingUpdates];
+    pub const ALL: [Problem; 7] = [
+        Problem::SlowStart,
+        Problem::Crashes,
+        Problem::BatteryDrain,
+        Problem::FailingUpdates,
+        Problem::Stutter,
+        Problem::Sound,
+        Problem::WifiDrops,
+    ];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -30,6 +47,9 @@ impl Problem {
             Problem::Crashes => "It crashes or freezes",
             Problem::BatteryDrain => "The battery drains",
             Problem::FailingUpdates => "Updates fail",
+            Problem::Stutter => "Games or video stutter",
+            Problem::Sound => "Sound crackles or cuts out",
+            Problem::WifiDrops => "Wi-Fi keeps dropping",
         }
     }
 
@@ -39,7 +59,15 @@ impl Problem {
             Problem::Crashes => "Blue screens, sudden restarts, crash dumps, hardware errors and disk health.",
             Problem::BatteryDrain => "Battery wear, drain while asleep, and what wakes the PC.",
             Problem::FailingUpdates => "Failed updates and their error codes, free space and pending restarts.",
+            Problem::Stutter => "A 15-second measurement of delays and speed, power settings, memory, the disk and the graphics driver.",
+            Problem::Sound => "A 15-second measurement of delays and speed, power settings, and the sound devices and their drivers.",
+            Problem::WifiDrops => "Disconnects Windows logged, the signal and channel, the adapter's power saving and its driver.",
         }
+    }
+
+    /// Whether the guide builds on the latency measurement.
+    pub fn measures(self) -> bool {
+        matches!(self, Problem::Stutter | Problem::Sound)
     }
 }
 
@@ -56,6 +84,10 @@ pub enum Go {
     Crashes,
     Boot,
     Sleep,
+    Stutter,
+    Network,
+    Drivers,
+    PowerOptions,
 }
 
 impl Go {
@@ -70,6 +102,10 @@ impl Go {
             Go::Crashes => "See the crashes",
             Go::Boot => "See the starts",
             Go::Sleep => "See sleep and battery",
+            Go::Stutter => "See the measurement",
+            Go::Network => "Open Network",
+            Go::Drivers => "Open drivers",
+            Go::PowerOptions => "Open Power Options",
         }
     }
 }
@@ -80,6 +116,10 @@ pub struct Step {
     pub title: String,
     pub detail: String,
     pub go: Option<Go>,
+    /// How sure the guide is that this is a cause: measured now (likely),
+    /// a setting or state that often causes it (possible), or history (a
+    /// lead). `None` for steps that aren't a cause.
+    pub confidence: Option<Confidence>,
     /// The help topic, when it isn't the one for where `go` leads.
     #[serde(skip)]
     pub help: &'static str,
@@ -88,6 +128,11 @@ pub struct Step {
 impl Step {
     fn about(mut self, help: &'static str) -> Self {
         self.help = help;
+        self
+    }
+
+    fn sure(mut self, confidence: Confidence) -> Self {
+        self.confidence = Some(confidence);
         self
     }
 
@@ -104,6 +149,10 @@ impl Step {
             Some(Go::Crashes) => "crashes/driver",
             Some(Go::Boot) => "boot/slow",
             Some(Go::Sleep) => "sleep/drain",
+            Some(Go::Stutter) => "latency/late-wakeups",
+            Some(Go::Network) => "network/wifi-signal",
+            Some(Go::Drivers) => "drivers/old",
+            Some(Go::PowerOptions) => "network/wifi-power",
             Some(Go::Health) | None => "health/disk-concern",
         }
     }
@@ -115,8 +164,84 @@ fn step(severity: Severity, title: impl Into<String>, detail: impl Into<String>,
         title: title.into(),
         detail: detail.into(),
         go,
+        confidence: None,
         help: "",
     }
+}
+
+/// "a", "a and b", "a, b and c".
+fn listing(items: &[impl AsRef<str>]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.as_ref().to_string(),
+        [rest @ .., last] => format!(
+            "{} and {}",
+            rest.iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", "),
+            last.as_ref()
+        ),
+    }
+}
+
+/// Puts a guide that names causes together: a headline, the findings worst
+/// first, then what couldn't be read. The headline only counts the
+/// findings under it, so the two can't disagree. `judged` is false when
+/// too little was read to call a clean result good.
+fn answer(mut findings: Vec<Step>, notes: Vec<Step>, checked: String, judged: bool, help: &'static str) -> Vec<Step> {
+    let rank = |c: &Option<Confidence>| match c {
+        Some(Confidence::High) => 0,
+        Some(Confidence::Medium) => 1,
+        _ => 2,
+    };
+    findings.sort_by_key(|s| (std::cmp::Reverse(s.severity), rank(&s.confidence)));
+    let found: Vec<String> = [
+        (Confidence::High, "likely cause"),
+        (Confidence::Medium, "possible cause"),
+        (Confidence::Low, "lead"),
+    ]
+    .into_iter()
+    .filter_map(|(c, noun)| {
+        let n = findings.iter().filter(|s| s.confidence.as_ref() == Some(&c)).count();
+        (n > 0).then(|| crate::format::count(n as u64, noun))
+    })
+    .collect();
+    let title = if found.is_empty() {
+        "Nothing stood out".to_string()
+    } else {
+        format!("Found {}", listing(&found))
+    };
+    let fallback = if judged { Severity::Good } else { Severity::Info };
+    let severity = findings.iter().map(|s| s.severity).max().unwrap_or(fallback);
+    let mut steps = vec![step(severity, title, checked, None).about(help)];
+    steps.extend(findings);
+    steps.extend(notes);
+    steps
+}
+
+/// A third-party driver at least [`crate::drivers::OLD_YEARS`] old, as a
+/// possible cause of what goes wrong `when`.
+fn old_driver(d: &crate::drivers::Driver, when: &str) -> Option<Step> {
+    let (years, date) = (d.age_years()?, d.date?);
+    if !d.third_party() || years < crate::drivers::OLD_YEARS {
+        return None;
+    }
+    let from = if d.provider.is_empty() { "the maker" } else { &d.provider };
+    let version = if d.version.is_empty() {
+        String::new()
+    } else {
+        format!(", version {}", d.version)
+    };
+    Some(
+        step(
+            Severity::Info,
+            format!("The {} driver is {years} years old", d.device),
+            format!(
+                "Dated {}{version}. An update from {from} or the PC's maker is the first thing to try when {when}.",
+                date.format("%-d %B %Y")
+            ),
+            Some(Go::Drivers),
+        )
+        .sure(Confidence::Medium),
+    )
 }
 
 /// Worst first; a reassuring line only when nothing else was found.

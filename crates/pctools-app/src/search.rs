@@ -19,6 +19,7 @@ pub enum Target {
     AppUpdates,
     BuiltinApps,
     Latency,
+    Guide(pctools_core::guide::Problem),
     Tweak(&'static str),
     Help(&'static str),
 }
@@ -95,6 +96,33 @@ fn entries() -> Vec<Entry> {
         icon::TRASH,
         Target::BuiltinApps,
     ));
+    // Guided checks come before the Stutter tab, so a word both share
+    // finds the guide first.
+    for (problem, words, glyph) in [
+        (
+            pctools_core::guide::Problem::Stutter,
+            "stutter lag fps frames choppy game video diagnose",
+            icon::GAME_CONTROLLER,
+        ),
+        (
+            pctools_core::guide::Problem::Sound,
+            "sound audio crackle crackling pops clicks dropouts cuts out speakers headphones diagnose",
+            icon::SPEAKER_HIGH,
+        ),
+        (
+            pctools_core::guide::Problem::WifiDrops,
+            "wifi wi-fi wireless disconnect disconnects drops dropping connection diagnose",
+            icon::WIFI_SLASH,
+        ),
+    ] {
+        out.push(Entry {
+            title: problem.title().into(),
+            kind: "Guided check".into(),
+            words: words.into(),
+            glyph,
+            target: Target::Guide(problem),
+        });
+    }
     out.push(tab(
         "Stutter",
         "crackle latency dpc drivers audio sound lag throttling slow processor speed diagnose",
@@ -313,8 +341,21 @@ mod tests {
         assert!(find("secure boot").iter().any(|t| t == "Secure Boot certificates from 2011"));
         assert!(find("zzzz").is_empty());
         // The words of a tab open that tab, not its page.
-        assert_eq!(find("crackle")[0], "Stutter");
         assert_eq!(find("stutter")[0], "Stutter");
         assert_eq!(find("dpc")[0], "Stutter");
+        // Each guided check is found by the words for its problem, first
+        // where no page, tab or help page has the word in its title.
+        for (word, guide, first) in [
+            ("stutter", "Games or video stutter", false),
+            ("lag", "Games or video stutter", false),
+            ("crackle", "Sound crackles or cuts out", true),
+            ("sound", "Sound crackles or cuts out", true),
+            ("wifi", "Wi-Fi keeps dropping", false),
+            ("disconnect", "Wi-Fi keeps dropping", false),
+        ] {
+            let hits = find(word);
+            let at = hits.iter().position(|t| t == guide);
+            assert!(at.is_some_and(|i| i < 3 && (i == 0 || !first)), "{word}: {hits:?}");
+        }
     }
 }

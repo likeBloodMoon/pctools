@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
@@ -22,6 +23,8 @@ use crate::ui::{self, Level};
 pub struct LatencyView {
     job: Job<Result<LatencyReport, String>>,
     progress: Arc<LatencyProgress>,
+    /// When the last run finished, so the guides can say how old it is.
+    finished: Option<Instant>,
     /// Pictures of the page show the state without admin rights too.
     #[cfg(test)]
     not_admin: bool,
@@ -32,7 +35,20 @@ impl LatencyView {
         self.job.is_running()
     }
 
-    fn start(&mut self, ctx: &egui::Context) {
+    pub fn poll(&mut self) {
+        self.job.poll();
+        if self.job.done().is_some() && self.finished.is_none() {
+            self.finished = Some(Instant::now());
+        }
+    }
+
+    /// The finished run, and how long ago it finished.
+    pub fn result(&self) -> Option<(&Result<LatencyReport, String>, Duration)> {
+        Some((self.job.done()?, self.finished?.elapsed()))
+    }
+
+    pub fn start(&mut self, ctx: &egui::Context) {
+        self.finished = None;
         self.progress = Arc::new(LatencyProgress::default());
         let progress = Arc::clone(&self.progress);
         self.job = Job::spawn(ctx, move || {
@@ -50,7 +66,7 @@ impl LatencyView {
 }
 
 pub fn view(v: &mut LatencyView, ui: &mut Ui, is_admin: bool) {
-    v.job.poll();
+    v.poll();
     ui::secondary(
         ui,
         "Sound that crackles and games or video that stutter usually mean something holds the processor up for a moment, most often a driver, or slows it down: heat, the power plan, the battery. This check measures both while you use the PC, and only reads.",
@@ -105,7 +121,7 @@ fn not_started(v: &mut LatencyView, ui: &mut Ui, is_admin: bool) {
     }
 }
 
-fn measuring(v: &mut LatencyView, ui: &mut Ui) {
+pub fn measuring(v: &mut LatencyView, ui: &mut Ui) {
     ui.ctx().request_repaint_after(crate::motion::TICK);
     let elapsed = v.progress.elapsed_ms.load(Ordering::Relaxed) as f64 / 1000.0;
     let total = f64::from(DEFAULT_SECS);

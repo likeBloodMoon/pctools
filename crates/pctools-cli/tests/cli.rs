@@ -469,3 +469,43 @@ fn latency_measures_on_windows_only() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("Wake-ups") && text.contains("Power plan"), "{text}");
 }
+
+#[test]
+fn check_leads_with_what_it_established() {
+    for bad in [&["check", "lag"][..], &["check", "sound", "--seconds", "2"]] {
+        let out = cli().args(bad).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{bad:?}");
+    }
+    // Stutter measures first; elsewhere it says the measurement couldn't run.
+    let out = cli().args(["check", "stutter", "--seconds", "3", "--json"]).output().unwrap();
+    assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    println!("{}", serde_json::to_string_pretty(&json).unwrap());
+    let steps = json.as_array().unwrap();
+    assert!(steps[0]["confidence"].is_null() && steps[0]["go"].is_null());
+    let detail = steps[0]["detail"].as_str().unwrap();
+    if cfg!(windows) {
+        assert!(detail.starts_with("Measured for 3 seconds: "), "{detail}");
+    } else {
+        assert!(
+            detail.starts_with("The measurement couldn't run: the latency check is only on Windows."),
+            "{detail}"
+        );
+    }
+    let out = cli().args(["check", "wifi-drops", "--json"]).output().unwrap();
+    if cfg!(not(windows)) {
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("only on Windows"));
+        return;
+    }
+    assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    println!("{}", serde_json::to_string_pretty(&json).unwrap());
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        assert_eq!(json[0]["title"], "This PC has no Wi-Fi adapter");
+        assert_eq!(json.as_array().map(Vec::len), Some(1));
+    }
+    let out = cli().args(["check", "sound", "--seconds", "3"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.starts_with("[") && text.contains("Measured for 3 seconds"), "{text}");
+}

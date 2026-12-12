@@ -216,6 +216,23 @@ fn load_at(loads: &[ChannelLoad], band: Band, channel: u16) -> Option<f64> {
     loads.iter().find(|l| l.band == band && l.channel == channel).map(|l| l.score)
 }
 
+/// The connection's channel and a clearly quieter one in the same band,
+/// when there is one.
+pub fn quieter_channel<'a>(c: &WifiConnection, loads: &'a [ChannelLoad]) -> Option<(u16, &'a ChannelLoad)> {
+    let (band, ch) = (c.band?, c.channel?);
+    let current = match band {
+        Band::Ghz2_4 => CLEAN_24
+            .iter()
+            .map(|&k| overlap_24(k, ch) * load_at(loads, band, k).unwrap_or(0.0))
+            .fold(0.0, f64::max),
+        Band::Ghz5 => load_at(loads, band, ch)?,
+        Band::Ghz6 => return None,
+    };
+    best(loads, band)
+        .filter(|b| b.channel != ch && current - b.score >= 0.75)
+        .map(|b| (ch, b))
+}
+
 pub fn advise(status: &WifiStatus) -> WifiAdvice {
     let conn = status.connection.as_ref();
     let own = conn.map(|c| c.bssid.as_str());
@@ -257,34 +274,20 @@ pub fn advise(status: &WifiStatus) -> WifiAdvice {
             ));
         }
 
-        if let (Some(band), Some(ch)) = (c.band, c.channel) {
-            let current = match band {
-                Band::Ghz2_4 => {
-                    let score = CLEAN_24
-                        .iter()
-                        .map(|&k| overlap_24(k, ch) * load_at(&loads, band, k).unwrap_or(0.0))
-                        .fold(0.0, f64::max);
-                    if !CLEAN_24.contains(&ch) {
-                        tips.push(format!(
-                            "Your router is on channel {ch}, which overlaps two of the clean channels (1, 6, 11). Set it to one of those."
-                        ));
-                    }
-                    Some(score)
-                }
-                Band::Ghz5 => load_at(&loads, band, ch),
-                Band::Ghz6 => None,
-            };
-            if let (Some(current), Some(b)) = (current, best(&loads, band))
-                && b.channel != ch
-                && current - b.score >= 0.75
-            {
-                tips.push(format!(
-                    "Channel {ch} is busy around you. Channel {} looks quieter ({} other network{} on it); change it in the router's wireless settings.",
-                    b.channel,
-                    b.networks,
-                    if b.networks == 1 { "" } else { "s" }
-                ));
-            }
+        if let (Some(Band::Ghz2_4), Some(ch)) = (c.band, c.channel)
+            && !CLEAN_24.contains(&ch)
+        {
+            tips.push(format!(
+                "Your router is on channel {ch}, which overlaps two of the clean channels (1, 6, 11). Set it to one of those."
+            ));
+        }
+        if let Some((ch, b)) = quieter_channel(c, &loads) {
+            tips.push(format!(
+                "Channel {ch} is busy around you. Channel {} looks quieter ({} other network{} on it); change it in the router's wireless settings.",
+                b.channel,
+                b.networks,
+                if b.networks == 1 { "" } else { "s" }
+            ));
         }
     }
 
