@@ -385,6 +385,10 @@ pub struct EventRecord {
     pub event_id: u32,
     pub time: Option<DateTime<Local>>,
     pub message: String,
+    /// The event's data fields in template order, where a crash's stop
+    /// code is: language-independent, unlike the message.
+    #[serde(skip)]
+    pub data: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -401,23 +405,30 @@ impl EventSummary {
     /// things that matter for a health score: crashes and disk errors.
     pub fn summarize(days: u32, mut events: Vec<EventRecord>) -> Self {
         events.sort_by_key(|e| std::cmp::Reverse(e.time));
-        // A blue screen is logged twice at the next start: as Kernel-Power
-        // 41 and as a 1001 from BugCheck. It counts once, as the crash
-        // history on the Diagnose page counts it.
-        let reported: Vec<DateTime<Local>> = events
+        let found: Vec<&EventRecord> = events.iter().filter(|e| is_crash(&e.provider, e.event_id)).collect();
+        // A blue screen is logged twice; it counts once, by the rule the
+        // crash history on the Diagnose page uses.
+        let logged: Vec<crate::crashes::Logged> = found
             .iter()
-            .filter(|e| is_crash(&e.provider, e.event_id) && !is_unexpected_shutdown(&e.provider, e.event_id))
-            .filter_map(|e| e.time)
-            .collect();
-        let crashes: Vec<EventRecord> = events
-            .iter()
-            .filter(|e| is_crash(&e.provider, e.event_id))
-            .filter(|e| {
-                !is_unexpected_shutdown(&e.provider, e.event_id)
-                    || !e.time.is_some_and(|t| reported.iter().any(|r| (*r - t).num_minutes().abs() <= 15))
+            .map(|e| {
+                let shutdown = is_unexpected_shutdown(&e.provider, e.event_id);
+                crate::crashes::Logged {
+                    time: e.time,
+                    code: if shutdown {
+                        crate::crashes::from_kernel_power(e.time, &e.data).code
+                    } else {
+                        crate::crashes::from_bugcheck_event(e.time, &e.data).and_then(|c| c.code)
+                    },
+                    shutdown,
+                }
             })
+            .collect();
+        let crashes: Vec<EventRecord> = found
+            .into_iter()
+            .zip(crate::crashes::repeats(&logged))
+            .filter(|(_, repeat)| !repeat)
+            .map(|(e, _)| e.clone())
             .take(10)
-            .cloned()
             .collect();
         let disk_errors = events
             .iter()
@@ -452,8 +463,13 @@ impl EventSummary {
     }
 }
 
+/// Kernel-Power 41, and the 1001 that says Windows restarted from a stop
+/// error (logged by BugCheck, or by WER-SystemErrorReporting on newer
+/// Windows). Only 1001 means "a blue screen happened"; Diagnose reads the
+/// same two, so the pages count the same crashes.
 fn is_crash(provider: &str, event_id: u32) -> bool {
-    is_unexpected_shutdown(provider, event_id) || provider == "BugCheck" || provider == "Microsoft-Windows-WER-SystemErrorReporting"
+    is_unexpected_shutdown(provider, event_id)
+        || (event_id == 1001 && (provider == "BugCheck" || provider == "Microsoft-Windows-WER-SystemErrorReporting"))
 }
 
 fn is_unexpected_shutdown(provider: &str, event_id: u32) -> bool {
@@ -640,6 +656,31 @@ mod tests {
             event_id: id,
             time: Some(Local::now() - chrono::Duration::minutes(minutes_ago)),
             message: String::new(),
+            data: Vec::new(),
+        }
+    }
+
+    /// A 41 with its BugcheckCode (decimal; 0 when there was no stop
+    /// error), as Windows logs it.
+    fn shutdown(minutes_ago: i64, code: u32) -> EventRecord {
+        EventRecord {
+            data: [code.to_string()]
+                .into_iter()
+                .chain(std::iter::repeat_n("0".to_string(), 6))
+                .collect(),
+            ..event("Microsoft-Windows-Kernel-Power", 41, minutes_ago)
+        }
+    }
+
+    /// A 1001 with its stop code, parameters and dump, as Windows logs it.
+    fn bugcheck(provider: &str, minutes_ago: i64, code: u32) -> EventRecord {
+        EventRecord {
+            data: vec![
+                format!("0x{code:08x} (0xffffd40f00000000, 0x0000000000000002, 0x0000000000000000, 0xfffff80512345678)"),
+                r"C:\WINDOWS\Minidump\121126-9171-01.dmp".into(),
+                "12345678-1234-1234-1234-123456789012".into(),
+            ],
+            ..event(provider, 1001, minutes_ago)
         }
     }
 
@@ -678,20 +719,34 @@ mod tests {
         assert_eq!(s.disk_errors, 1);
         assert!(s.verdict.contains("twice"), "{}", s.verdict);
 
-        // One blue screen, logged by both at the next start, is one crash;
-        // a power loss on its own is still one.
-        let one = EventSummary::summarize(
-            7,
-            vec![
-                event("Microsoft-Windows-Kernel-Power", 41, 62),
-                event("BugCheck", 1001, 60),
-                event("Microsoft-Windows-Kernel-Power", 41, 3000),
-            ],
+        let count = |e: Vec<EventRecord>| EventSummary::summarize(7, e).crashes.len();
+        // One blue screen, logged as 41 and 1001, in either order.
+        assert_eq!(count(vec![shutdown(62, 0xD1), bugcheck("BugCheck", 60, 0xD1)]), 1);
+        assert_eq!(count(vec![bugcheck("BugCheck", 62, 0xD1), shutdown(60, 0xD1)]), 1);
+        assert_eq!(
+            count(vec![
+                shutdown(62, 0x3B),
+                bugcheck("Microsoft-Windows-WER-SystemErrorReporting", 61, 0x3B)
+            ]),
+            1
         );
-        assert_eq!(one.crashes.len(), 2);
-        assert_eq!(one.crashes[0].provider, "BugCheck");
-        assert_eq!(one.crashes[1].event_id, 41);
-        assert!(one.verdict.contains("twice"), "{}", one.verdict);
+        // A blue screen, then a power loss ten minutes later: two.
+        assert_eq!(count(vec![shutdown(70, 0xD1), bugcheck("BugCheck", 68, 0xD1), shutdown(60, 0)]), 2);
+        // Two blue screens close together: two.
+        assert_eq!(
+            count(vec![
+                shutdown(70, 0xD1),
+                bugcheck("BugCheck", 69, 0xD1),
+                shutdown(64, 0xD1),
+                bugcheck("BugCheck", 63, 0xD1)
+            ]),
+            2
+        );
+        // A 41 with no stop code on its own: one.
+        assert_eq!(count(vec![shutdown(60, 0)]), 1);
+        // Only 1001 means a blue screen; the providers' other events don't count.
+        assert_eq!(count(vec![event("BugCheck", 1003, 60)]), 0);
+        assert_eq!(count(vec![event("Microsoft-Windows-WER-SystemErrorReporting", 1018, 60)]), 0);
 
         let quiet = EventSummary::summarize(7, vec![event("disk", 7, 1)]);
         assert!(quiet.crashes.is_empty());

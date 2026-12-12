@@ -32,7 +32,7 @@
 - **Checking for updates shows something at once**: while Microsoft's servers are asked, which Windows Update can take minutes over, the page shows what was waiting at Windows Update's last check.
 - **Easier to read and to use from the keyboard**: small grey text and grey badges are darker in light mode and lighter in dark mode, so all text meets the WCAG AA contrast for its size. Every button, tab, arrow and ? button shows a ring when it has keyboard focus, and a focused button no longer looks disabled. The arrows and ? buttons are easier to hit, and a row that opens also opens from its text.
 - **Fits a small window**: at the smallest size the sidebar's page list scrolls above Restart as admin and the theme switch instead of running under them, the Network page fits a 900 px window, and a row's text takes the room its buttons leave instead of wrapping early.
-- **Pages agree with each other**: one blue screen counts as one crash on the Dashboard and Health, as it does on Diagnose (Windows logs it twice), the start-up chart's line is the same "usual" start the verdict gives, and the speed test's chart legend shows the same results as the tiles under it.
+- **Pages agree with each other**: the Dashboard, Health and Diagnose count crashes by one rule. Windows logs a blue screen twice, as an unexpected restart and as a stop-error report; the two count once when they name the same stop code within the same start, and a power loss or hard freeze right after a blue screen still counts on its own. The Startup chart's line is the same "usual" start the verdict gives, and the speed test's chart legend shows the same results as the tiles under it.
 
 ## 0.8.0
 

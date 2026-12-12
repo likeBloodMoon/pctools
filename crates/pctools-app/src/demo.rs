@@ -98,6 +98,7 @@ impl SystemProbe for DemoProbe {
             event_id,
             time: Some(Local::now() - chrono::Duration::hours(hours)),
             message: message.into(),
+            data: Vec::new(),
         };
         let bugcheck = "The computer has rebooted from a bugcheck.";
         Ok(EventSummary::summarize(

@@ -81,6 +81,22 @@ fn event_history_reads_quickly() {
     // A 90-day look-back must not be dramatically slower: the filter runs in WMI.
     let e90 = timed("events (90 days)", || PROBE.events(90)).expect("events 90");
     assert!(e90.crashes.len() >= e.crashes.len());
+    // Every crash read carries its event data, where the stop code that
+    // tells a blue screen's two records apart from a power loss is.
+    for c in &e90.crashes {
+        println!("{:?} {} {} data {:?}", c.time, c.provider, c.event_id, c.data);
+        match c.provider.as_str() {
+            "Microsoft-Windows-Kernel-Power" => {
+                assert_eq!(c.event_id, 41);
+                assert!(
+                    c.data.first().is_some_and(|code| code.trim().parse::<u64>().is_ok()),
+                    "{:?}",
+                    c.data
+                );
+            }
+            _ => assert_eq!(c.event_id, 1001, "only 1001 means a blue screen: {c:?}"),
+        }
+    }
 }
 
 #[test]

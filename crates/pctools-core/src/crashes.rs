@@ -511,27 +511,43 @@ pub struct CrashReport {
     pub notes: Vec<String>,
 }
 
-/// One blue screen is logged twice, as event 41 and as event 1001, both
-/// at the next start. Keeps the 1001 (it names the dump) and drops a 41
-/// with the same stop code within 15 minutes of it. `crashes` must be
-/// newest first.
-pub fn merge_duplicates(crashes: &mut Vec<Crash>) {
-    let with_dump: Vec<(Option<DateTime<Local>>, Option<u32>)> = crashes
-        .iter()
-        .filter(|c| c.kind == Kind::BlueScreen && c.dump.is_some())
-        .map(|c| (c.time, c.code))
-        .collect();
-    crashes.retain(|c| {
-        c.kind != Kind::BlueScreen
-            || c.dump.is_some()
-            || !with_dump.iter().any(|(t, code)| {
-                *code == c.code
-                    && match (t, c.time) {
-                        (Some(a), Some(b)) => (*a - b).num_minutes().abs() <= 15,
-                        _ => false,
-                    }
-            })
-    });
+/// A crash record as far as telling repeats apart goes: when it was
+/// logged, the stop code it names, and whether it is a Kernel-Power 41.
+#[derive(Debug, Clone, Copy)]
+pub struct Logged {
+    pub time: Option<DateTime<Local>>,
+    pub code: Option<u32>,
+    pub shutdown: bool,
+}
+
+/// How far apart the two records of one blue screen can be. Both are
+/// written during the start after it: the 41 as Windows comes up, the 1001
+/// once the crash dump has been read.
+const SAME_START_MINUTES: i64 = 15;
+
+/// One blue screen is logged twice at the next start: as Kernel-Power 41
+/// with its stop code, and as a 1001 (BugCheck or
+/// WER-SystemErrorReporting) that also names the dump. Returns, for each
+/// record, whether it is a 41 that repeats a 1001 and must not count again.
+/// Each 1001 takes at most one 41: the nearest in time with the same stop
+/// code. A 41 without a stop code (power lost, a hard freeze) is its own
+/// event and never a repeat. Health and Diagnose both count through this.
+pub fn repeats(records: &[Logged]) -> Vec<bool> {
+    let mut repeat = vec![false; records.len()];
+    for report in records.iter().filter(|r| !r.shutdown && r.code.is_some()) {
+        let Some(at) = report.time else { continue };
+        let nearest = records
+            .iter()
+            .enumerate()
+            .filter(|(i, r)| r.shutdown && !repeat[*i] && r.code == report.code)
+            .filter_map(|(i, r)| Some((i, (r.time? - at).num_seconds().abs())))
+            .filter(|(_, apart)| *apart <= SAME_START_MINUTES * 60)
+            .min_by_key(|(_, apart)| *apart);
+        if let Some((i, _)) = nearest {
+            repeat[i] = true;
+        }
+    }
+    repeat
 }
 
 /// Apps that crashed or hung most, with how often: (app, crashes, hangs,
@@ -717,21 +733,63 @@ mod tests {
         assert!(leads(&[], &[], &third).is_empty(), "no crashes, no leads");
     }
 
+    fn logged(minutes: i64, code: Option<u32>, shutdown: bool) -> Logged {
+        let t = Local::now() - chrono::Duration::hours(3);
+        Logged {
+            time: Some(t + chrono::Duration::minutes(minutes)),
+            code,
+            shutdown,
+        }
+    }
+
     #[test]
-    fn one_blue_screen_counts_once() {
-        let t = Local::now();
-        let mut c = vec![
-            Crash {
-                dump: Some("a.dmp".into()),
-                ..from_kernel_power(Some(t), &s(&["209"]))
-            },
-            from_kernel_power(Some(t + chrono::Duration::minutes(1)), &s(&["209"])),
-            from_kernel_power(Some(t + chrono::Duration::minutes(1)), &s(&["0"])),
-            from_kernel_power(Some(t - chrono::Duration::days(2)), &s(&["209"])),
+    fn a_blue_screen_logged_twice_counts_once_in_either_order() {
+        // The 41 first, as Windows comes up, then the 1001.
+        assert_eq!(repeats(&[logged(0, Some(0xD1), true), logged(2, Some(0xD1), false)]), [true, false]);
+        // Newest first, as the readers sort them.
+        assert_eq!(repeats(&[logged(2, Some(0xD1), false), logged(0, Some(0xD1), true)]), [false, true]);
+    }
+
+    #[test]
+    fn a_power_loss_after_a_blue_screen_still_counts() {
+        let r = repeats(&[logged(0, Some(0xD1), true), logged(2, Some(0xD1), false), logged(10, None, true)]);
+        assert_eq!(r.iter().filter(|x| !**x).count(), 2);
+        assert!(!r[2], "a 41 without a stop code is never a repeat");
+    }
+
+    #[test]
+    fn two_blue_screens_close_together_count_twice() {
+        let both = [
+            logged(0, Some(0x3B), true),
+            logged(1, Some(0x3B), false),
+            logged(6, Some(0x3B), true),
+            logged(7, Some(0x3B), false),
         ];
-        merge_duplicates(&mut c);
-        assert_eq!(c.len(), 3);
-        assert!(c[0].dump.is_some());
+        assert_eq!(repeats(&both).iter().filter(|x| !**x).count(), 2);
+        // The second dump wasn't written: its 41 is the only record of it.
+        let one_dump = [
+            logged(0, Some(0x3B), true),
+            logged(1, Some(0x3B), false),
+            logged(6, Some(0x3B), true),
+        ];
+        assert_eq!(repeats(&one_dump), [true, false, false]);
+    }
+
+    #[test]
+    fn records_that_dont_belong_together_both_count() {
+        // A 41 on its own, a different stop code, and one a day apart.
+        assert_eq!(repeats(&[logged(0, None, true)]), [false]);
+        assert_eq!(
+            repeats(&[logged(0, Some(0xD1), true), logged(2, Some(0x50), false)]),
+            [false, false]
+        );
+        assert_eq!(
+            repeats(&[logged(0, Some(0xD1), true), logged(24 * 60, Some(0xD1), false)]),
+            [false, false]
+        );
+        // The parsers give these codes from the events' own data.
+        assert_eq!(from_kernel_power(None, &s(&["209"])).code, Some(0xD1));
+        assert_eq!(from_kernel_power(None, &s(&["0"])).code, None);
     }
 
     #[test]

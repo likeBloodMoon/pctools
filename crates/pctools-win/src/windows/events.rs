@@ -18,6 +18,7 @@ struct NtLogEvent {
     event_code: Option<u32>,
     time_generated: Option<WMIDateTime>,
     message: Option<String>,
+    insertion_strings: Option<Vec<String>>,
 }
 
 /// Filters in the query rather than afterwards: the System log on a busy
@@ -26,11 +27,10 @@ struct NtLogEvent {
 pub fn event_summary(days: u32) -> Result<EventSummary> {
     let since = codes::wmi_datetime(Utc::now() - Duration::days(i64::from(days)));
     let wql = format!(
-        "SELECT SourceName, EventCode, TimeGenerated, Message FROM Win32_NTLogEvent \
+        "SELECT SourceName, EventCode, TimeGenerated, Message, InsertionStrings FROM Win32_NTLogEvent \
          WHERE Logfile = 'System' AND TimeGenerated >= '{since}' AND (\
          (SourceName = 'Microsoft-Windows-Kernel-Power' AND EventCode = 41) \
-         OR SourceName = 'BugCheck' \
-         OR SourceName = 'Microsoft-Windows-WER-SystemErrorReporting' \
+         OR ((SourceName = 'BugCheck' OR SourceName = 'Microsoft-Windows-WER-SystemErrorReporting') AND EventCode = 1001) \
          OR ((SourceName = 'disk' OR SourceName = 'Ntfs' OR SourceName = 'volmgr') AND EventType = 1))"
     );
     let events: Vec<NtLogEvent> = query_in("ROOT\\CIMV2", &wql)?;
@@ -49,6 +49,7 @@ pub fn event_summary(days: u32) -> Result<EventSummary> {
                 .unwrap_or_default()
                 .trim()
                 .to_string(),
+            data: e.insertion_strings.unwrap_or_default(),
         })
         .collect();
 
