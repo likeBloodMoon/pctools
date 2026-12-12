@@ -105,6 +105,8 @@ pub enum GuideShot {
     Findings,
     Clean,
     NoWifi,
+    NoLocation,
+    LogOff,
     Error,
 }
 
@@ -118,6 +120,8 @@ impl GuideShot {
             GuideShot::Findings => "findings",
             GuideShot::Clean => "clean",
             GuideShot::NoWifi => "no-wifi",
+            GuideShot::NoLocation => "no-location",
+            GuideShot::LogOff => "log-off",
             GuideShot::Error => "error",
         }
     }
@@ -129,6 +133,7 @@ impl DiagnosePage {
         use crate::latency_view::{LatencyView, Shot};
         self.tab = Tab::Start;
         self.problem = Some(problem);
+        self.reveal = true;
         self.drivers = Job::Done(Ok(demo::drivers()));
         self.latency = LatencyView::default();
         let mut wifi = demo::diagnose::wifi_drops();
@@ -154,6 +159,19 @@ impl DiagnosePage {
                     days: 7,
                     ..Default::default()
                 }
+            }
+            GuideShot::NoLocation => {
+                // Windows 11 with location access off for apps.
+                if let Some(s) = wifi.status.as_mut() {
+                    s.connection = None;
+                    s.networks.clear();
+                    s.location_blocked = true;
+                }
+            }
+            GuideShot::LogOff => {
+                wifi.disconnects = None;
+                wifi.log_oldest = None;
+                wifi.notes = vec!["Windows' Wi-Fi log is turned off, so disconnects couldn't be counted.".into()];
             }
             GuideShot::Error => self.latency = LatencyView::shot(Shot::Error),
         }

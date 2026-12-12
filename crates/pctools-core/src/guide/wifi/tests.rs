@@ -415,6 +415,10 @@ fn every_claim_is_backed_by_a_reading() {
         };
         let judged = status.connection.is_some() && counted;
         assert_eq!(head.title == "Nothing stood out", findings.is_empty() && judged, "{}", head.title);
+        // With findings, a missing central reading is said first in the detail.
+        if !findings.is_empty() {
+            assert_eq!(head.detail.contains("couldn't be checked."), !judged, "{}", head.detail);
+        }
         if findings.is_empty() && !judged {
             assert!(
                 head.title.ends_with("couldn't be checked; nothing else stood out"),
@@ -484,7 +488,7 @@ fn every_claim_is_backed_by_a_reading() {
             None => assert_eq!(drops, 0),
         }
         assert_eq!(
-            head.detail.starts_with(&format!("Windows logged no Wi-Fi disconnects {when}.")),
+            head.detail.contains(&format!("Windows logged no Wi-Fi disconnects {when}.")),
             counted && r.disconnects.as_ref().is_some_and(|d| d.is_empty())
         );
         assert_eq!(

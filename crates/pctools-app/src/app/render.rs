@@ -295,7 +295,14 @@ fn render() {
         GuideShot::Clean,
         GuideShot::Error,
     ];
-    let wifi = [GuideShot::Findings, GuideShot::Clean, GuideShot::NoWifi, GuideShot::Error];
+    let wifi = [
+        GuideShot::Findings,
+        GuideShot::Clean,
+        GuideShot::NoWifi,
+        GuideShot::NoLocation,
+        GuideShot::LogOff,
+        GuideShot::Error,
+    ];
     for (problem, shots) in [
         (Problem::Stutter, &measuring[..]),
         (Problem::Sound, &measuring[1..]),

@@ -424,6 +424,9 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
         .filter(|m| m.0)
         .map(|m| m.1)
         .collect();
+    if !missing.is_empty() && !findings.is_empty() {
+        checked = format!("{} couldn't be checked. {checked}", capital(&listing(&missing)));
+    }
     let unchecked = (!missing.is_empty()).then(|| format!("{} couldn't be checked; nothing else stood out", capital(&listing(&missing))));
     answer(findings, notes, checked, unchecked, "guide/wifi-drops")
 }
