@@ -10,7 +10,7 @@ use egui_phosphor::regular as icon;
 
 use pctools_core::format::{format_bytes, format_duration_secs};
 use pctools_core::health::HealthReport;
-use pctools_core::model::{DiskVerdict, StartupSource};
+use pctools_core::model::DiskVerdict;
 use pctools_core::usage::{ScanOptions, ScanProgress, Source, UsageEntry};
 use pctools_win::storage::scan;
 
@@ -116,14 +116,12 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                     } else {
                         report.computer_name.clone()
                     };
-                    ui::secondary(
-                        ui,
-                        &format!(
-                            "{host} · checked at {} · took {:.1} s",
-                            report.generated.format("%H:%M"),
-                            report.duration_ms as f64 / 1000.0
-                        ),
-                    );
+                    let mut line = format!("{host} · checked at {}", report.generated.format("%H:%M"));
+                    // A report read back from earlier takes no measurable time.
+                    if report.duration_ms >= 100 {
+                        line.push_str(&format!(" · took {:.1} s", report.duration_ms as f64 / 1000.0));
+                    }
+                    ui::secondary(ui, &line);
                     if report.sections_read < report.sections_total {
                         ui.label(
                             RichText::new(format!(
@@ -160,8 +158,8 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
         ui.columns(4, |cols| {
             let (value, detail, level) = match drive {
                 Some(d) => (
-                    format!("{} free", format_bytes(d.free)),
-                    format!("{} of {}", d.drive, format_bytes(d.size)),
+                    format_bytes(d.free),
+                    format!("free on {} ({})", d.drive, format_bytes(d.size)),
                     widgets::pressure_level(d.pressure),
                 ),
                 None => ("–".into(), "Drives not read".into(), Level::Neutral),
@@ -292,6 +290,7 @@ fn space_over_time(ui: &mut Ui, history: &[pctools_core::diskhistory::Sample]) {
                 })
                 .collect(),
             fill: i == 0,
+            value: None,
         })
         .collect();
     let start = first.time;
@@ -580,6 +579,7 @@ fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], tot
                             )
                         })
                         .inner;
+                    ui::focus_ring(ui, &response, response.rect);
                     let hint = if folders {
                         "Click to look inside"
                     } else {
@@ -593,12 +593,7 @@ fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], tot
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if folders
-                            && ui
-                                .small_button(RichText::new(icon::ARROW_SQUARE_OUT).color(pal.text2))
-                                .on_hover_text("Show in Explorer")
-                                .clicked()
-                        {
+                        if folders && ui::icon_button(ui, icon::ARROW_SQUARE_OUT, 16.0, "Show in Explorer").clicked() {
                             widgets::reveal_in_explorer(&entry.path);
                         }
                         ui::fixed(ui, 72.0, egui::Align::Max, |ui| {
@@ -922,7 +917,7 @@ fn startup_table(ui: &mut Ui, report: &HealthReport) {
         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
         .column(Column::exact(52.0))
         .column(Column::initial(200.0).at_least(100.0))
-        .column(Column::initial(120.0))
+        .column(Column::initial(170.0))
         .column(Column::remainder().clip(true))
         .max_scroll_height(320.0)
         .header(26.0, |mut h| {
@@ -946,14 +941,7 @@ fn startup_table(ui: &mut Ui, report: &HealthReport) {
                         ui.label(RichText::new(&item.name).color(pal.text));
                     });
                     row.col(|ui| {
-                        ui.label(
-                            RichText::new(match item.source {
-                                StartupSource::Registry => "Registry",
-                                StartupSource::Folder => "Startup folder",
-                                StartupSource::ScheduledTask => "Task",
-                            })
-                            .color(pal.text2),
-                        );
+                        ui.label(RichText::new(item.origin()).color(pal.text2));
                     });
                     row.col(|ui| {
                         ui.add(egui::Label::new(RichText::new(&item.command).small().color(pal.text3)).truncate());

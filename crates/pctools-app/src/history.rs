@@ -120,17 +120,11 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     }
 
     ui.horizontal(|ui| {
-        let open = read.undoable().len();
-        ui.label(
-            RichText::new(format!(
-                "{} · {} can be undone",
-                pctools_core::format::count(changes.len() as u64, "change"),
-                open
-            ))
-            .color(pal.text2),
-        );
+        let undone = changes.iter().filter(|e| read.is_undone(e.seq)).count();
+        let line = count_line(changes.len(), undone, read.undoable().len(), h.show_undone);
+        ui.label(RichText::new(line).color(pal.text2));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.checkbox(&mut h.show_undone, "Show undone");
+            ui::check_label(ui, &mut h.show_undone, "Show undone");
         });
     });
     ui.add_space(8.0);
@@ -161,7 +155,7 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             };
             ui::settings_row(ui, glyph, &e.title, &sub, |ui| {
                 if undone {
-                    ui::badge(ui, "undone", pal.text3);
+                    ui::badge(ui, "Undone", pal.text3);
                 } else if let Some(u) = &e.undo {
                     if h.confirm == Some(e.seq) {
                         if ui::primary_enabled(ui, crate::work::free(ui.ctx()), icon::ARROW_COUNTER_CLOCKWISE, "Undo it")
@@ -190,7 +184,7 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                         h.confirm = Some(e.seq);
                     }
                 } else {
-                    ui::badge(ui, "permanent", pal.text3);
+                    ui::badge(ui, "Permanent", pal.text3);
                 }
             });
             if h.confirm == Some(e.seq)
@@ -205,4 +199,31 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         ui::caption(ui, &format!("Kept in {}", j.path().display()));
     }
     h.read = Some(read);
+}
+
+/// The line over the list, counting what the list shows: undone changes
+/// are hidden unless asked for.
+fn count_line(changes: usize, undone: usize, undoable: usize, show_undone: bool) -> String {
+    let count = |n: usize| pctools_core::format::count(n as u64, "change");
+    match (undone, show_undone) {
+        (0, _) => format!("{} · {undoable} can be undone", count(changes)),
+        (_, true) => format!("{} · {undoable} can be undone · {undone} undone", count(changes)),
+        (_, false) => format!(
+            "{} shown · {undoable} can be undone · {undone} undone, hidden",
+            count(changes - undone)
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_count_matches_the_rows_shown() {
+        assert_eq!(count_line(8, 2, 4, false), "6 changes shown · 4 can be undone · 2 undone, hidden");
+        assert_eq!(count_line(8, 2, 4, true), "8 changes · 4 can be undone · 2 undone");
+        assert_eq!(count_line(3, 0, 1, false), "3 changes · 1 can be undone");
+        assert_eq!(count_line(1, 1, 0, false), "0 changes shown · 0 can be undone · 1 undone, hidden");
+    }
 }

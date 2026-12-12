@@ -496,7 +496,7 @@ fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Logger)
             for (i, item) in items.iter().enumerate() {
                 let needs_admin = item.toggle.as_ref().is_some_and(|tg| tg.hive == Hive::Machine);
                 let can = item.toggle.is_some() && (is_admin || !needs_admin);
-                let desc = format!("{} · {}", item.scope, item.command);
+                let desc = format!("{} · {}", item.origin(), item.command);
                 ui::settings_row(ui, icon::ROCKET_LAUNCH, &item.name, &desc, |ui| {
                     let r = ui::switch(ui, item.enabled, false, can).on_disabled_hover_text(if item.toggle.is_none() {
                         "A RunOnce entry runs once and removes itself; it cannot be switched off."

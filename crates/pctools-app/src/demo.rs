@@ -91,10 +91,32 @@ impl SystemProbe for DemoProbe {
         .assess("C:"))
     }
     fn events(&self, days: u32) -> Result<EventSummary> {
-        Ok(EventSummary::summarize(days, vec![]))
+        // The blue screens and power loss of the last seven days that the
+        // Diagnose page's crash history shows (see crashes()).
+        let event = |provider: &str, event_id, hours, message: &str| EventRecord {
+            provider: provider.into(),
+            event_id,
+            time: Some(Local::now() - chrono::Duration::hours(hours)),
+            message: message.into(),
+        };
+        let bugcheck = "The computer has rebooted from a bugcheck.";
+        Ok(EventSummary::summarize(
+            days,
+            vec![
+                event("BugCheck", 1001, 20, bugcheck),
+                event("BugCheck", 1001, 75, bugcheck),
+                event(
+                    "Microsoft-Windows-Kernel-Power",
+                    41,
+                    120,
+                    "The system has rebooted without cleanly shutting down first.",
+                ),
+            ],
+        ))
     }
     fn battery(&self) -> Result<Vec<BatteryInfo>> {
-        Ok(vec![])
+        // The battery the Sleep and battery tab shows (see sleep()).
+        Ok(vec![BatteryInfo::new("LGC 5B10W51867", Some(57_000), Some(44_100))])
     }
     fn startup_items(&self) -> Result<Vec<StartupItem>> {
         let item = |name: &str, enabled: bool, cmd: &str| StartupItem {
@@ -299,7 +321,7 @@ pub fn disk_history() -> Vec<pctools_core::diskhistory::Sample> {
         .collect()
 }
 
-pub fn winspace() -> pctools_core::winspace::WindowsSpace {
+pub fn winspace(is_admin: bool) -> pctools_core::winspace::WindowsSpace {
     use pctools_core::winspace::{Item, Kind, WindowsSpace};
     const GB: u64 = 1 << 30;
     let item = |kind, bytes: Option<f64>, note: Option<&str>| Item {
@@ -325,7 +347,16 @@ pub fn winspace() -> pctools_core::winspace::WindowsSpace {
             item(Kind::CrashDumps, Some(0.9), None),
             item(Kind::UpgradeLeftovers, Some(0.0), None),
             item(Kind::SwapFile, Some(0.25), None),
-            item(Kind::ComponentStore, None, Some("Measure it to see; DISM takes a minute or two.")),
+            // Worded as the real reader words it, with and without admin.
+            item(
+                Kind::ComponentStore,
+                None,
+                Some(if is_admin {
+                    "Measure it to see; DISM takes a minute or two."
+                } else {
+                    "Needs administrator rights to measure."
+                }),
+            ),
         ],
     };
     s.sort();

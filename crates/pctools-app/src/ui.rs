@@ -188,19 +188,130 @@ pub fn settings_row_tinted(
                 ui.add_sized([28.0, 28.0], egui::Label::new(RichText::new(glyph).size(20.0).color(glyph_color)));
                 ui.add_space(8.0);
             }
-            let text_width = (ui.available_width() - 260.0).max(200.0);
-            ui.vertical(|ui| {
-                ui.set_max_width(text_width);
-                ui.add_space(2.0);
-                ui.label(RichText::new(title).color(pal.text));
-                if !description.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(description).small().color(pal.text2)).wrap());
-                }
-            });
-            ui.with_layout(Layout::right_to_left(Align::Center), right);
+            beside_controls(
+                ui,
+                |ui| {
+                    ui.add_space(2.0);
+                    ui.label(RichText::new(title).color(pal.text));
+                    if !description.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(description).small().color(pal.text2)).wrap());
+                    }
+                },
+                right,
+            );
         });
     })
     .0
+}
+
+/// Text on the left of a horizontal row and controls on its right: the text
+/// gets the width the controls leave and wraps in it.
+pub fn beside_controls<R>(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> R, controls: impl FnOnce(&mut Ui)) -> R {
+    // The controls' width is known only once they are drawn, so it is kept
+    // from the frame before (by position, as egui keeps a widget's hover and
+    // focus), and a change redraws the frame before anything is shown.
+    let slot = ui.auto_id_with("controls");
+    let reserved = ui.data(|d| d.get_temp::<f32>(slot)).unwrap_or(0.0);
+    let width = ui.available_width() - reserved - 16.0;
+    // Controls too wide to leave the text a readable width go under it.
+    let below = width < 200.0;
+    let place_controls = |ui: &mut Ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            // Text among the controls keeps its width rather than filling
+            // what is left, or the measure would never settle.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            controls(ui)
+        })
+        .response
+        .rect
+        .width()
+    };
+    let (inner, used) = if below {
+        ui.vertical(|ui| {
+            let inner = text(ui);
+            let text_rect = ui.min_rect();
+            ui.ctx().data_mut(|d| d.insert_temp(row_text_slot(), text_rect));
+            ui.add_space(2.0);
+            (inner, place_controls(ui))
+        })
+        .inner
+    } else {
+        let inner = ui
+            .vertical(|ui| {
+                ui.set_max_width(width);
+                text(ui)
+            })
+            .inner;
+        // A caret among the controls also opens the row from its text.
+        let text_rect = ui.min_rect();
+        ui.ctx().data_mut(|d| d.insert_temp(row_text_slot(), text_rect));
+        (inner, place_controls(ui))
+    };
+    ui.ctx().data_mut(|d| d.remove::<Rect>(row_text_slot()));
+    if (used - reserved).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(slot, used));
+        ui.ctx().request_discard("controls beside text");
+    }
+    inner
+}
+
+fn row_text_slot() -> egui::Id {
+    egui::Id::unique("pctools-row-text")
+}
+
+/// A card for picking one of a few choices, laid out like a settings row:
+/// the chosen one takes the accent wash and an accent outline. It is at
+/// least `min_height` tall, to line up with the cards beside it; returns
+/// the response and the height its own content needs.
+pub fn choice_card(ui: &mut Ui, glyph: &str, title: &str, description: &str, chosen: bool, min_height: f32) -> (Response, f32) {
+    let pal = p();
+    let margin = egui::Margin::symmetric(18, 12);
+    let mut prepared = egui::Frame::new().corner_radius(ROW_RADIUS).inner_margin(margin).begin(ui);
+    let natural = {
+        let ui = &mut prepared.content_ui;
+        // Selectable text would take clicks meant for the card.
+        ui.style_mut().interaction.selectable_labels = false;
+        ui.set_width(ui.available_width());
+        ui.set_min_height((min_height - margin.sum().y).max(0.0));
+        let content = ui.horizontal(|ui| {
+            let tint = if chosen { pal.accent_text } else { pal.text2 };
+            ui.add_sized([28.0, 28.0], egui::Label::new(RichText::new(glyph).size(20.0).color(tint)));
+            ui.add_space(8.0);
+            // The mark on the right is small and always there, so the text
+            // simply leaves room for it.
+            ui.vertical(|ui| {
+                ui.set_max_width(ui.available_width() - 34.0);
+                ui.add_space(2.0);
+                ui.label(RichText::new(title).color(pal.text));
+                ui.add(egui::Label::new(RichText::new(description).small().color(pal.text2)).wrap());
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (mark, color) = if chosen {
+                    (icon::CHECK_CIRCLE, pal.accent_text)
+                } else {
+                    (icon::CARET_RIGHT, pal.text2)
+                };
+                ui.label(RichText::new(mark).size(18.0).color(color));
+            });
+        });
+        content.response.rect.height() + margin.sum().y
+    };
+    let response = prepared.allocate_space(ui).interact(Sense::click());
+    let base = if chosen {
+        pal.card.lerp_to_gamma(pal.accent, if pal.dark { 0.20 } else { 0.11 })
+    } else {
+        pal.card
+    };
+    prepared.frame.fill = if response.hovered() {
+        base.lerp_to_gamma(pal.control_hover, 0.5)
+    } else {
+        base
+    };
+    prepared.frame.stroke = Stroke::new(1.0, if chosen { pal.accent_text } else { pal.card_stroke });
+    prepared.paint(ui);
+    focus_ring(ui, &response, response.rect);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, chosen, title));
+    (response.on_hover_cursor(egui::CursorIcon::PointingHand), natural)
 }
 
 /// What a settings row opens into: drawn as the lower part of the row's own
@@ -213,7 +324,7 @@ pub fn row_details<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 /// `left` points in.
 pub fn row_details_from<R>(ui: &mut Ui, left: i8, add: impl FnOnce(&mut Ui) -> R) -> R {
     let pal = p();
-    let fill = pal.card.lerp_to_gamma(pal.base, if pal.dark { 0.45 } else { 0.55 });
+    let fill = pal.recessed();
     let margin = egui::Margin {
         left,
         right: 18,
@@ -332,6 +443,7 @@ pub fn primary_button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
             .min_size(Vec2::new(120.0, 32.0)),
     );
     remember_hover(ui, id, &r);
+    focus_ring(ui, &r, r.rect);
     r
 }
 
@@ -341,7 +453,9 @@ pub fn button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
     } else {
         format!("{glyph}  {text}")
     };
-    ui.add(egui::Button::new(label).min_size(Vec2::new(0.0, 32.0)))
+    let r = ui.add(egui::Button::new(label).min_size(Vec2::new(0.0, 32.0)));
+    focus_ring(ui, &r, r.rect);
+    r
 }
 
 pub fn button_enabled(ui: &mut Ui, enabled: bool, glyph: &str, text: &str) -> Response {
@@ -350,7 +464,9 @@ pub fn button_enabled(ui: &mut Ui, enabled: bool, glyph: &str, text: &str) -> Re
     } else {
         format!("{glyph}  {text}")
     };
-    ui.add_enabled(enabled, egui::Button::new(label).min_size(Vec2::new(0.0, 32.0)))
+    let r = ui.add_enabled(enabled, egui::Button::new(label).min_size(Vec2::new(0.0, 32.0)));
+    focus_ring(ui, &r, r.rect);
+    r
 }
 
 pub fn primary_enabled(ui: &mut Ui, enabled: bool, glyph: &str, text: &str) -> Response {
@@ -434,11 +550,10 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, mark: Nav
             let galley = painter.layout_no_wrap(n.to_string(), theme::semibold(11.0), color);
             let size = Vec2::new((galley.size().x + 12.0).max(20.0), 18.0);
             let pill = Rect::from_min_size(egui::pos2(right.x + 6.0 - size.x, right.y - size.y / 2.0), size);
-            painter.rect_filled(
-                pill,
-                CornerRadius::same(u8::MAX),
-                color.gamma_multiply(if pal.dark { 0.22 } else { 0.14 }),
-            );
+            // On the card colour first, so the selected item's wash doesn't
+            // dim the number.
+            painter.rect_filled(pill, CornerRadius::same(u8::MAX), pal.card);
+            painter.rect_filled(pill, CornerRadius::same(u8::MAX), pal.tag_fill(color));
             painter.galley(pill.center() - galley.size() / 2.0, galley, color);
         }
     }
@@ -477,6 +592,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
         let color = if i == chosen || r.hovered() { pal.text } else { pal.text2 };
         ui.painter()
             .text(part.center(), Align2::CENTER_CENTER, *glyph, FontId::proportional(16.0), color);
+        focus_ring(ui, &r, part.shrink(3.0));
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, i == chosen, *tip));
     }
     changed
@@ -498,34 +614,40 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect) {
 /// row to row whatever is inside: a badge, a size, a percentage.
 pub fn fixed<R>(ui: &mut Ui, width: f32, align: Align, add: impl FnOnce(&mut Ui) -> R) -> R {
     let height = ui.spacing().interact_size.y;
-    ui.allocate_ui_with_layout(
-        Vec2::new(width, height),
-        Layout::left_to_right(Align::Center).with_main_align(align),
-        |ui| {
-            ui.set_min_size(Vec2::new(width, height));
-            add(ui)
-        },
-    )
+    // A horizontal layout's main_align only places text inside a button, so
+    // the direction itself has to do the aligning.
+    let layout = match align {
+        Align::Min => Layout::left_to_right(Align::Center),
+        Align::Center => Layout::centered_and_justified(egui::Direction::LeftToRight),
+        Align::Max => Layout::right_to_left(Align::Center),
+    };
+    ui.allocate_ui_with_layout(Vec2::new(width, height), layout, |ui| {
+        ui.set_min_size(Vec2::new(width, height));
+        add(ui)
+    })
     .inner
 }
 
-/// A small rounded label: "needs admin", "by name only", "v0.4".
+/// A small rounded label: "Needs admin", "By name only", "v0.4".
 pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
-    let dark = p().dark;
-    let galley = ui.painter().layout_no_wrap(text.to_string(), theme::semibold(11.0), color);
+    let pal = p();
+    let dark = pal.dark;
+    // A grey badge writes in the secondary text colour: the tertiary one
+    // is too faint for 11 px text on its own tint.
+    let ink = if color == pal.text3 { pal.text2 } else { color };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), theme::semibold(11.0), ink);
     let size = galley.size() + Vec2::new(16.0, 6.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     // A full pill, whatever the height.
     let pill = CornerRadius::same(u8::MAX);
-    ui.painter()
-        .rect_filled(rect, pill, color.gamma_multiply(if dark { 0.20 } else { 0.12 }));
+    ui.painter().rect_filled(rect, pill, pal.tag_fill(color));
     ui.painter().rect_stroke(
         rect,
         pill,
         Stroke::new(1.0, color.gamma_multiply(if dark { 0.30 } else { 0.25 })),
         egui::StrokeKind::Inside,
     );
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
 }
 
 /// Windows 11's InfoBar: a tinted strip with an icon, a bold title and text.
@@ -533,11 +655,7 @@ pub fn info_bar(ui: &mut Ui, level: Level, title: &str, message: &str) {
     let pal = p();
     let color = level.color();
     egui::Frame::new()
-        .fill(if pal.dark {
-            color.gamma_multiply(0.12)
-        } else {
-            color.gamma_multiply(0.10)
-        })
+        .fill(pal.bar_fill(color))
         .stroke(Stroke::new(1.0, color.gamma_multiply(0.35)))
         .corner_radius(ROW_RADIUS)
         .inner_margin(egui::Margin::symmetric(14, 10))
@@ -596,21 +714,26 @@ pub fn stat_tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &st
                 ui.painter()
                     .text(disc.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(16.0), tone);
                 ui.add_space(4.0);
-                ui.label(RichText::new(label).color(pal.text2));
+                ui.add(egui::Label::new(RichText::new(label).color(pal.text2)).truncate());
             });
             ui.add_space(2.0);
-            ui.label(
-                RichText::new(value).font(theme::semibold(24.0)).color(
-                    level
-                        .color()
-                        .lerp_to_gamma(pal.text, if level == Level::Neutral { 1.0 } else { 0.0 }),
-                ),
+            // One line each, so the tiles in a row stay the same height.
+            ui.add(
+                egui::Label::new(
+                    RichText::new(value).font(theme::semibold(24.0)).color(
+                        level
+                            .color()
+                            .lerp_to_gamma(pal.text, if level == Level::Neutral { 1.0 } else { 0.0 }),
+                    ),
+                )
+                .truncate(),
             );
-            ui.label(RichText::new(detail).small().color(pal.text3));
+            ui.add(egui::Label::new(RichText::new(detail).small().color(pal.text3)).truncate());
         })
         .response
         .interact(Sense::click());
     remember_hover(ui, id, &response);
+    focus_ring(ui, &response, response.rect);
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -695,10 +818,61 @@ pub fn facts(ui: &mut Ui, id: &str, rows: &[(&str, String)]) {
 }
 
 /// The arrow that opens a row's details, for the right side of a row.
+/// Inside a settings row, a click on the row's text opens it too.
 pub fn caret(ui: &mut Ui, open: bool, hint: &str) -> Response {
-    ui.add(egui::Label::new(RichText::new(if open { icon::CARET_UP } else { icon::CARET_DOWN }).color(p().text2)).sense(Sense::click()))
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(if open { "Hide details" } else { hint })
+    let tip = if open { "Hide details" } else { hint };
+    let glyph = if open { icon::CARET_UP } else { icon::CARET_DOWN };
+    let r = icon_button(ui, glyph, 16.0, tip);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, if open { "Hide details" } else { "Show details" }));
+    match ui.ctx().data(|d| d.get_temp::<Rect>(row_text_slot())) {
+        Some(text) => {
+            let row = ui
+                .interact(text, r.id.with("row-text"), Sense::CLICK)
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            r | row
+        }
+        None => r,
+    }
+}
+
+/// The room a [`caret`] or [`help_button`] takes, for rows without one in a
+/// list where others have one, so what sits beside it lines up.
+pub fn icon_space(ui: &mut Ui) {
+    ui.allocate_exact_size(Vec2::splat(ICON_BUTTON), Sense::hover());
+}
+
+/// How much room a frameless icon button takes in a row.
+const ICON_BUTTON: f32 = 28.0;
+
+/// A frameless icon that works as a button: it takes little room in a row,
+/// but answers to the pointer over a full 32 px square.
+pub fn icon_button(ui: &mut Ui, glyph: &str, size: f32, tip: &str) -> Response {
+    let pal = p();
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(ICON_BUTTON), Sense::hover());
+    let target = Rect::from_center_size(rect.center(), Vec2::splat(ui.spacing().interact_size.y));
+    let r = ui.interact(target, ui.auto_id_with("icon-button"), Sense::click());
+    if r.hovered() {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(CONTROL_RADIUS), pal.subtle_strong);
+    }
+    let color = if r.hovered() { pal.text } else { pal.text2 };
+    ui.painter()
+        .text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size), color);
+    focus_ring(ui, &r, rect);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+    r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
+}
+
+/// A combo box's arrow: the thin caret every other list uses, in place of
+/// egui's filled triangle. For `ComboBox::icon`.
+pub fn combo_caret(ui: &Ui, rect: Rect, _visuals: &egui::style::WidgetVisuals, open: bool) {
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        if open { icon::CARET_UP } else { icon::CARET_DOWN },
+        FontId::proportional(14.0),
+        p().text2,
+    );
 }
 
 /// Facts as small tiles in a row: an icon, a label above, the value below.
@@ -780,15 +954,48 @@ pub fn secondary(ui: &mut Ui, text: &str) {
 
 /// A Windows 11 checkbox: an accent-filled square with a tick when checked.
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
-    let pal = p();
     let (rect, mut response) = ui.allocate_exact_size(Vec2::splat(20.0), if enabled { Sense::click() } else { Sense::hover() });
     if enabled && response.clicked() {
         *checked = !*checked;
         response.mark_changed();
     }
+    paint_checkbox(ui, &response, rect, *checked, enabled);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *checked, ""));
+    response.on_hover_cursor(if enabled {
+        egui::CursorIcon::PointingHand
+    } else {
+        egui::CursorIcon::Default
+    })
+}
+
+/// A checkbox with its label after it, as one control: a click on either
+/// ticks it.
+pub fn check_label(ui: &mut Ui, checked: &mut bool, text: &str) -> Response {
+    let pal = p();
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(14.0), pal.text2);
+    let size = Vec2::new(28.0 + galley.size().x, galley.size().y.max(20.0));
+    let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+    if response.clicked() {
+        *checked = !*checked;
+        response.mark_changed();
+    }
+    let boxed = Rect::from_min_size(egui::pos2(rect.left(), rect.center().y - 10.0), Vec2::splat(20.0));
+    paint_checkbox(ui, &response, boxed, *checked, true);
+    let ink = if response.hovered() { pal.text } else { pal.text2 };
+    ui.painter().galley(
+        egui::pos2(boxed.right() + 8.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        ink,
+    );
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *checked, text));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn paint_checkbox(ui: &Ui, response: &Response, rect: Rect, checked: bool, enabled: bool) {
+    let pal = p();
     let painter = ui.painter_at(rect.expand(1.0));
     let hovered = enabled && response.hovered();
-    let t = motion::toggle(ui.ctx(), response.id.with("check"), *checked, motion::FAST);
+    let t = motion::toggle(ui.ctx(), response.id.with("check"), checked, motion::FAST);
     if t > 0.0 && t < 1.0 {
         // Mid-change: the fill grows from the centre.
         let fill = if enabled { pal.accent_fill } else { pal.text3 };
@@ -803,7 +1010,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
             CornerRadius::same(SMALL_RADIUS),
             fill,
         );
-    } else if *checked {
+    } else if checked {
         let fill = if enabled { pal.accent_fill } else { pal.text3 };
         painter.rect_filled(
             rect,
@@ -827,13 +1034,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, enabled: bool) -> Response {
             egui::StrokeKind::Inside,
         );
     }
-    focus_ring(ui, &response, rect);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, enabled, *checked, ""));
-    response.on_hover_cursor(if enabled {
-        egui::CursorIcon::PointingHand
-    } else {
-        egui::CursorIcon::Default
-    })
+    focus_ring(ui, response, rect);
 }
 
 /// The Windows 11 toggle switch. `partly` draws the knob in the middle, for
@@ -893,6 +1094,8 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str
             let selected = *current == *value;
             let text = RichText::new(*label).size(15.0).color(if selected { pal.text } else { pal.text2 });
             let r = ui.add(egui::Label::new(if selected { text.font(theme::semibold(15.0)) } else { text }).sense(Sense::click()));
+            focus_ring(ui, &r, r.rect.expand2(Vec2::new(6.0, 2.0)));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, *label));
             if selected {
                 under = Some(r.rect);
             }
@@ -950,12 +1153,7 @@ fn help_slot() -> egui::Id {
 
 /// A small "?" that opens the help page for `topic`.
 pub fn help_button(ui: &mut Ui, topic: &'static str) -> Response {
-    let pal = p();
-    let r = ui
-        .add(egui::Button::new(RichText::new(icon::QUESTION).size(15.0).color(pal.text3)).frame(false))
-        .on_hover_text("What does this mean?")
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "What does this mean?"));
+    let r = icon_button(ui, icon::QUESTION, 16.0, "What does this mean?");
     if r.clicked() {
         ui.ctx().data_mut(|d| d.insert_temp(help_slot(), topic));
     }

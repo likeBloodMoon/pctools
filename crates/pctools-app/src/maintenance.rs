@@ -407,7 +407,7 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                         }
                     }
                     if action.needs_admin() && !is_admin {
-                        ui::badge(ui, "needs admin", pal.caution);
+                        ui::badge(ui, "Needs admin", pal.caution);
                     }
                 });
                 if open {

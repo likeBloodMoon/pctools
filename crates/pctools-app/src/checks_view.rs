@@ -137,6 +137,7 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
 fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str, level: Level, topic: &'static str) {
     ui.push_id((title, text), |ui| {
         ui::settings_row_tinted(ui, glyph, level.color(), title, text, |ui| {
+            ui::icon_space(ui);
             ui::help_button(ui, topic);
             ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, badge, level.color()));
         });
@@ -146,7 +147,9 @@ fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str, level: Le
 fn unreadable(ui: &mut Ui, glyph: &str, title: &str, why: &str) {
     ui.push_id(title, |ui| {
         ui::settings_row(ui, glyph, title, &format!("Couldn't check: {why}"), |ui| {
-            ui::badge(ui, "Not read", p().text3);
+            ui::icon_space(ui);
+            ui::icon_space(ui);
+            ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, "Not read", p().text3));
         });
     });
 }

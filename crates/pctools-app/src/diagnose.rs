@@ -3,7 +3,7 @@
 use eframe::egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
 
-use pctools_core::boot::{BootReport, top_slow, verdict};
+use pctools_core::boot::{BootReport, top_slow, usual_ms, verdict};
 use pctools_core::crashes::{Confidence, CrashReport, Kind, bugcheck, worst_apps};
 
 use pctools_core::guide::{self, Go, Problem, UpdateFailure};
@@ -104,7 +104,7 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
         &[
             (Tab::Start, "Start here"),
             (Tab::Crashes, "Crashes"),
-            (Tab::Boot, "Start-up"),
+            (Tab::Boot, "Startup"),
             (Tab::Sleep, "Sleep and battery"),
             (Tab::Autostart, "What starts by itself"),
         ],
@@ -180,28 +180,26 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
         "Pick the problem. PC Tools checks what usually causes it and lists what it finds, worst first.",
     );
     ui.add_space(8.0);
-    for row in Problem::ALL.chunks(2) {
+    for (i, row) in Problem::ALL.chunks(2).enumerate() {
+        // Both cards of a row take the taller one's height, kept from the
+        // frame before.
+        let key = ui.make_persistent_id(("problem-row", i));
+        let height = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
+        let mut tallest = 0.0f32;
         ui.columns(2, |cols| {
             for (col, &problem) in cols.iter_mut().zip(row) {
                 let chosen = d.problem == Some(problem);
-                let tint = if chosen { pal.accent_text } else { pal.text2 };
-                // Selectable text would take clicks meant for the card.
-                col.style_mut().interaction.selectable_labels = false;
-                let r = ui::settings_row_tinted(col, problem_glyph(problem), tint, problem.title(), problem.what(), |ui| {
-                    if chosen {
-                        ui.label(RichText::new(icon::CHECK_CIRCLE).size(18.0).color(pal.accent_text));
-                    } else {
-                        ui.label(RichText::new(icon::CARET_RIGHT).color(pal.text3));
-                    }
-                });
-                if r.interact(eframe::egui::Sense::click())
-                    .on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
-                    .clicked()
-                {
+                let (r, natural) = ui::choice_card(col, problem_glyph(problem), problem.title(), problem.what(), chosen, height);
+                tallest = tallest.max(natural);
+                if r.clicked() {
                     d.problem = Some(problem);
                 }
             }
         });
+        if (tallest - height).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(key, tallest));
+            ui.ctx().request_discard("problem cards");
+        }
         ui.add_space(6.0);
     }
     let problem = d.problem?;
@@ -334,9 +332,9 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
         ui::section(ui, "What it points at");
         for l in &r.leads {
             let (label, color) = match l.confidence {
-                Confidence::High => ("likely", pal.bad),
-                Confidence::Medium => ("possible", pal.caution),
-                Confidence::Low => ("a lead", pal.text3),
+                Confidence::High => ("Likely", pal.bad),
+                Confidence::Medium => ("Possible", pal.caution),
+                Confidence::Low => ("A lead", pal.text3),
             };
             ui::card(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -441,7 +439,6 @@ fn boot_tab(ui: &mut Ui, r: &BootReport) {
         ui::card(ui, |ui| {
             let boots: Vec<_> = r.boots.iter().rev().collect();
             let secs = |ms: u64| ms as f64 / 1000.0;
-            let average = boots.iter().map(|b| secs(b.total_ms)).sum::<f64>() / boots.len().max(1) as f64;
             let groups = boots
                 .iter()
                 .map(|b| {
@@ -468,7 +465,8 @@ fn boot_tab(ui: &mut Ui, r: &BootReport) {
                     legend: vec![("To the desktop", charts::color(0)), ("Until usable", charts::color(1))],
                     unit: "s",
                     height,
-                    reference: Some((average, "average")),
+                    // The same "usually" the verdict above gives.
+                    reference: usual_ms(r).map(|ms| (secs(ms), "usual")),
                 },
             );
             ui::caption(ui, "Seconds from power on. A dot marks a start Windows itself called slow.");

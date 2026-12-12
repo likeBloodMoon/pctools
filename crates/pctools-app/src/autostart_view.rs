@@ -140,7 +140,13 @@ fn row(ui: &mut Ui, e: &Entry) {
         ui::settings_row_tinted(ui, glyph(e.kind), color, &e.name, &text, |ui| {
             for f in e.flags.iter().rev() {
                 let c = if *f == Flag::New { pal.accent_text } else { pal.caution };
-                ui::badge(ui, f.label(), c);
+                // Sentence case, as every badge is; the label itself is
+                // lower case for the command line's lists.
+                let mut label = f.label().to_string();
+                if let Some(first) = label.get_mut(0..1) {
+                    first.make_ascii_uppercase();
+                }
+                ui::badge(ui, &label, c);
             }
         });
     });

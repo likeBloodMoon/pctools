@@ -108,6 +108,7 @@ pub fn rows(d: &mut Drives, ui: &mut Ui, report: &HealthReport, history: &[Sampl
                 } else {
                     "Show what this drive is, and optimise it"
                 });
+            ui::focus_ring(ui, &row, row.rect);
             if row.clicked() {
                 if open {
                     d.open.retain(|x| x != &disk.drive);

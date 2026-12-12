@@ -87,7 +87,7 @@ impl Palette {
                 divider: rgb(0x36, 0x36, 0x36),
                 text: rgb(0xFF, 0xFF, 0xFF),
                 text2: rgb(0xC5, 0xC5, 0xC5),
-                text3: rgb(0x87, 0x87, 0x87),
+                text3: rgb(0x9C, 0x9C, 0x9C),
                 accent: Color32::from_rgb(accent[0], accent[1], accent[2]),
                 accent_fill: mix(accent, [255, 255, 255], 0.45),
                 on_accent: rgb(0x00, 0x00, 0x00),
@@ -112,19 +112,34 @@ impl Palette {
                 divider: rgb(0xE5, 0xE5, 0xE5),
                 text: rgb(0x1B, 0x1B, 0x1B),
                 text2: rgb(0x61, 0x61, 0x61),
-                text3: rgb(0x8D, 0x8D, 0x8D),
+                text3: rgb(0x6E, 0x6E, 0x6E),
                 accent: Color32::from_rgb(accent[0], accent[1], accent[2]),
                 accent_fill: mix(accent, [0, 0, 0], 0.15),
                 on_accent: rgb(0xFF, 0xFF, 0xFF),
                 accent_text: mix(accent, [0, 0, 0], 0.25),
-                good: rgb(0x0F, 0x7B, 0x0F),
-                caution: rgb(0x9D, 0x5D, 0x00),
-                bad: rgb(0xC4, 0x2B, 0x1C),
+                good: rgb(0x0F, 0x74, 0x0F),
+                caution: rgb(0x95, 0x58, 0x00),
+                bad: rgb(0xC0, 0x2A, 0x1B),
                 control: rgb(0xFB, 0xFB, 0xFB),
                 control_hover: rgb(0xF5, 0xF5, 0xF5),
                 control_stroke: rgb(0xE0, 0xE0, 0xE0),
             }
         }
+    }
+
+    /// The slightly recessed fill of a settings row's opened details.
+    pub fn recessed(&self) -> Color32 {
+        self.card.lerp_to_gamma(self.base, if self.dark { 0.45 } else { 0.55 })
+    }
+
+    /// The soft fill of a badge or count pill in `color`.
+    pub fn tag_fill(&self, color: Color32) -> Color32 {
+        color.gamma_multiply(if self.dark { 0.18 } else { 0.12 })
+    }
+
+    /// The tinted fill of an InfoBar in `color`.
+    pub fn bar_fill(&self, color: Color32) -> Color32 {
+        color.gamma_multiply(if self.dark { 0.12 } else { 0.10 })
     }
 }
 
@@ -223,8 +238,10 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) -> Palette {
             state.corner_radius = r;
             state.expansion = 0.0;
         }
-        w.active.fg_stroke = Stroke::new(1.0, pal.text2);
         w.hovered.bg_stroke = Stroke::new(1.0, pal.control_stroke);
+        // egui draws a focused widget in the active style: an accent edge
+        // shows where focus is on controls that draw no ring of their own.
+        w.active.bg_stroke = Stroke::new(1.0, pal.accent_text);
 
         let s = &mut style.spacing;
         s.item_spacing = Vec2::new(8.0, 8.0);
@@ -358,5 +375,95 @@ mod tests {
         let lum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
         assert!(lum(d.accent_text) > lum(d.accent));
         assert!(lum(l.accent_text) < lum(l.accent));
+    }
+
+    /// WCAG 2 relative luminance of an sRGB colour.
+    fn luminance(c: Color32) -> f64 {
+        let channel = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f64 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// A premultiplied colour painted over an opaque one, as egui blends.
+    fn over(top: Color32, under: Color32) -> Color32 {
+        let keep = 1.0 - f32::from(top.a()) / 255.0;
+        let mix = |t: u8, u: u8| (f32::from(t) + f32::from(u) * keep).round() as u8;
+        Color32::from_rgb(mix(top.r(), under.r()), mix(top.g(), under.g()), mix(top.b(), under.b()))
+    }
+
+    #[test]
+    fn every_text_colour_meets_wcag_aa_on_what_it_is_drawn_on() {
+        // Most text in the app is 12 to 14 px, so everything is held to the
+        // 4.5:1 that small text needs.
+        for dark in [true, false] {
+            let pal = Palette::new(dark, DEFAULT_ACCENT);
+            let hovered_row = pal.card.lerp_to_gamma(pal.control_hover, 0.5);
+            let striped = over(pal.subtle, pal.card);
+            let surfaces = [
+                ("base", pal.base),
+                ("card", pal.card),
+                ("hovered row", hovered_row),
+                ("row details", pal.recessed()),
+                ("table stripe", striped),
+            ];
+            let texts = [
+                ("text", pal.text),
+                ("text2", pal.text2),
+                ("text3", pal.text3),
+                ("accent_text", pal.accent_text),
+                ("good", pal.good),
+                ("caution", pal.caution),
+                ("bad", pal.bad),
+            ];
+            let mut checks = Vec::new();
+            for (t, color) in texts {
+                for (s, surface) in surfaces {
+                    checks.push((format!("{t} on {s}"), color, surface));
+                }
+            }
+            // Badges, count pills and InfoBars, each on its own tint. A grey
+            // badge writes in text2 (see ui::badge).
+            for (t, color) in [
+                ("accent_text", pal.accent_text),
+                ("good", pal.good),
+                ("caution", pal.caution),
+                ("bad", pal.bad),
+                ("text3", pal.text3),
+            ] {
+                let ink = if color == pal.text3 { pal.text2 } else { color };
+                for (s, surface) in [("card", pal.card), ("hovered row", hovered_row), ("row details", pal.recessed())] {
+                    checks.push((format!("{t} badge on {s}"), ink, over(pal.tag_fill(color), surface)));
+                }
+                for (s, surface) in [("base", pal.base), ("card", pal.card), ("row details", pal.recessed())] {
+                    let bar = over(pal.bar_fill(color), surface);
+                    checks.push((format!("text on a {t} InfoBar on {s}"), pal.text, bar));
+                    checks.push((format!("text2 on a {t} InfoBar on {s}"), pal.text2, bar));
+                }
+            }
+            for (name, ink, surface) in checks {
+                let ratio = contrast(ink, surface);
+                assert!(
+                    ratio >= 4.5,
+                    "{} theme: {name} is {ratio:.2}:1",
+                    if dark { "dark" } else { "light" }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn contrast_matches_known_values() {
+        assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.0).abs() < 1e-9);
+        assert!((contrast(Color32::WHITE, Color32::WHITE) - 1.0).abs() < 1e-9);
+        // #767676 on white is the classic lightest grey that passes AA.
+        let grey = Color32::from_rgb(0x76, 0x76, 0x76);
+        assert!((contrast(grey, Color32::WHITE) - 4.54).abs() < 0.01);
     }
 }

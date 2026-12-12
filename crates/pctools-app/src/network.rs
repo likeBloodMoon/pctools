@@ -224,12 +224,17 @@ fn verdict(n: &mut Network, ui: &mut Ui) {
                     ],
                 );
             }
+            // The detail goes under its check, so a narrow window wraps it
+            // instead of pushing the card past the edge.
             for c in &d.checks {
-                cols[1].horizontal(|ui| {
+                cols[1].horizontal_top(|ui| {
                     let l = if c.ok { Level::Good } else { Level::Bad };
                     ui.label(RichText::new(l.icon()).color(l.color()));
-                    ui.label(RichText::new(&c.label).color(pal.text));
-                    ui.label(RichText::new(&c.detail).small().color(pal.text2));
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(RichText::new(&c.label).color(pal.text));
+                        ui.add(egui::Label::new(RichText::new(&c.detail).small().color(pal.text2)).wrap());
+                    });
                 });
             }
         });
@@ -246,19 +251,20 @@ fn speed_charts(
     points: &[(f64, f64, Phase)],
     latency: &[(f64, Option<f64>, Phase)],
     live: Option<Phase>,
-    download: Option<f64>,
+    result: Option<&speed::SpeedResult>,
 ) {
+    let download = result.map(|r| r.download_mbps);
     let wide = ui.available_width() >= 820.0;
     if wide {
         let size = (ui.available_width() * 0.22).clamp(200.0, 280.0);
         ui.horizontal_top(|ui| {
             speed_gauge(ui, points, live, download, size);
             ui.add_space(16.0);
-            ui.vertical(|ui| speed_lines(ui, points, latency, live.is_some()));
+            ui.vertical(|ui| speed_lines(ui, points, latency, live.is_some(), result));
         });
     } else {
         ui.vertical_centered(|ui| speed_gauge(ui, points, live, download, 220.0));
-        speed_lines(ui, points, latency, live.is_some());
+        speed_lines(ui, points, latency, live.is_some(), result);
     }
 }
 
@@ -272,8 +278,18 @@ fn speed_gauge(ui: &mut Ui, points: &[(f64, f64, Phase)], live: Option<Phase>, d
     charts::gauge(ui, "speed-gauge", value, caption, color, size);
 }
 
-fn speed_lines(ui: &mut Ui, points: &[(f64, f64, Phase)], latency: &[(f64, Option<f64>, Phase)], live: bool) {
+fn speed_lines(
+    ui: &mut Ui,
+    points: &[(f64, f64, Phase)],
+    latency: &[(f64, Option<f64>, Phase)],
+    live: bool,
+    result: Option<&speed::SpeedResult>,
+) {
     let pal = p();
+    // Once the test is done the legend gives the results the tiles below
+    // give, not the last sample.
+    let speed_figure = |f: fn(&speed::SpeedResult) -> f64| result.map(|r| mbit(f(r)));
+    let ping_figure = |f: fn(&speed::SpeedResult) -> Option<f64>| result.map(|r| ms(f(r)));
     let height = (ui.available_width() * 0.16).clamp(110.0, 220.0);
     let span = |phase: Phase| {
         let times = points
@@ -313,12 +329,14 @@ fn speed_lines(ui: &mut Ui, points: &[(f64, f64, Phase)], latency: &[(f64, Optio
                     color: charts::color(0),
                     points: speed(Phase::Download),
                     fill: true,
+                    value: speed_figure(|r| r.download_mbps),
                 },
                 charts::Series {
                     name: "Upload",
                     color: charts::color(1),
                     points: speed(Phase::Upload),
                     fill: true,
+                    value: speed_figure(|r| r.upload_mbps),
                 },
             ],
             bands: bands
@@ -349,18 +367,21 @@ fn speed_lines(ui: &mut Ui, points: &[(f64, f64, Phase)], latency: &[(f64, Optio
                     color: pal.text2,
                     points: ping(Phase::Idle),
                     fill: false,
+                    value: ping_figure(|r| r.idle_ms),
                 },
                 charts::Series {
                     name: "While downloading",
                     color: charts::color(0),
                     points: ping(Phase::Download),
                     fill: false,
+                    value: ping_figure(|r| r.download_loaded_ms),
                 },
                 charts::Series {
                     name: "While uploading",
                     color: charts::color(1),
                     points: ping(Phase::Upload),
                     fill: false,
+                    value: ping_figure(|r| r.upload_loaded_ms),
                 },
             ],
             bands,
@@ -390,9 +411,14 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
                 stop = ui::button(ui, icon::STOP, "Stop").clicked();
             } else {
                 start = ui::primary_button(ui, icon::GAUGE, "Run speed test").clicked();
-                ui::secondary(
-                    ui,
-                    "About 20 seconds. On a 300 Mbit/s line it moves roughly 600 MB, so skip it on a metered connection.",
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "About 20 seconds. On a 300 Mbit/s line it moves roughly 600 MB, so skip it on a metered connection.",
+                        )
+                        .color(p().text2),
+                    )
+                    .wrap(),
                 );
             }
         });
@@ -401,8 +427,7 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
         if !points.is_empty() || !latency.is_empty() {
             ui.add_space(10.0);
             let live = n.speed.is_running().then(|| n.progress.phase());
-            let download = n.speed.done().map(|r| r.download_mbps);
-            speed_charts(ui, &points, &latency, live, download);
+            speed_charts(ui, &points, &latency, live, n.speed.done());
         }
     });
     if let Some(r) = n.speed.done() {
@@ -414,59 +439,58 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
             Some(_) => Level::Bad,
             None => Level::Neutral,
         };
-        ui.columns(4, |cols| {
-            ui::stat_tile(
-                &mut cols[0],
+        let measured = |mbps: f64| if mbps > 0.0 { mbit(mbps) } else { "–".into() };
+        let steady = |mbps: f64| if mbps > 0.0 { "Steady speed after ramp-up" } else { "Not measured" };
+        let tiles = [
+            (
                 icon::DOWNLOAD_SIMPLE,
                 "Download",
-                &if r.download_mbps > 0.0 {
-                    mbit(r.download_mbps)
-                } else {
-                    "–".into()
-                },
-                if r.download_mbps > 0.0 {
-                    "Steady speed after ramp-up"
-                } else {
-                    "Not measured"
-                },
+                measured(r.download_mbps),
+                steady(r.download_mbps).to_string(),
                 Level::Neutral,
-            );
-            ui::stat_tile(
-                &mut cols[1],
+            ),
+            (
                 icon::UPLOAD_SIMPLE,
                 "Upload",
-                &if r.upload_mbps > 0.0 { mbit(r.upload_mbps) } else { "–".into() },
-                if r.upload_mbps > 0.0 {
-                    "Steady speed after ramp-up"
-                } else {
-                    "Not measured"
-                },
+                measured(r.upload_mbps),
+                steady(r.upload_mbps).to_string(),
                 Level::Neutral,
-            );
-            ui::stat_tile(
-                &mut cols[2],
+            ),
+            (
                 icon::TIMER,
                 "Ping",
-                &ms(r.idle_ms),
-                "To 1.1.1.1 with the line idle",
+                ms(r.idle_ms),
+                "To 1.1.1.1 with the line idle".to_string(),
                 Level::Neutral,
-            );
-            ui::stat_tile(
-                &mut cols[3],
+            ),
+            (
                 icon::WAVE_SINE,
                 "Lag under load",
-                r.grade.map(|g| g.label()).unwrap_or("–"),
-                &r.added_ms
+                r.grade.map(|g| g.label()).unwrap_or("–").to_string(),
+                r.added_ms
                     .map(|a| format!("+{a:.0} ms while busy"))
                     .unwrap_or_else(|| "Not measured".into()),
                 grade_level,
-            );
-        });
+            ),
+        ];
+        // Two by two in a narrow window, where four would squeeze the text.
+        let per_row = if ui.available_width() >= 760.0 { 4 } else { 2 };
+        for (i, row) in tiles.chunks(per_row).enumerate() {
+            if i > 0 {
+                ui.add_space(4.0);
+            }
+            ui.columns(per_row, |cols| {
+                for (col, (glyph, label, value, detail, level)) in cols.iter_mut().zip(row) {
+                    ui::stat_tile(col, glyph, label, value, detail, *level);
+                }
+            });
+        }
         if let Some(g) = r.grade {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
-                    ui.set_max_width(ui.available_width() - 30.0);
+                    // Room for the ? button and the gap before it.
+                    ui.set_max_width(ui.available_width() - 36.0);
                     ui::info_bar(ui, grade_level, "", g.advice());
                 });
                 ui::help_button(ui, "network/bufferbloat");
@@ -627,9 +651,12 @@ fn quality(n: &mut Network, ui: &mut Ui) {
         } else {
             ui.horizontal(|ui| {
                 start = ui::button(ui, icon::PULSE, "Test for 15 seconds").clicked();
-                ui::secondary(
-                    ui,
-                    "Pings the router and the internet at the same time, then says where the loss and lag start.",
+                ui.add(
+                    egui::Label::new(
+                        RichText::new("Pings the router and the internet at the same time, then says where the loss and lag start.")
+                            .color(pal.text2),
+                    )
+                    .wrap(),
                 );
             });
         }
@@ -680,22 +707,30 @@ fn dns_section(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
         } else {
             ui.horizontal(|ui| {
                 bench = ui::button(ui, icon::LIGHTNING, "Compare DNS servers").clicked();
-                ui::secondary(
-                    ui,
-                    "Your current DNS against five public ones: speed, reliability, and whether typos get sent to ad pages.",
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(
+                            "Your current DNS against five public ones: speed, reliability, and whether typos get sent to ad pages.",
+                        )
+                        .color(pal.text2),
+                    )
+                    .wrap(),
                 );
             });
         }
         if let Some(rows) = n.dns.done() {
             ui.add_space(8.0);
+            // Narrower columns in a narrow window, so the last one still fits.
+            let w = ui.available_width();
+            let number = (w * 0.15).clamp(72.0, 110.0);
             TableBuilder::new(ui)
                 .id_salt("dns")
                 .striped(true)
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                .column(Column::initial(200.0))
-                .column(Column::initial(110.0))
-                .column(Column::initial(110.0))
-                .column(Column::initial(90.0))
+                .column(Column::initial((w * 0.3).clamp(190.0, 200.0)))
+                .column(Column::initial(number))
+                .column(Column::initial(number))
+                .column(Column::initial(number.min(90.0)))
                 .column(Column::remainder())
                 .header(24.0, |mut h| {
                     for t in ["Server", "Lookup", "Cached", "Failed", "Typos"] {
@@ -799,6 +834,7 @@ fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
             if id.starts_with(CLOUDFLARE[0].0) {
                 let before = n.cloudflare_filter;
                 egui::ComboBox::from_id_salt("cloudflare-filter")
+                    .icon(ui::combo_caret)
                     .selected_text(CLOUDFLARE[n.cloudflare_filter.min(2)].1)
                     .width(230.0)
                     .show_ui(ui, |ui| {

@@ -503,7 +503,7 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
                         if failed_last {
                             ui::badge(ui, &format!("Failed {}", pctools_core::format::times(failures as u64)), pal.bad);
                         } else if u.may_restart {
-                            ui::badge(ui, "may restart", pal.text3);
+                            ui::badge(ui, "May restart", pal.text3);
                         }
                     });
                 });
@@ -753,7 +753,9 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                 &a.name,
                 &format!("{} to {} · {}", a.version, a.available, a.id),
                 |ui| {
-                    if a.id_complete() && ui::caret(ui, open, "What's new in this version, who makes it, and its history here").clicked() {
+                    if !a.id_complete() {
+                        ui::icon_space(ui);
+                    } else if ui::caret(ui, open, "What's new in this version, who makes it, and its history here").clicked() {
                         if open {
                             s.open_apps.remove(&a.id);
                         } else {
@@ -770,7 +772,7 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                             s.winget.plan = None;
                         }
                     } else {
-                        ui::badge(ui, "update it in the app", pal.text3);
+                        ui::badge(ui, "Update it in the app", pal.text3);
                     }
                 },
             );
@@ -941,6 +943,8 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
         let mut on = s.pick_apps.contains(a.id);
         ui.push_id(a.id, |ui| {
             ui::settings_row(ui, icon::APP_WINDOW, a.title, a.what, |ui| {
+                // Where the caret sits on the other tabs, so the boxes line up.
+                ui::icon_space(ui);
                 if ui::checkbox(ui, &mut on, !busy).changed() {
                     if on {
                         s.pick_apps.insert(a.id);

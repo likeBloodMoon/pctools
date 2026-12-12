@@ -53,6 +53,7 @@ pub fn show(ui: &mut Ui, id_salt: &str, steps: &Steps) {
         .response
         .interact(Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::ui::focus_ring(ui, &header, header.rect);
     if header.clicked() {
         open = !open;
     }

@@ -336,6 +336,22 @@ pub struct StartupItem {
     pub toggle: Option<StartupToggle>,
 }
 
+impl StartupItem {
+    /// Where it starts from, in plain words: whose sign-in starts it, and
+    /// whether from a Startup folder.
+    pub fn origin(&self) -> String {
+        let everyone = self.scope.starts_with("AllUsers");
+        let bits = if self.scope.ends_with("(32-bit)") { " (32-bit)" } else { "" };
+        match (self.source, everyone) {
+            (StartupSource::ScheduledTask, _) => "Scheduled task".into(),
+            (StartupSource::Folder, false) => "Your Startup folder".into(),
+            (StartupSource::Folder, true) => "Startup folder, all users".into(),
+            (StartupSource::Registry, false) => format!("Your account{bits}"),
+            (StartupSource::Registry, true) => format!("All users{bits}"),
+        }
+    }
+}
+
 /// A value under `...\Explorer\StartupApproved\Run`, `Run32` or
 /// `StartupFolder`, in the same hive as the item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -385,9 +401,21 @@ impl EventSummary {
     /// things that matter for a health score: crashes and disk errors.
     pub fn summarize(days: u32, mut events: Vec<EventRecord>) -> Self {
         events.sort_by_key(|e| std::cmp::Reverse(e.time));
+        // A blue screen is logged twice at the next start: as Kernel-Power
+        // 41 and as a 1001 from BugCheck. It counts once, as the crash
+        // history on the Diagnose page counts it.
+        let reported: Vec<DateTime<Local>> = events
+            .iter()
+            .filter(|e| is_crash(&e.provider, e.event_id) && !is_unexpected_shutdown(&e.provider, e.event_id))
+            .filter_map(|e| e.time)
+            .collect();
         let crashes: Vec<EventRecord> = events
             .iter()
             .filter(|e| is_crash(&e.provider, e.event_id))
+            .filter(|e| {
+                !is_unexpected_shutdown(&e.provider, e.event_id)
+                    || !e.time.is_some_and(|t| reported.iter().any(|r| (*r - t).num_minutes().abs() <= 15))
+            })
             .take(10)
             .cloned()
             .collect();
@@ -425,9 +453,11 @@ impl EventSummary {
 }
 
 fn is_crash(provider: &str, event_id: u32) -> bool {
-    (provider == "Microsoft-Windows-Kernel-Power" && event_id == 41)
-        || provider == "BugCheck"
-        || provider == "Microsoft-Windows-WER-SystemErrorReporting"
+    is_unexpected_shutdown(provider, event_id) || provider == "BugCheck" || provider == "Microsoft-Windows-WER-SystemErrorReporting"
+}
+
+fn is_unexpected_shutdown(provider: &str, event_id: u32) -> bool {
+    provider == "Microsoft-Windows-Kernel-Power" && event_id == 41
 }
 
 #[cfg(test)]
@@ -614,6 +644,25 @@ mod tests {
     }
 
     #[test]
+    fn startup_origin_in_plain_words() {
+        let item = |source, scope: &str| StartupItem {
+            name: "x".into(),
+            source,
+            scope: scope.into(),
+            enabled: true,
+            command: String::new(),
+            location: String::new(),
+            toggle: None,
+        };
+        assert_eq!(item(StartupSource::Registry, "CurrentUser").origin(), "Your account");
+        assert_eq!(item(StartupSource::Registry, "AllUsers").origin(), "All users");
+        assert_eq!(item(StartupSource::Registry, "AllUsers (32-bit)").origin(), "All users (32-bit)");
+        assert_eq!(item(StartupSource::Folder, "CurrentUser").origin(), "Your Startup folder");
+        assert_eq!(item(StartupSource::Folder, "AllUsers").origin(), "Startup folder, all users");
+        assert_eq!(item(StartupSource::ScheduledTask, "AllUsers").origin(), "Scheduled task");
+    }
+
+    #[test]
     fn crashes_and_disk_errors_are_counted() {
         let s = EventSummary::summarize(
             7,
@@ -628,6 +677,21 @@ mod tests {
         assert_eq!(s.crashes[0].provider, "BugCheck", "newest first");
         assert_eq!(s.disk_errors, 1);
         assert!(s.verdict.contains("twice"), "{}", s.verdict);
+
+        // One blue screen, logged by both at the next start, is one crash;
+        // a power loss on its own is still one.
+        let one = EventSummary::summarize(
+            7,
+            vec![
+                event("Microsoft-Windows-Kernel-Power", 41, 62),
+                event("BugCheck", 1001, 60),
+                event("Microsoft-Windows-Kernel-Power", 41, 3000),
+            ],
+        );
+        assert_eq!(one.crashes.len(), 2);
+        assert_eq!(one.crashes[0].provider, "BugCheck");
+        assert_eq!(one.crashes[1].event_id, 41);
+        assert!(one.verdict.contains("twice"), "{}", one.verdict);
 
         let quiet = EventSummary::summarize(7, vec![event("disk", 7, 1)]);
         assert!(quiet.crashes.is_empty());

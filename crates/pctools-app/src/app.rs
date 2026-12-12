@@ -333,8 +333,9 @@ impl PcToolsApp {
         // The search box's stand-in: a click or Ctrl+K opens it.
         let (rect, r) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 34.0), egui::Sense::click());
         let fill = if r.hovered() { pal.control_hover } else { pal.control };
+        let field = rect.shrink2(egui::vec2(6.0, 0.0));
         ui.painter().rect(
-            rect.shrink2(egui::vec2(6.0, 0.0)),
+            field,
             egui::CornerRadius::same(theme::CONTROL_RADIUS),
             fill,
             egui::Stroke::new(1.0, pal.control_stroke),
@@ -354,11 +355,63 @@ impl PcToolsApp {
             egui::FontId::proportional(11.0),
             pal.text3,
         );
+        ui::focus_ring(ui, &r, field);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Search, Ctrl+K"));
         if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.search.toggle();
         }
-        ui.add_space(12.0);
+        ui.add_space(8.0);
 
+        // The page list gets the room the bottom block leaves, and scrolls in
+        // a window too short for all of it. The block's height is kept from
+        // the frame before, as it is drawn after the list so that Tab reaches
+        // it last.
+        let foot_slot = egui::Id::unique("nav-foot-height");
+        let foot = ui.data(|d| d.get_temp::<f32>(foot_slot)).unwrap_or(0.0);
+        // A thin bar that stays visible while some pages are out of sight.
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
+        let list = egui::ScrollArea::vertical()
+            .id_salt("nav")
+            .max_height((ui.available_height() - foot).max(0.0))
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                // Room for the focus ring, which the scroll area would clip.
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(4, 4))
+                    .show(ui, |ui| self.nav_list(ui));
+            });
+        // A soft fade where pages are scrolled out of sight, so a short
+        // window still shows there are more.
+        let view = list.inner_rect;
+        let offset = list.state.clamped_offset().y;
+        for (edge, hidden, down) in [
+            (view.top(), offset > 1.0, 1.0),
+            (view.bottom(), offset + view.height() < list.content_size.y - 1.0, -1.0),
+        ] {
+            if hidden {
+                for step in 0..12 {
+                    let y = edge + down * step as f32 * 2.0;
+                    let band = egui::Rect::from_x_y_ranges(view.x_range(), y.min(y + down * 2.0)..=y.max(y + down * 2.0));
+                    ui.painter()
+                        .rect_filled(band, 0.0, pal.base.gamma_multiply(1.0 - step as f32 / 12.0));
+                }
+            }
+        }
+        ui.add_space((ui.available_height() - foot).max(0.0));
+        let used = egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(4, 0))
+            .show(ui, |ui| self.sidebar_foot(ui))
+            .response
+            .rect
+            .height();
+        if (used - foot).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(foot_slot, used));
+            ui.ctx().request_discard("sidebar foot");
+        }
+    }
+
+    fn nav_list(&mut self, ui: &mut egui::Ui) {
+        let pal = p();
         let mut selected = None;
         for page in Page::ALL {
             if page == Page::History {
@@ -375,6 +428,10 @@ impl PcToolsApp {
             };
             if self.page == page {
                 selected = Some(r.rect);
+                // A page opened from the keyboard shows in a scrolled list.
+                if self.entered != Some(page) {
+                    r.scroll_to_me(None);
+                }
             }
             if r.clicked() {
                 self.page = page;
@@ -387,64 +444,76 @@ impl PcToolsApp {
             let pill = egui::Rect::from_center_size(egui::pos2(rect.left() + 2.0, y), egui::vec2(3.0, 16.0 + stretch));
             ui.painter().rect_filled(pill, egui::CornerRadius::same(u8::MAX), pal.accent_text);
         }
+    }
 
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                ui.label(RichText::new(format!("v{}", pctools_core::VERSION)).small().color(pal.text3));
-            });
+    /// Restart as admin, the theme switch and the version, at the bottom.
+    fn sidebar_foot(&mut self, ui: &mut egui::Ui) {
+        let pal = p();
+        ui.add_space(8.0);
+        if self.is_admin {
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
-                ui.set_width(ui.available_width() - 8.0);
-                let changed = ui::segmented(
-                    ui,
-                    &mut self.theme,
-                    &[
-                        (ThemeChoice::System, icon::DESKTOP, "Theme: as Windows"),
-                        (ThemeChoice::Light, icon::SUN, "Theme: light"),
-                        (ThemeChoice::Dark, icon::MOON, "Theme: dark"),
-                    ],
+                ui.label(
+                    RichText::new(format!("{}  Running as administrator", icon::SHIELD_CHECK))
+                        .small()
+                        .color(pal.good),
                 );
-                if changed {
-                    theme::apply(ui.ctx(), self.theme);
-                }
             });
-            ui.add_space(2.0);
-            if self.is_admin {
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new(format!("{}  Running as administrator", icon::SHIELD_CHECK))
-                            .small()
-                            .color(pal.good),
-                    );
-                });
-            } else if self.maintenance.job.is_running()
-                || self.maintenance.schedules.busy()
-                || self.network.busy()
-                || self.tweaks.busy()
-                || self.repair.busy()
-                || self.software.busy()
-                || self.history.busy()
-            {
-                // Restarting now would leave a paused service or Explorer stopped.
-                ui.horizontal(|ui| {
-                    ui.add_space(12.0);
-                    ui.label(
-                        RichText::new(format!("{}  Restart as admin after this run", icon::SHIELD_STAR))
-                            .small()
-                            .color(pal.text3),
-                    );
-                });
-            } else if ui::nav_item(ui, icon::SHIELD_STAR, "Restart as admin", false, ui::NavMark::None)
-                .on_hover_text("System cleanup locations, BitLocker status, disk wear and battery capacity need administrator rights.")
-                .clicked()
-            {
-                self.relaunch_as_admin();
+        } else if self.maintenance.job.is_running()
+            || self.maintenance.schedules.busy()
+            || self.network.busy()
+            || self.tweaks.busy()
+            || self.repair.busy()
+            || self.software.busy()
+            || self.history.busy()
+        {
+            // Restarting now would leave a paused service or Explorer stopped.
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(format!("{}  Restart as admin after this run", icon::SHIELD_STAR))
+                        .small()
+                        .color(pal.text3),
+                );
+            });
+        } else if ui::nav_item(ui, icon::SHIELD_STAR, "Restart as admin", false, ui::NavMark::None)
+            .on_hover_text("System cleanup locations, BitLocker status, disk wear and battery capacity need administrator rights.")
+            .clicked()
+        {
+            self.relaunch_as_admin();
+        }
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.add_space(4.0);
+            ui.set_width(ui.available_width() - 4.0);
+            let changed = ui::segmented(
+                ui,
+                &mut self.theme,
+                &[
+                    (ThemeChoice::System, icon::DESKTOP, "Theme: as Windows"),
+                    (ThemeChoice::Light, icon::SUN, "Theme: light"),
+                    (ThemeChoice::Dark, icon::MOON, "Theme: dark"),
+                ],
+            );
+            if changed {
+                theme::apply(ui.ctx(), self.theme);
             }
         });
+        ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.label(RichText::new(format!("v{}", pctools_core::VERSION)).small().color(pal.text3));
+        });
+        ui.add_space(10.0);
     }
+}
+
+/// Where the page column sits in `full` width: its left margin and width.
+/// It grows with the window up to 1440 px, then stays centred, with wider
+/// margins on big screens.
+fn content_column(full: f32) -> (f32, f32) {
+    let margin = (full * 0.03).clamp(24.0, 56.0);
+    let width = (full - 2.0 * margin).min(1440.0);
+    (((full - width) / 2.0).max(margin), width)
 }
 
 impl eframe::App for PcToolsApp {
@@ -588,14 +657,22 @@ impl PcToolsApp {
         if crate::demo::enabled() {
             egui::Panel::top("demo")
                 .show_separator_line(false)
-                .frame(egui::Frame::new().fill(pal.base).inner_margin(egui::Margin::symmetric(28, 8)))
+                .frame(egui::Frame::new().fill(pal.base).inner_margin(egui::Margin::symmetric(0, 8)))
                 .show(ui, |ui| {
-                    ui::info_bar(
-                        ui,
-                        ui::Level::Caution,
-                        "Demo data",
-                        "This debug build is showing sample data (PCTOOLS_DEMO=1), not this PC.",
-                    );
+                    // In the same column as the page under it.
+                    let (left, width) = content_column(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.add_space(left);
+                        ui.vertical(|ui| {
+                            ui.set_width(width);
+                            ui::info_bar(
+                                ui,
+                                ui::Level::Caution,
+                                "Demo data",
+                                "This debug build is showing sample data (PCTOOLS_DEMO=1), not this PC.",
+                            );
+                        });
+                    });
                 });
         }
 
@@ -616,14 +693,9 @@ impl PcToolsApp {
                         // Starts part-way visible, so the page is readable
                         // straight after the click while it settles in.
                         ui.multiply_opacity(0.35 + 0.65 * enter);
-                        // A readable column that grows with the window up to
-                        // 1440 px, then stays centred, with wider margins on
-                        // big screens.
-                        let full = ui.available_width();
-                        let margin = (full * 0.03).clamp(24.0, 56.0);
-                        let width = (full - 2.0 * margin).min(1440.0);
+                        let (left, width) = content_column(ui.available_width());
                         ui.horizontal(|ui| {
-                            ui.add_space(((full - width) / 2.0).max(margin));
+                            ui.add_space(left);
                             ui.vertical(|ui| {
                                 ui.set_width(width);
                                 ui.add_space(24.0 + 14.0 * (1.0 - enter));
