@@ -443,7 +443,7 @@ pub fn primary_button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
     let hover = hover_amount(ui, id);
     let r = ui.add(
         egui::Button::new(RichText::new(label).color(pal.on_accent))
-            .fill(pal.accent_fill.lerp_to_gamma(pal.on_accent, hover * 0.12))
+            .fill(pal.accent_fill.lerp_to_gamma(pal.primary_hover(), hover))
             .stroke(Stroke::NONE)
             .corner_radius(CONTROL_RADIUS)
             .min_size(Vec2::new(120.0, 32.0)),
@@ -1015,8 +1015,13 @@ pub fn timeline(ui: &mut Ui, events: &[Event]) {
 }
 
 pub fn caption(ui: &mut Ui, text: &str) {
-    let on_tint = ui.ctx().data(|d| d.get_temp::<bool>(on_tint_slot())).unwrap_or(false);
-    ui.label(RichText::new(text).small().color(if on_tint { p().text2 } else { p().text3 }));
+    ui.label(RichText::new(text).small().color(faint(ui)));
+}
+
+/// The colour for the faintest small text here: a page's main card asks
+/// for more than the plain card does.
+pub fn faint(ui: &Ui) -> Color32 {
+    p().faint(ui.ctx().data(|d| d.get_temp::<bool>(on_tint_slot())).unwrap_or(false))
 }
 
 pub fn secondary(ui: &mut Ui, text: &str) {

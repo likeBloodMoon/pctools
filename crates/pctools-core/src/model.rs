@@ -720,9 +720,11 @@ mod tests {
         assert!(s.verdict.contains("twice"), "{}", s.verdict);
 
         let count = |e: Vec<EventRecord>| EventSummary::summarize(7, e).crashes.len();
-        // One blue screen, logged as 41 and 1001, in either order.
+        // One blue screen, logged as 41 and then 1001, listed in either order.
         assert_eq!(count(vec![shutdown(62, 0xD1), bugcheck("BugCheck", 60, 0xD1)]), 1);
-        assert_eq!(count(vec![bugcheck("BugCheck", 62, 0xD1), shutdown(60, 0xD1)]), 1);
+        assert_eq!(count(vec![bugcheck("BugCheck", 60, 0xD1), shutdown(62, 0xD1)]), 1);
+        // A 41 logged after the 1001 is a later start: two.
+        assert_eq!(count(vec![bugcheck("BugCheck", 62, 0xD1), shutdown(60, 0xD1)]), 2);
         assert_eq!(
             count(vec![
                 shutdown(62, 0x3B),

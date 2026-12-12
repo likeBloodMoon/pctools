@@ -475,15 +475,11 @@ impl PcToolsApp {
                         .color(pal.good),
                 );
             });
-        } else if self.maintenance.job.is_running()
-            || self.maintenance.schedules.busy()
-            || self.network.busy()
-            || self.tweaks.busy()
-            || self.repair.busy()
-            || self.software.busy()
-            || self.history.busy()
-        {
-            // Restarting now would leave a paused service or Explorer stopped.
+        } else if self.system_change().is_some() || self.maintenance.schedules.changing() || self.network.changing() {
+            // Restarting now would leave a paused service or Explorer
+            // stopped. Reading something (restore points, schedules, a
+            // network check) doesn't count: it would flip this line as a
+            // page opens.
             ui.horizontal(|ui| {
                 ui.add_space(8.0);
                 ui.label(

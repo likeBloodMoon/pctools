@@ -45,6 +45,11 @@ impl Schedules {
         self.list.is_running() || self.change.is_running()
     }
 
+    /// A schedule is being created or removed.
+    pub fn changing(&self) -> bool {
+        self.change.is_running()
+    }
+
     fn refresh(&mut self, ctx: &egui::Context) {
         self.list = Job::spawn(ctx, || {
             if demo::enabled() {

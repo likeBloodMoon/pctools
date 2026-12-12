@@ -520,18 +520,21 @@ pub struct Logged {
     pub shutdown: bool,
 }
 
-/// How far apart the two records of one blue screen can be. Both are
-/// written during the start after it: the 41 as Windows comes up, the 1001
-/// once the crash dump has been read.
+/// How long after its 41 a blue screen's 1001 can be logged. Both are
+/// written during the start after it: the 41 in the kernel phase, as
+/// Windows comes up, the 1001 once the crash dump has been saved (it names
+/// the dump).
 const SAME_START_MINUTES: i64 = 15;
 
 /// One blue screen is logged twice at the next start: as Kernel-Power 41
 /// with its stop code, and as a 1001 (BugCheck or
 /// WER-SystemErrorReporting) that also names the dump. Returns, for each
 /// record, whether it is a 41 that repeats a 1001 and must not count again.
-/// Each 1001 takes at most one 41: the nearest in time with the same stop
-/// code. A 41 without a stop code (power lost, a hard freeze) is its own
-/// event and never a repeat. Health and Diagnose both count through this.
+/// Each 1001 takes at most one 41: the latest one logged before it with
+/// the same stop code, at most 15 minutes before. A 41 logged after the
+/// 1001 belongs to a later start, and a 41 without a stop code (power
+/// lost, a hard freeze) is its own event; neither is ever a repeat.
+/// Health and Diagnose both count through this.
 pub fn repeats(records: &[Logged]) -> Vec<bool> {
     let mut repeat = vec![false; records.len()];
     for report in records.iter().filter(|r| !r.shutdown && r.code.is_some()) {
@@ -540,8 +543,8 @@ pub fn repeats(records: &[Logged]) -> Vec<bool> {
             .iter()
             .enumerate()
             .filter(|(i, r)| r.shutdown && !repeat[*i] && r.code == report.code)
-            .filter_map(|(i, r)| Some((i, (r.time? - at).num_seconds().abs())))
-            .filter(|(_, apart)| *apart <= SAME_START_MINUTES * 60)
+            .filter_map(|(i, r)| Some((i, (at - r.time?).num_seconds())))
+            .filter(|(_, before)| (0..=SAME_START_MINUTES * 60).contains(before))
             .min_by_key(|(_, apart)| *apart);
         if let Some((i, _)) = nearest {
             repeat[i] = true;
@@ -734,12 +737,44 @@ mod tests {
     }
 
     fn logged(minutes: i64, code: Option<u32>, shutdown: bool) -> Logged {
+        logged_at(minutes * 60, code, shutdown)
+    }
+
+    fn logged_at(seconds: i64, code: Option<u32>, shutdown: bool) -> Logged {
         let t = Local::now() - chrono::Duration::hours(3);
         Logged {
-            time: Some(t + chrono::Duration::minutes(minutes)),
+            time: Some(t + chrono::Duration::seconds(seconds)),
             code,
             shutdown,
         }
+    }
+
+    #[test]
+    fn a_report_pairs_only_with_a_41_logged_before_it() {
+        // A boot loop: a blue screen with a dump (41 at 0, 1001 at 5), then
+        // another with the same code and no dump (41 at 6). The 1001 takes
+        // the 41 before it, so the second crash keeps its own time.
+        let r = repeats(&[
+            logged(6, Some(0xD1), true),
+            logged(5, Some(0xD1), false),
+            logged(0, Some(0xD1), true),
+        ]);
+        assert_eq!(r, [false, false, true]);
+        // A 41 a minute after the 1001 is a later start.
+        assert_eq!(
+            repeats(&[logged(1, Some(0xD1), true), logged(0, Some(0xD1), false)]),
+            [false, false]
+        );
+        // Logged in the same second still pairs.
+        assert_eq!(repeats(&[logged(0, Some(0xD1), true), logged(0, Some(0xD1), false)]), [true, false]);
+    }
+
+    #[test]
+    fn the_window_is_fifteen_minutes_exactly() {
+        let at = |report_after: i64| repeats(&[logged_at(0, Some(0xD1), true), logged_at(report_after, Some(0xD1), false)]);
+        assert_eq!(at(15 * 60), [true, false]);
+        assert_eq!(at(15 * 60 + 1), [false, false]);
+        assert_eq!(at(15 * 60 - 1), [true, false]);
     }
 
     #[test]

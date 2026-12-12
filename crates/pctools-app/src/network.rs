@@ -40,6 +40,8 @@ pub struct Network {
     /// The action being looked at, and its latest preview or run.
     setting: Option<&'static str>,
     setting_job: Job<ActionResult>,
+    /// The setting job applies a change rather than previewing one.
+    applying: bool,
     accept_reset: bool,
     /// 1.1.1.1 for Families: 0 none, 1 malware, 2 malware and adult content.
     cloudflare_filter: usize,
@@ -60,6 +62,7 @@ impl Network {
             settings: Arc::new(pctools_win::netsettings::registry()),
             setting: None,
             setting_job: Job::Idle,
+            applying: false,
             accept_reset: false,
             cloudflare_filter: 0,
         }
@@ -77,6 +80,11 @@ impl Network {
             self.setting_job.is_running(),
         ]
         .contains(&true)
+    }
+
+    /// A DNS or network setting is being changed, not previewed.
+    pub fn changing(&self) -> bool {
+        self.applying && self.setting_job.is_running()
     }
 
     fn poll(&mut self) {
@@ -919,6 +927,7 @@ fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
     let ctx = ActionContext::new(is_admin);
     if let Some(id) = preview {
         n.setting = Some(id);
+        n.applying = false;
         n.accept_reset = false;
         let reg = Arc::clone(&n.settings);
         let ctx = ctx.clone();
@@ -929,6 +938,7 @@ fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
                 .unwrap_or_else(|| ActionResult::simple(id, Mode::Preview, Status::Failed, "Unknown setting"))
         });
     } else if apply && let Some(id) = n.setting {
+        n.applying = true;
         let reg = Arc::clone(&n.settings);
         let logger = Arc::clone(logger);
         n.setting_job = Job::spawn(ui.ctx(), move || {
