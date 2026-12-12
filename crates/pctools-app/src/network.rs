@@ -194,11 +194,11 @@ fn verdict(n: &mut Network, ui: &mut Ui) {
         ui.add_space(10.0);
         ui.separator();
         ui.add_space(6.0);
-        ui.columns(2, |cols| {
+        let adapter = |ui: &mut Ui| {
             if let Some(a) = &d.adapter {
                 let join = |v: &[IpAddr]| v.iter().map(IpAddr::to_string).collect::<Vec<_>>().join(", ");
                 ui::facts(
-                    &mut cols[0],
+                    ui,
                     "adapter",
                     &[
                         (
@@ -224,10 +224,12 @@ fn verdict(n: &mut Network, ui: &mut Ui) {
                     ],
                 );
             }
+        };
+        let checks = |ui: &mut Ui| {
             // The detail goes under its check, so a narrow window wraps it
             // instead of pushing the card past the edge.
             for c in &d.checks {
-                cols[1].horizontal_top(|ui| {
+                ui.horizontal_top(|ui| {
                     let l = if c.ok { Level::Good } else { Level::Bad };
                     ui.label(RichText::new(l.icon()).color(l.color()));
                     ui.vertical(|ui| {
@@ -237,7 +239,19 @@ fn verdict(n: &mut Network, ui: &mut Ui) {
                     });
                 });
             }
-        });
+        };
+        // Side by side when there is room; stacked in a narrow window,
+        // where a long adapter name would push the card past the edge.
+        if ui.available_width() >= 700.0 {
+            ui.columns(2, |cols| {
+                adapter(&mut cols[0]);
+                checks(&mut cols[1]);
+            });
+        } else {
+            adapter(ui);
+            ui.add_space(8.0);
+            checks(ui);
+        }
     });
     if again && !n.diagnosis.is_running() {
         n.check(ui.ctx());
@@ -722,7 +736,7 @@ fn dns_section(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
             ui.add_space(8.0);
             // Narrower columns in a narrow window, so the last one still fits.
             let w = ui.available_width();
-            let number = (w * 0.15).clamp(72.0, 110.0);
+            let number = (w * 0.12).clamp(64.0, 110.0);
             TableBuilder::new(ui)
                 .id_salt("dns")
                 .striped(true)
