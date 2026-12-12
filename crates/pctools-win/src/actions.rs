@@ -19,6 +19,7 @@ use pctools_core::action::{Action, ActionContext, ActionResult, Change, Mode, Ri
 use pctools_core::clean::{CleanReport, CleanTarget, TargetKind};
 use pctools_core::cleanup::{CleanupAction, NoteFn, PrepareFn};
 use pctools_core::format::{count, format_bytes};
+use pctools_core::winspace::{Item, Kind, Previous};
 
 use crate::dism::{self, DismOutcome};
 use crate::process::run_hidden;
@@ -450,17 +451,7 @@ pub fn registry() -> Vec<Box<dyn Action>> {
             .risk(Risk::ByNameOnly)
             .needs_admin(),
         ),
-        Box::new(WindowsOld {
-            inner: CleanupAction::new(
-                "windows-old",
-                "Previous Windows installation",
-                "Windows.old, kept after a feature update so you can go back. Removing it makes going back impossible. Only offered once it is 10 days old.",
-                Box::new(|| windows_old_paths().into_iter().map(|p| CleanTarget::new("Windows.old", p, TargetKind::Folder).admin()).collect()),
-            )
-            .risk(Risk::ByNameOnly)
-            .needs_admin()
-            .prepare(take_ownership(windows_old_paths)),
-        }),
+        Box::new(WindowsOld { inner: windows_old() }),
         Box::new(
             CleanupAction::new(
                 "upgrade-leftovers",
@@ -677,6 +668,60 @@ impl Action for ComponentStore {
     }
 }
 
+/// The cleanup of Windows.old, without the age rule.
+fn windows_old() -> CleanupAction {
+    CleanupAction::new(
+        "windows-old",
+        "Previous Windows installation",
+        "Windows.old, kept after a feature update so you can go back. Removing it makes going back impossible. Only offered once it is 10 days old.",
+        Box::new(|| windows_old_paths().into_iter().map(|p| CleanTarget::new("Windows.old", p, TargetKind::Folder).admin()).collect()),
+    )
+    .risk(Risk::ByNameOnly)
+    .needs_admin()
+    .prepare(take_ownership(windows_old_paths))
+}
+
+fn too_young_note(days: u64) -> String {
+    format!(
+        "Windows.old is {} old, so going back is still possible. It can be removed from day 10, and Windows usually removes it itself.",
+        count(days, "day")
+    )
+}
+
+/// Windows.old for Storage's list: whether there is one, its size (in its
+/// first 10 days too), and whether Maintenance would remove it now.
+pub fn windows_old_item(ctx: &ActionContext) -> Item {
+    let path = windows_old_paths().remove(0);
+    if !path.exists() {
+        return Item {
+            previous: Some(Previous::None),
+            ..Item::new(
+                Kind::OldWindows,
+                Some(0),
+                Some("There is no previous Windows installation on this PC.".into()),
+            )
+        };
+    }
+    let r = windows_old().preview(ctx);
+    // Without admin rights the folder can't be looked into: no guess.
+    let bytes = if r.detail == pctools_core::cleanup::NEEDS_ADMIN {
+        None
+    } else {
+        r.freed_bytes.or_else(|| r.changes.iter().map(|c| c.bytes).sum())
+    };
+    let (previous, note) = match too_young(folder_age(&path)) {
+        Some(days) => (Previous::TooYoung { days }, Some(too_young_note(days))),
+        None => (
+            Previous::Removable,
+            (r.status != Status::Success && !r.detail.is_empty()).then(|| r.detail.clone()),
+        ),
+    };
+    Item {
+        previous: Some(previous),
+        ..Item::new(Kind::OldWindows, bytes, note)
+    }
+}
+
 /// Windows.old, but only once it is 10 days old: before that, going back to
 /// the previous build is still possible and Windows removes it on its own.
 struct WindowsOld {
@@ -723,15 +768,7 @@ impl Action for WindowsOld {
             );
         }
         if let Some(days) = too_young(folder_age(&path)) {
-            return ActionResult::simple(
-                self.id(),
-                mode,
-                Status::Skipped,
-                format!(
-                    "Windows.old is {} old, so going back is still possible. It can be removed from day 10, and Windows usually removes it itself.",
-                    count(days, "day")
-                ),
-            );
+            return ActionResult::simple(self.id(), mode, Status::Skipped, too_young_note(days));
         }
         self.inner.execute(mode, ctx)
     }

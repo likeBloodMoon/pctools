@@ -257,7 +257,7 @@ pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
 }
 
 pub fn windows_space(s: &pctools_core::winspace::WindowsSpace) -> String {
-    use pctools_core::winspace::Advice;
+    use pctools_core::winspace::{Advice, Previous};
     let mut out = format!(
         "Windows itself uses {} on the system drive; safe cleanups would free {}.\n\n",
         format_bytes(s.total()),
@@ -266,12 +266,17 @@ pub fn windows_space(s: &pctools_core::winspace::WindowsSpace) -> String {
     for i in &s.items {
         let size = i.bytes.map_or_else(|| "?".to_string(), format_bytes);
         let (verdict, how) = match i.kind.advice() {
+            // Windows.old's note says why.
+            _ if i.previous == Some(Previous::None) => ("none", String::new()),
+            _ if matches!(i.previous, Some(Previous::TooYoung { .. })) => ("not yet", String::new()),
             Advice::Clean(id) => ("safe to clean", format!("pctools-cli clean {id}")),
             Advice::Choice(how) => ("your choice", how.to_string()),
             Advice::LeaveAlone(why) => ("leave alone", why.to_string()),
         };
         let _ = writeln!(out, "{size:>10}  {}  ({verdict})", i.kind.title());
-        let _ = writeln!(out, "            {how}");
+        if !how.is_empty() {
+            let _ = writeln!(out, "            {how}");
+        }
         if let Some(note) = &i.note {
             let _ = writeln!(out, "            {note}");
         }

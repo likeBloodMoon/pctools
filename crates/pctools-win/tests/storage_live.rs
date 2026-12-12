@@ -148,3 +148,25 @@ fn a_rescan_catches_up_from_the_change_journal() {
     assert!(quick.as_secs_f32() < 3.0, "the catch-up should take a moment, not a full read");
     assert!(close(again.total_files, first.total_files, 1));
 }
+
+#[test]
+fn windows_old_says_whether_there_is_one() {
+    use pctools_core::winspace::{Kind, Previous};
+    let ctx = pctools_core::action::ActionContext::new(true);
+    let item = pctools_win::actions::windows_old_item(&ctx);
+    println!("windows.old: {item:?}");
+    assert_eq!(item.kind, Kind::OldWindows);
+    // A CI runner has never had a feature update, so it has none.
+    if !std::path::Path::new(&format!(
+        "{}\\Windows.old",
+        std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
+    ))
+    .exists()
+    {
+        assert_eq!(item.previous, Some(Previous::None));
+        assert_eq!(item.bytes, Some(0));
+        assert!(item.cleanable_now());
+    } else {
+        assert!(matches!(item.previous, Some(Previous::TooYoung { .. } | Previous::Removable)));
+    }
+}

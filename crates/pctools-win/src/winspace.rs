@@ -16,7 +16,7 @@ fn drive() -> String {
 }
 
 fn item(kind: Kind, bytes: Option<u64>, note: Option<String>) -> Item {
-    Item { kind, bytes, note }
+    Item::new(kind, bytes, note)
 }
 
 /// A system file's size. `absent` is what to say when it isn't there.
@@ -106,8 +106,8 @@ pub fn report(is_admin: bool) -> WindowsSpace {
     // The cleanups already know where their files are and how to size them.
     let ctx = ActionContext::new(is_admin);
     let cleanups = crate::actions::registry();
+    items.push(crate::actions::windows_old_item(&ctx));
     for kind in [
-        Kind::OldWindows,
         Kind::UpgradeLeftovers,
         Kind::UpdateDownloads,
         Kind::DeliveryOptimization,

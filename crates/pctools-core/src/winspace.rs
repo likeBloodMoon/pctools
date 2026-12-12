@@ -119,6 +119,19 @@ impl Kind {
     }
 }
 
+/// Where the previous Windows stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Previous {
+    /// There is no Windows.old.
+    None,
+    /// In its first 10 days, when going back is still possible and
+    /// Maintenance won't remove it.
+    TooYoung {
+        days: u64,
+    },
+    Removable,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Item {
     pub kind: Kind,
@@ -126,14 +139,25 @@ pub struct Item {
     pub bytes: Option<u64>,
     /// Extra facts: a limit, a reason it couldn't be read, the breakdown.
     pub note: Option<String>,
+    /// Set for Windows.old only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Previous>,
 }
 
 impl Item {
-    /// A Maintenance cleanup can remove it now. Windows.old that was
-    /// measured but has a note is still in its first 10 days, when going
-    /// back is possible and Maintenance won't remove it.
+    pub fn new(kind: Kind, bytes: Option<u64>, note: Option<String>) -> Self {
+        Item {
+            kind,
+            bytes,
+            note,
+            previous: None,
+        }
+    }
+
+    /// A Maintenance cleanup can remove it now: Windows.old in its first
+    /// 10 days can't be.
     pub fn cleanable_now(&self) -> bool {
-        matches!(self.kind.advice(), Advice::Clean(_)) && !(self.kind == Kind::OldWindows && self.note.is_some() && self.bytes.is_some())
+        matches!(self.kind.advice(), Advice::Clean(_)) && !matches!(self.previous, Some(Previous::TooYoung { .. }))
     }
 }
 
@@ -238,55 +262,42 @@ mod tests {
     fn totals_and_order() {
         let mut s = WindowsSpace {
             items: vec![
-                Item {
-                    kind: Kind::PageFile,
-                    bytes: Some(8 << 30),
-                    note: None,
-                },
-                Item {
-                    kind: Kind::ComponentStore,
-                    bytes: None,
-                    note: None,
-                },
-                Item {
-                    kind: Kind::UpdateDownloads,
-                    bytes: Some(2 << 30),
-                    note: None,
-                },
+                Item::new(Kind::PageFile, Some(8 << 30), None),
+                Item::new(Kind::ComponentStore, None, None),
+                Item::new(Kind::UpdateDownloads, Some(2 << 30), None),
             ],
         };
         s.sort();
         assert_eq!(s.items[0].kind, Kind::PageFile);
         assert_eq!(s.items[2].kind, Kind::ComponentStore);
         assert_eq!((s.total(), s.cleanable()), (10 << 30, 2 << 30));
-        // Windows.old in its first 10 days can't be cleaned yet; crash dumps
-        // with a note about locations that need admin still can.
-        s.items.push(Item {
-            kind: Kind::OldWindows,
-            bytes: Some(20 << 30),
-            note: Some("4 days old".into()),
-        });
-        s.items.push(Item {
-            kind: Kind::CrashDumps,
-            bytes: Some(1 << 30),
-            note: Some("4 locations need administrator rights.".into()),
-        });
+        // Crash dumps with a note about locations that need admin can
+        // still be cleaned.
+        s.items.push(Item::new(
+            Kind::CrashDumps,
+            Some(1 << 30),
+            Some("4 locations need administrator rights.".into()),
+        ));
         assert_eq!(s.cleanable(), 3 << 30);
-        assert!(!s.items.iter().find(|i| i.kind == Kind::OldWindows).unwrap().cleanable_now());
-        assert!(s.items.iter().find(|i| i.kind == Kind::CrashDumps).unwrap().cleanable_now());
-        // Old enough to remove: no note.
-        let ready = Item {
-            kind: Kind::OldWindows,
-            bytes: Some(20 << 30),
-            note: None,
+    }
+
+    /// Windows.old as the reader returns it in each state.
+    #[test]
+    fn windows_old_is_cleanable_only_once_old_enough() {
+        let old = |bytes, note: &str, previous| Item {
+            previous: Some(previous),
+            ..Item::new(Kind::OldWindows, bytes, Some(note.into()).filter(|n: &String| !n.is_empty()))
         };
+        let none = old(Some(0), "There is no previous Windows installation on this PC.", Previous::None);
+        let young = old(Some(20 << 30), "Windows.old is 4 days old.", Previous::TooYoung { days: 4 });
+        let unread = old(None, "Needs administrator rights to measure.", Previous::TooYoung { days: 4 });
+        let ready = old(Some(20 << 30), "", Previous::Removable);
+        assert!(none.cleanable_now());
+        assert!(!young.cleanable_now() && !unread.cleanable_now());
         assert!(ready.cleanable_now());
-        // Not measurable without admin: it may well be removable.
-        let unread = Item {
-            note: Some("Needs administrator rights to measure.".into()),
-            bytes: None,
-            ..ready
-        };
-        assert!(unread.cleanable_now());
+        let s = WindowsSpace { items: vec![none, young] };
+        assert_eq!(s.cleanable(), 0, "nothing there, and too young");
+        let s = WindowsSpace { items: vec![ready] };
+        assert_eq!(s.cleanable(), 20 << 30);
     }
 }
