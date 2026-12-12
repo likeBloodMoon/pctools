@@ -251,7 +251,7 @@ pub const TOPICS: &[Topic] = &[
         "drivers/old",
         "An old driver",
         "Drivers get fixes long after a device is sold, and the newest version usually works best with current Windows. An old driver isn't proof of a problem, but it is the first thing to rule out.",
-        "From the date on the driver Windows uses for the device (Win32_PnPSignedDriver). Only drivers from outside Windows count, and only from 5 years old.",
+        "From the date on the driver Windows uses for the device (Win32_PnPSignedDriver). Only drivers from outside Windows count, and only once they are 5 years old.",
         "Get the current driver from the device's maker, or for a laptop from the PC's maker, and install it. Software, Drivers lists them all with their dates and can back them up first.",
     ),
     t(
@@ -394,8 +394,8 @@ pub const TOPICS: &[Topic] = &[
         "network/wifi-disconnects",
         "How often Wi-Fi disconnected",
         "Windows writes down each time the PC leaves a Wi-Fi network. Many in a short time confirm that the connection drops; the reason code shows whether they keep having the same reason.",
-        "From WLAN AutoConfig event 8003 in the Microsoft-Windows-WLAN-AutoConfig/Operational log, by event number and reason code, never by the message text. Leaving a network when you switch networks or turn Wi-Fi off writes the same event, so they are counted too; disconnects within a minute of the PC going to sleep or waking are set apart. Microsoft doesn't document the reason codes of this event, so PC Tools shows Windows' own words for them.",
-        "Note when the drops happen: in one room, on battery, after sleep. \"netsh wlan show wlanreport\" in a terminal makes Windows' own report with every event.",
+        "From WLAN AutoConfig event 8003 in the Microsoft-Windows-WLAN-AutoConfig/Operational log, by event number and reason code, never by the message text. Leaving a network when you switch networks or turn Wi-Fi off writes the same event, so they are counted too; disconnects within a minute of the PC going to sleep or waking, by the times in Power-Troubleshooter event 1, are set apart. Microsoft doesn't document the reason codes of this event, so PC Tools shows Windows' own words for them.",
+        "Note when the drops happen: in one room, on battery, after sleep. \"netsh wlan show wlanreport\" in a terminal run as administrator makes Windows' own report with every event.",
     ),
     t(
         "network/dns-typos",

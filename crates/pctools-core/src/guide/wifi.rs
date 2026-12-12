@@ -166,7 +166,7 @@ fn disconnect_step(r: &WifiReading, counted: &[&Disconnect], sleep: usize) -> Op
 fn unavailable(r: &WifiReading) -> Step {
     let (title, detail) = match (r.state(), r.connected_by) {
         (WifiState::NotAnswering, _) => (
-            "Windows' Wi-Fi service isn't answering",
+            "Wi-Fi couldn't be read",
             "Windows lists a Wi-Fi adapter, but WLAN AutoConfig, the service that runs Wi-Fi, reported none, so nothing about Wi-Fi could be read. The service may be stopped, or the adapter turned off.",
         ),
         (_, Some(AdapterKind::Ethernet)) => (

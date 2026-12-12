@@ -121,7 +121,7 @@ fn a_pc_without_wifi_says_so_and_nothing_else() {
     assert!(wifi_drops(&r)[0].detail.starts_with("Windows reports no Wi-Fi hardware"));
     r.adapter_listed = true;
     assert_eq!(r.state(), WifiState::NotAnswering);
-    assert_eq!(titles(&wifi_drops(&r)), ["Windows' Wi-Fi service isn't answering"]);
+    assert_eq!(titles(&wifi_drops(&r)), ["Wi-Fi couldn't be read"]);
 }
 
 #[test]
