@@ -128,11 +128,15 @@ enum Command {
         #[command(subcommand)]
         what: Option<DriverCommand>,
     },
-    /// Start from the problem: slow-start, crashes, battery or updates.
-    /// Lists what usually causes it, worst first, with where to fix it.
+    /// Start from the problem: slow-start, crashes, battery, updates,
+    /// stutter, sound or wifi-drops. Lists what usually causes it, worst
+    /// first, with where to fix it. Stutter and sound measure first.
     Check {
-        #[arg(value_parser = ["slow-start", "crashes", "battery", "updates"])]
+        #[arg(value_parser = ["slow-start", "crashes", "battery", "updates", "stutter", "sound", "wifi-drops"])]
         problem: String,
+        /// How long stutter and sound measure.
+        #[arg(long, default_value_t = pctools_core::latency::DEFAULT_SECS, value_parser = clap::value_parser!(u32).range(3..=120))]
+        seconds: u32,
     },
     /// Battery wear, battery used while asleep, what woke the PC and what
     /// keeps it awake now.
@@ -559,13 +563,34 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 exit::WARNING
             })
         }
-        Command::Check { problem } => {
+        Command::Check { problem, seconds } => {
             use pctools_core::guide;
+            if problem == "wifi-drops" {
+                let r = pctools_win::wifi_drops(7).map_err(anyhow::Error::msg)?;
+                let steps = guide::wifi_drops(&r);
+                return finish_check(cli, steps);
+            }
             let health = build_report(&probe, &ReportOptions::default());
             let steps = match problem.as_str() {
                 "slow-start" => guide::slow_start(&pctools_win::boot::report(12), &health),
                 "crashes" => guide::crashes(&pctools_win::crashes::report(30), &health),
                 "battery" => guide::battery(&pctools_win::sleep::report(14)),
+                "stutter" | "sound" => {
+                    if !cli.quiet && !cli.json {
+                        eprintln!("Measuring for {seconds} seconds. Play the game, video or sound that stutters or crackles meanwhile…");
+                    }
+                    let run = pctools_win::measure_latency(*seconds, &Default::default());
+                    let measured = match &run {
+                        Ok(r) => guide::Measured::Done(r),
+                        Err(e) => guide::Measured::Failed(e),
+                    };
+                    let drivers = pctools_win::drivers::list();
+                    if problem == "stutter" {
+                        guide::stutter(measured, &health, &drivers)
+                    } else {
+                        guide::sound(measured, &health, &drivers)
+                    }
+                }
                 _ => match pctools_win::updates::failures(30) {
                     Ok(f) => guide::updates(&f, &health),
                     Err(e) => {
@@ -574,12 +599,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                     }
                 },
             };
-            emit(cli, &steps, |s: &Vec<guide::Step>| text::steps(s))?;
-            let worst = steps.iter().map(|s| s.severity).max();
-            Ok(match worst {
-                Some(pctools_core::sleep::Severity::Bad | pctools_core::sleep::Severity::Caution) => exit::WARNING,
-                _ => exit::SUCCESS,
-            })
+            finish_check(cli, steps)
         }
         Command::Sleep { days } => {
             let r = pctools_win::sleep::report(*days);
@@ -1022,6 +1042,16 @@ fn progress_lines(ctx: &ActionContext, done: &std::sync::atomic::AtomicBool) {
             last = now;
         }
     }
+}
+
+/// Prints a guide's steps; a warning exit when any is Caution or worse.
+fn finish_check(cli: &Cli, steps: Vec<pctools_core::guide::Step>) -> Result<i32> {
+    use pctools_core::sleep::Severity;
+    emit(cli, &steps, |s: &Vec<pctools_core::guide::Step>| text::steps(s))?;
+    Ok(match steps.iter().map(|s| s.severity).max() {
+        Some(Severity::Bad | Severity::Caution) => exit::WARNING,
+        _ => exit::SUCCESS,
+    })
 }
 
 fn drivers_command(cli: &Cli, logger: &Logger, what: Option<&DriverCommand>) -> Result<i32> {

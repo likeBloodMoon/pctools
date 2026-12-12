@@ -311,7 +311,10 @@ impl PcToolsApp {
 
     /// Opens the page a guided step or a detail view points at.
     fn follow(&mut self, ctx: &egui::Context, go: pctools_core::guide::Go) {
-        self.open_target(ctx, crate::search::Target::from(go));
+        match crate::search::Target::for_go(go) {
+            Some(target) => self.open_target(ctx, target),
+            None => crate::widgets::open_power_options(),
+        }
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
@@ -605,6 +608,9 @@ impl PcToolsApp {
             self.window.1 = maximized;
         });
         self.health.poll();
+        // So a measurement that ends while another page is open is dated
+        // when it ended.
+        self.diagnose.poll_measurement();
         if let Some(r) = self.health.done()
             && self.disk_history_for != Some(r.generated)
         {
@@ -885,6 +891,10 @@ impl PcToolsApp {
             Target::HealthRow(topic) => {
                 ui::reveal(ctx, topic);
                 Page::Health
+            }
+            Target::Guide(problem) => {
+                self.diagnose.show_problem(ctx, problem);
+                Page::Diagnose
             }
             Target::Help(topic) => {
                 ui::open_help(ctx, topic);

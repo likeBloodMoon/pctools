@@ -151,6 +151,13 @@ Some things are left out on purpose:
 
 Windows records far more about its own problems than it shows. The Diagnose page reads those records and puts them in one place, in plain words.
 
+**Start here** begins with the problem you have and lists what it found, worst first, each with a button to where it is fixed: a slow start, crashes, a draining battery, failing updates, games or video that stutter, sound that crackles or cuts out, and Wi-Fi that keeps dropping. The last three lead with one line that counts what they found, and mark each finding as likely (measured now), possible (a setting or state that often causes it) or a lead (history):
+
+- **Stutter** and **sound** build on the 15-second measurement below, reuse one made earlier in the session and say how old it is, or offer to make one; until then they show what PC Tools already knows. Stutter adds memory, free space and disk health, startup apps and graphics drivers at least five years old. Sound adds the sound devices Device Manager marks with a problem code and old sound drivers, and says when Windows lists no sound driver at all. A pending restart isn't counted for stutter, for want of evidence that it causes any; nor is the Game Bar's recording, because the Tweaks setting PC Tools reads doesn't say whether background recording is on. Whether the default sound device is Bluetooth or USB isn't read, for want of a simple documented way to tell; sound enhancements and exclusive mode aren't read either, because Windows keeps them in undocumented places.
+- **Wi-Fi drops** counts the times Windows logged leaving a Wi-Fi network over 7 days (WLAN AutoConfig event 8003, by number, never by message text), or over as many days as the log goes back when that is less, and never calls a log that is off or empty a clean result. It sets apart those while the PC slept or was in Modern Standby, or within a minute of either end (Power-Troubleshooter event 1, Kernel-Power event 507), and names a reason code that most of them share with Windows' own words for it. It adds the signal and how busy the channel is right now, the power plan's power saving for wireless adapters on battery and plugged in, and the adapter's driver and problem code. When Windows hides the signal or nearby networks for want of location access, it says which and doesn't call the result clean. On a PC without Wi-Fi it says so and nothing else.
+
+Each one also says what it can't see: the game itself, the speakers or headphones, the router. CLI: `check slow-start | crashes | battery | updates | stutter | sound | wifi-drops`, with `--seconds` for the measurement.
+
 **Crashes** covers the last 30 days:
 
 - Blue screens, with the stop code's name and what it usually means.
@@ -477,7 +484,7 @@ Riskier features come later, and each version stops for testing before the next 
 
 - A duplicate file finder that never counts hard links twice and never downloads cloud-only files. ✅
 - A latency and throttling check for audio crackle and stutter. ✅
-- Guided checks for stutter, audio problems and Wi-Fi drops.
+- Guided checks for stutter, audio problems and Wi-Fi drops. ✅
 
 ### v1.0: Trust release
 

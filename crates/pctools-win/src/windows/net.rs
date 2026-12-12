@@ -271,7 +271,8 @@ fn security_name(auth: i32) -> &'static str {
 
 const ERROR_ACCESS_DENIED: u32 = 5;
 
-/// The first Wi-Fi interface: what it is connected to and what it can hear.
+/// The connected Wi-Fi interface, or the first: what it is connected to and
+/// what it can hear.
 /// `Ok(None)` when the PC has no Wi-Fi adapter.
 pub fn wifi_status() -> Result<Option<WifiStatus>> {
     let mut version = 0;
@@ -286,19 +287,22 @@ pub fn wifi_status() -> Result<Option<WifiStatus>> {
     if unsafe { WlanEnumInterfaces(wlan.0, None, &mut list) } != 0 || list.is_null() {
         return Ok(None);
     }
+    // SAFETY: Windows wrote `dwNumberOfItems` entries from InterfaceInfo
+    // on; they are copied out before the list is freed.
     let info = unsafe {
         let l = &*list;
-        (l.dwNumberOfItems > 0).then(|| {
-            (
-                l.InterfaceInfo[0].InterfaceGuid,
-                String::from_utf16_lossy(&l.InterfaceInfo[0].strInterfaceDescription),
-            )
-        })
+        let all = std::slice::from_raw_parts(l.InterfaceInfo.as_ptr(), l.dwNumberOfItems as usize);
+        // The connected interface, when a PC has more than one.
+        all.iter()
+            .find(|i| i.isState == wlan_interface_state_connected)
+            .or(all.first())
+            .map(|i| (i.InterfaceGuid, String::from_utf16_lossy(&i.strInterfaceDescription)))
     };
     unsafe { WlanFreeMemory(list.cast()) };
     let Some((guid, description)) = info else { return Ok(None) };
     let mut status = WifiStatus {
         interface: description.trim_end_matches('\0').to_string(),
+        guid: format!("{{{guid:?}}}"),
         ..Default::default()
     };
 

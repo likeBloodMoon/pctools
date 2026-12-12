@@ -482,6 +482,7 @@ pub mod net {
         }
         Some(WifiStatus {
             interface: "Intel(R) Wi-Fi 6 AX200 160MHz".into(),
+            guid: "{5B1E7C2A-90D4-4F1B-8E36-2C7A9D4E11F0}".into(),
             connection: Some(WifiConnection {
                 ssid: "Vodafone-7F2A".into(),
                 bssid: "a4:91:b1:00:00:01".into(),
@@ -1252,6 +1253,68 @@ pub fn snapshot_now() -> pctools_core::snapshot::Snapshot {
 
 /// Crashes and starts for screenshots.
 pub mod diagnose {
+    /// A laptop on busy 2.4 GHz that drops now and then, mostly for one
+    /// reason, with a few disconnects as it went to sleep.
+    pub fn wifi_drops() -> pctools_core::guide::WifiReading {
+        use chrono::{Duration, Local};
+        use pctools_core::guide::{Disconnect, WifiReading};
+        use pctools_core::sleep::{Wake, WakeKind};
+        let now = Local::now();
+        let mut disconnects: Vec<Disconnect> = (0..17)
+            .map(|i| Disconnect {
+                time: Some(now - Duration::minutes(50 + i * 523)),
+                code: Some(229_387),
+                reason: "The network is disconnected by the driver.".into(),
+            })
+            .collect();
+        disconnects.extend((0..6).map(|i| Disconnect {
+            time: Some(now - Duration::minutes(170 + i * 1310)),
+            code: Some(229_388),
+            reason: "The driver failed to perform some operations.".into(),
+        }));
+        let mut wakes = Vec::new();
+        for day in 1..5 {
+            let slept = now - Duration::days(day) - Duration::hours(9);
+            disconnects.push(Disconnect {
+                time: Some(slept + Duration::seconds(4)),
+                code: Some(1),
+                reason: "The network is disconnected by the user.".into(),
+            });
+            wakes.push(Wake {
+                slept: Some(slept),
+                woke: Some(slept + Duration::hours(8)),
+                kind: WakeKind::Button,
+                source: "Power Button".into(),
+                timer: None,
+            });
+        }
+        disconnects.sort_by_key(|d| std::cmp::Reverse(d.time));
+        WifiReading {
+            status: super::net::wifi(),
+            adapter_listed: true,
+            connected_by: Some(pctools_core::net::AdapterKind::WiFi),
+            power_saving_ac: Some(0),
+            power_saving_dc: Some(2),
+            battery: Some(true),
+            driver: Some(pctools_core::drivers::Driver {
+                device: "Intel(R) Wi-Fi 6 AX200 160MHz".into(),
+                class: "Net".into(),
+                provider: "Intel".into(),
+                version: "23.80.0.4".into(),
+                date: pctools_core::drivers::cim_date("20250901"),
+                signer: "Microsoft Windows Hardware Compatibility Publisher".into(),
+                inf: "oem19.inf".into(),
+            }),
+            problem: Some(0),
+            disconnects: Some(disconnects),
+            read_limit: None,
+            log_oldest: Some(now - Duration::days(23)),
+            wakes: Some(wakes),
+            days: 7,
+            notes: Vec::new(),
+        }
+    }
+
     pub fn update_failures() -> Vec<pctools_core::guide::UpdateFailure> {
         let t = |d: i64| Some(chrono::Local::now() - chrono::Duration::days(d));
         let title = "2026-12 Cumulative Update for Windows 11 Version 24H2 (KB5099999)";

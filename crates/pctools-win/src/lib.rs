@@ -83,6 +83,17 @@ pub fn autostart_audit() -> Result<pctools_core::autostart::Audit, String> {
     Err("the autostart audit is only on Windows".into())
 }
 
+/// What the Wi-Fi drops guide reads, over the last `days` days.
+pub fn wifi_drops(days: u32) -> Result<pctools_core::guide::WifiReading, String> {
+    #[cfg(windows)]
+    return Ok(windows::wifi_reading(days));
+    #[cfg(not(windows))]
+    {
+        let _ = days;
+        Err("the Wi-Fi check is only on Windows".into())
+    }
+}
+
 /// The latency and throttling check: measures for `secs` seconds, or
 /// until `progress.cancel`, while reporting live into `progress`.
 pub fn measure_latency(

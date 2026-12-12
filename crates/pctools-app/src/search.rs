@@ -35,24 +35,32 @@ pub enum Target {
     DnsCache,
     /// A row or section on Health, by the help topic it explains.
     HealthRow(&'static str),
+    /// A guided check on Diagnose, Start here, with its problem chosen.
+    Guide(pctools_core::guide::Problem),
     Tweak(&'static str),
     Help(&'static str),
 }
 
-impl From<pctools_core::guide::Go> for Target {
-    fn from(go: pctools_core::guide::Go) -> Self {
+impl Target {
+    /// Where a guided step's button leads; None for Power Options, which
+    /// opens in Windows rather than here.
+    pub fn for_go(go: pctools_core::guide::Go) -> Option<Self> {
         use pctools_core::guide::Go;
-        match go {
+        Some(match go {
             Go::Health => Target::Page(Page::Health),
             Go::Storage => Target::Page(Page::Storage),
             Go::Maintenance => Target::Page(Page::Maintenance),
             Go::Repair => Target::Page(Page::Repair),
+            Go::Network => Target::Page(Page::Network),
             Go::Software => Target::WindowsUpdate,
+            Go::Drivers => Target::Drivers,
             Go::StartupApps => Target::StartupApps,
             Go::Crashes => Target::Crashes,
             Go::Boot => Target::Boot,
             Go::Sleep => Target::Sleep,
-        }
+            Go::Stutter => Target::Latency,
+            Go::PowerOptions => return None,
+        })
     }
 }
 
@@ -226,6 +234,31 @@ fn entries() -> Vec<Entry> {
         ),
         place("DNS cache", "Maintenance", "dns flush clear", icon::ADDRESS_BOOK, Target::DnsCache),
     ]);
+    for (problem, words, glyph) in [
+        (
+            pctools_core::guide::Problem::Stutter,
+            "stutter lag fps frames choppy game video",
+            icon::GAME_CONTROLLER,
+        ),
+        (
+            pctools_core::guide::Problem::Sound,
+            "sound audio crackle crackling pops clicks dropouts cuts out speakers headphones",
+            icon::SPEAKER_HIGH,
+        ),
+        (
+            pctools_core::guide::Problem::WifiDrops,
+            "wifi wi-fi wireless disconnect disconnects drops dropping connection",
+            icon::WIFI_SLASH,
+        ),
+    ] {
+        out.push(Entry {
+            title: problem.title().into(),
+            kind: "Guided check".into(),
+            words: words.into(),
+            glyph,
+            target: Target::Guide(problem),
+        });
+    }
     for t in TWEAKS {
         out.push(Entry {
             title: t.title.into(),
@@ -257,6 +290,14 @@ fn rank(e: &Entry, query: &str) -> Option<u8> {
     }
     if !q.split_whitespace().all(|w| all.contains(w)) {
         return None;
+    }
+    // A guided check answers its symptom words, ahead of any page about
+    // them, but only whole words: "st" is still the start of "Startup".
+    if matches!(e.target, Target::Guide(_)) {
+        let words = format!("{title} {}", e.words.to_lowercase());
+        if q.split_whitespace().any(|w| words.split_whitespace().any(|x| x == w)) {
+            return Some(0);
+        }
     }
     let base = if title == q {
         0
@@ -453,9 +494,28 @@ mod tests {
         );
         assert!(find("zzzz").is_empty());
         // The words of a tab open that tab, not its page.
-        assert_eq!(find("crackle")[0], "Stutter");
-        assert_eq!(find("stutter")[0], "Stutter");
         assert_eq!(find("dpc")[0], "Stutter");
+        // Each guided check comes first for the words of its problem,
+        // ahead of help pages and of the page or tab about them.
+        for (word, guide) in [
+            ("stutter", "Games or video stutter"),
+            ("lag", "Games or video stutter"),
+            ("crackle", "Sound crackles or cuts out"),
+            ("sound", "Sound crackles or cuts out"),
+            ("wifi", "Wi-Fi keeps dropping"),
+            ("disconnect", "Wi-Fi keeps dropping"),
+            ("drops", "Wi-Fi keeps dropping"),
+        ] {
+            assert_eq!(find(word)[0], guide, "{word}: {:?}", find(word));
+        }
+        assert_eq!(find("diagnose")[0], "Diagnose");
+        // Part of a word typed so far doesn't jump the guides ahead.
+        let st = find("st");
+        let at = |t: &str| st.iter().position(|x| x == t);
+        assert!(at("Startup apps") < at("Games or video stutter"), "{st:?}");
+        let c = find("c");
+        let guides = ["Games or video stutter", "Sound crackles or cuts out", "Wi-Fi keeps dropping"];
+        assert!(c.iter().take(3).all(|t| !guides.contains(&t.as_str())), "{c:?}");
     }
 
     #[test]
@@ -480,7 +540,14 @@ mod tests {
             "DNS settings",
             "DNS cache",
         ] {
-            assert_eq!(find(&name.to_lowercase())[0], name, "{:?}", find(name));
+            // A guided check may come first for its own symptom word
+            // ("stutter"); the tab is then next.
+            let hits = find(&name.to_lowercase());
+            let guide = matches!(
+                entries().iter().find(|e| e.title == hits[0]).map(|e| e.target),
+                Some(Target::Guide(_))
+            );
+            assert_eq!(hits[usize::from(guide)], name, "{hits:?}");
         }
         // Their pages' words find them too.
         assert!(find("bsod").contains(&"Crashes".to_string()));

@@ -19,15 +19,9 @@ struct SignedDriver {
     inf_name: Option<String>,
 }
 
-/// Drivers in use, one per device, from Win32_PnPSignedDriver.
-pub(crate) fn drivers() -> Result<Vec<pctools_core::drivers::Driver>> {
-    let rows: Vec<SignedDriver> = query_in(
-        "ROOT\\CIMV2",
-        "SELECT DeviceName, DeviceClass, DriverProviderName, DriverVersion, DriverDate, Signer, InfName FROM Win32_PnPSignedDriver WHERE DeviceName IS NOT NULL",
-    )?;
-    Ok(rows
-        .into_iter()
-        .map(|r| pctools_core::drivers::Driver {
+impl From<SignedDriver> for pctools_core::drivers::Driver {
+    fn from(r: SignedDriver) -> Self {
+        Self {
             device: r.device_name.unwrap_or_default(),
             class: r.device_class.unwrap_or_default(),
             provider: r.driver_provider_name.unwrap_or_default(),
@@ -35,9 +29,39 @@ pub(crate) fn drivers() -> Result<Vec<pctools_core::drivers::Driver>> {
             date: r.driver_date.as_deref().and_then(pctools_core::drivers::cim_date),
             signer: r.signer.unwrap_or_default(),
             inf: r.inf_name.unwrap_or_default(),
-        })
-        .collect())
+        }
+    }
 }
+
+const DRIVER_FIELDS: &str = "DeviceName, DeviceClass, DriverProviderName, DriverVersion, DriverDate, Signer, InfName";
+
+/// Drivers in use, one per device, from Win32_PnPSignedDriver.
+pub(crate) fn drivers() -> Result<Vec<pctools_core::drivers::Driver>> {
+    let rows: Vec<SignedDriver> = query_in(
+        "ROOT\\CIMV2",
+        &format!("SELECT {DRIVER_FIELDS} FROM Win32_PnPSignedDriver WHERE DeviceName IS NOT NULL"),
+    )?;
+    Ok(rows.into_iter().map(Into::into).collect())
+}
+
+/// The driver in use for one device, by its device instance ID.
+pub(crate) fn device_driver(device_id: &str) -> Result<Option<pctools_core::drivers::Driver>> {
+    let rows: Vec<SignedDriver> = query_in(
+        "ROOT\\CIMV2",
+        &format!(
+            "SELECT {DRIVER_FIELDS} FROM Win32_PnPSignedDriver WHERE DeviceID = '{}'",
+            wql(device_id)
+        ),
+    )?;
+    Ok(rows.into_iter().next().map(Into::into))
+}
+
+/// A value for a WQL string literal: backslash and quote escaped with a
+/// backslash, as device instance IDs need.
+pub(crate) fn wql(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('\'', "\\'")
+}
+mod drops;
 pub(crate) mod dupes;
 mod elevation;
 pub(crate) mod eventlog;
@@ -65,6 +89,7 @@ use wmi::WMIConnection;
 use pctools_core::model::{BatteryInfo, DiskHealth, DiskSpace, EventSummary, SecurityStatus, StartupItem, SystemInfo};
 use pctools_core::probe::SystemProbe;
 
+pub use drops::wifi_reading;
 pub use elevation::{is_elevated, relaunch_as_admin};
 pub use net::{WindowsNet, dns_config, wifi_status};
 pub use registry::WinRegistry;

@@ -61,7 +61,7 @@ impl SystemProbe for Probe {
     }
 }
 
-fn health(free_gb: u64, startup: usize, media: &'static str) -> HealthReport {
+pub(super) fn health(free_gb: u64, startup: usize, media: &'static str) -> HealthReport {
     build_report(
         &Probe {
             free_c: free_gb << 30,
