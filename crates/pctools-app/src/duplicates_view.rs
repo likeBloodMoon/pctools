@@ -36,6 +36,11 @@ pub struct DuplicatesView {
     pub(crate) open: HashSet<PathBuf>,
     /// Each group row's height when last drawn, to lay out only those in view.
     heights: Vec<f32>,
+    /// Where the list was drawn and the ? before it, to tell whether
+    /// keyboard focus is in it (typing in the folder field isn't).
+    area: egui::Rect,
+    help: Option<egui::Id>,
+    keyboard_in: bool,
 }
 
 impl DuplicatesView {
@@ -52,6 +57,9 @@ impl DuplicatesView {
             previous: None,
             open: HashSet::new(),
             heights: Vec::new(),
+            area: egui::Rect::NOTHING,
+            help: None,
+            keyboard_in: false,
         };
         if demo::enabled() {
             // Screenshots: a finished search, with the group that has a
@@ -121,9 +129,13 @@ fn start(v: &mut DuplicatesView, ctx: &egui::Context, logger: &Arc<Logger>) {
 
 pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
     v.poll();
+    // Both rects are from the frame before, so scrolling moves them alike.
+    let focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id));
+    v.keyboard_in = focused.is_some_and(|r| v.area.intersects(r.rect) || Some(r.id) == v.help);
     let running = v.job.is_running();
 
     let mut go = false;
+    let mut help = None;
     ui::revealed(ui, &["storage/duplicates"], |ui| {
         ui::section(ui, "Identical files");
         ui::card(ui, |ui| {
@@ -165,7 +177,7 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
                         } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
                             go = true;
                         }
-                        ui::help_button(ui, HELP);
+                        help = Some(ui::help_button(ui, HELP).id);
                     },
                 );
                 go |= entered;
@@ -192,8 +204,13 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
         if running {
             ui::caption(ui, "The last search's result, until this one finishes:");
         }
+        let top = ui.cursor().min;
         groups(v, ui, &found);
+        v.area = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().top()));
+    } else {
+        v.area = egui::Rect::NOTHING;
     }
+    v.help = help;
 }
 
 /// What the search is doing, or what it found, under the controls.
@@ -311,6 +328,8 @@ fn status(v: &DuplicatesView, ui: &mut Ui, is_admin: bool) {
 
 /// The groups, laying out only the rows in view: a big folder can have
 /// thousands. Rows not drawn this frame keep the height they last had.
+/// While keyboard focus is in the section every row is drawn, so Tab can
+/// walk the whole list and the page follows it.
 fn groups(v: &mut DuplicatesView, ui: &mut Ui, found: &Duplicates) {
     if v.heights.len() != found.groups.len() {
         v.heights = vec![64.0; found.groups.len()];
@@ -325,9 +344,11 @@ fn groups(v: &mut DuplicatesView, ui: &mut Ui, found: &Duplicates) {
         }
         y += h;
     }
+    let every = v.keyboard_in;
+    let first = if every { 0 } else { first };
     ui.add_space(v.heights[..first].iter().sum());
     let mut last = first;
-    while last < found.groups.len() && ui.cursor().top() <= view.bottom() {
+    while last < found.groups.len() && (every || ui.cursor().top() <= view.bottom()) {
         let top = ui.cursor().top();
         ui.push_id(last, |ui| group_row(v, ui, &found.groups[last]));
         v.heights[last] = ui.cursor().top() - top;
@@ -395,21 +416,25 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
     }
     ui.style_mut().interaction.selectable_labels = false;
     let mut toggle = false;
-    ui::settings_row(ui, icon::COPY, &name, &description, |ui| {
-        ui::fixed(ui, 80.0, egui::Align::Max, |ui| {
-            ui.label(RichText::new(format_bytes(g.wasted)).strong())
-                .on_hover_text(if g.estimated {
-                    "At most this much disk space back by keeping one copy: a copy's size on disk couldn't be read"
-                } else {
-                    "Disk space you would get back by keeping one copy"
-                })
+    // Every group row has the same controls: one width for all of them,
+    // so a row that scrolls into view doesn't redraw the frame.
+    ui::same_controls(ui, egui::Id::unique("duplicate-group-rows"), |ui| {
+        ui::settings_row(ui, icon::COPY, &name, &description, |ui| {
+            ui::fixed(ui, 80.0, egui::Align::Max, |ui| {
+                ui.label(RichText::new(format_bytes(g.wasted)).strong())
+                    .on_hover_text(if g.estimated {
+                        "At most this much disk space back by keeping one copy: a copy's size on disk couldn't be read"
+                    } else {
+                        "Disk space you would get back by keeping one copy"
+                    })
+            });
+            ui::fixed(ui, 96.0, egui::Align::Min, |ui| {
+                if linked {
+                    ui::badge(ui, "Hard link", pal.accent_text);
+                }
+            });
+            toggle = ui::caret(ui, open, "Show every copy").clicked();
         });
-        ui::fixed(ui, 96.0, egui::Align::Min, |ui| {
-            if linked {
-                ui::badge(ui, "Hard link", pal.accent_text);
-            }
-        });
-        toggle = ui::caret(ui, open, "Show every copy").clicked();
     });
     if toggle {
         if open {
@@ -419,46 +444,49 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
         }
     }
     if open {
+        let paths = egui::Id::unique("duplicate-paths");
         ui::row_details(ui, |ui| {
-            for (i, m) in g.files.iter().enumerate() {
-                ui.push_id(i, |ui| {
-                    path_line(ui, icon::FILE, &m.names[0], "");
-                    if let Some(n) = m.on_disk.filter(|&n| n < g.size) {
-                        ui.horizontal(|ui| {
-                            ui.add_space(22.0);
-                            ui::caption(ui, &format!("Takes {} on disk: it is compressed or sparse.", format_bytes(n)));
-                        });
-                    }
-                    for other in &m.names[1..] {
-                        path_line(ui, icon::LINK, other, "Same file, another name:");
-                    }
-                    for other in &m.elsewhere {
-                        path_line(ui, icon::LINK, other, "Same file, outside what was searched:");
-                    }
-                    let unknown = m.links.saturating_sub((m.names.len() + m.elsewhere.len()) as u64);
-                    if m.links > m.names.len() as u64 {
-                        let note = if unknown > 0 {
-                            format!(
-                                "This file has {} this search didn't find, so removing it here frees nothing.",
-                                count(unknown, "other name")
-                            )
-                        } else {
-                            "Removing this copy here frees nothing: the file lives on under its other names.".to_string()
-                        };
-                        ui.horizontal(|ui| {
-                            ui.add_space(22.0);
-                            ui::caption(ui, &note);
-                        });
-                    }
-                });
-            }
-            if linked {
-                ui.add_space(4.0);
-                ui::caption(
-                    ui,
-                    "A hard link is another name for the same file, not a copy: it takes no extra space and counts once.",
-                );
-            }
+            ui::same_controls(ui, paths, |ui| {
+                for (i, m) in g.files.iter().enumerate() {
+                    ui.push_id(i, |ui| {
+                        path_line(ui, icon::FILE, &m.names[0], "");
+                        if let Some(n) = m.on_disk.filter(|&n| n < g.size) {
+                            ui.horizontal(|ui| {
+                                ui.add_space(22.0);
+                                ui::caption(ui, &format!("Takes {} on disk: it is compressed or sparse.", format_bytes(n)));
+                            });
+                        }
+                        for other in &m.names[1..] {
+                            path_line(ui, icon::LINK, other, "Same file, another name:");
+                        }
+                        for other in &m.elsewhere {
+                            path_line(ui, icon::LINK, other, "Same file, outside what was searched:");
+                        }
+                        let unknown = m.links.saturating_sub((m.names.len() + m.elsewhere.len()) as u64);
+                        if m.links > m.names.len() as u64 {
+                            let note = if unknown > 0 {
+                                format!(
+                                    "This file has {} this search didn't find, so removing it here frees nothing.",
+                                    count(unknown, "other name")
+                                )
+                            } else {
+                                "Removing this copy here frees nothing: the file lives on under its other names.".to_string()
+                            };
+                            ui.horizontal(|ui| {
+                                ui.add_space(22.0);
+                                ui::caption(ui, &note);
+                            });
+                        }
+                    });
+                }
+                if linked {
+                    ui.add_space(4.0);
+                    ui::caption(
+                        ui,
+                        "A hard link is another name for the same file, not a copy: it takes no extra space and counts once.",
+                    );
+                }
+            })
         });
     }
 }

@@ -216,7 +216,10 @@ pub fn beside_controls<R>(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> R, controls
     // The controls' width is known only once they are drawn, so it is kept
     // from the frame before (by position, as egui keeps a widget's hover and
     // focus), and a change redraws the frame before anything is shown.
-    let slot = ui.auto_id_with("controls");
+    let slot = ui
+        .ctx()
+        .data(|d| d.get_temp::<egui::Id>(shared_controls_slot()))
+        .unwrap_or_else(|| ui.auto_id_with("controls"));
     let reserved = ui.data(|d| d.get_temp::<f32>(slot)).unwrap_or(0.0);
     let width = ui.available_width() - reserved - 16.0;
     // Controls too wide to leave the text a readable width go under it.
@@ -265,6 +268,21 @@ pub fn beside_controls<R>(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> R, controls
         ui.ctx().request_discard("controls beside text");
     }
     inner
+}
+
+fn shared_controls_slot() -> egui::Id {
+    egui::Id::unique("pctools-shared-controls")
+}
+
+/// Draws `add` with every [`beside_controls`] in it keeping its controls'
+/// width under `key`: for rows of a long list that come into view as it
+/// scrolls and have the same controls, so a new row doesn't need its own
+/// first measure.
+pub fn same_controls<R>(ui: &mut Ui, key: egui::Id, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.ctx().data_mut(|d| d.insert_temp(shared_controls_slot(), key));
+    let r = add(ui);
+    ui.ctx().data_mut(|d| d.remove::<egui::Id>(shared_controls_slot()));
+    r
 }
 
 fn row_text_slot() -> egui::Id {

@@ -359,8 +359,12 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
 
     ui::revealed(ui, &["storage/scan"], |ui| scan_section(app, ui));
 
+    // In an id scope of its own: the list draws only the rows in view, and
+    // what comes after must keep its ids (and its keyboard focus) anyway.
     let logger = Arc::clone(&app.logger);
-    crate::duplicates_view::section(&mut app.duplicates, ui, app.is_admin, &logger);
+    ui.push_id("identical-files", |ui| {
+        crate::duplicates_view::section(&mut app.duplicates, ui, app.is_admin, &logger)
+    });
 
     let drives_now = app.health.done().map(|r| r.disk_space.clone()).unwrap_or_default();
     space_over_time(ui, &app.disk_history, &drives_now);
