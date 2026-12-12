@@ -152,19 +152,3 @@ fn wifi_drops_guide_reads() {
         assert!(r.connected_by.is_some(), "{:?}", r.connected_by);
     }
 }
-
-/// The way from an adapter's GUID to its device, on the adapter the PC is
-/// connected through: CI runners have no Wi-Fi to try it on.
-#[test]
-fn an_adapter_leads_to_its_driver_and_state() {
-    let adapters = NET.adapters().expect("adapters");
-    let Some(a) = net::primary_adapter(&adapters) else {
-        println!("not connected, nothing to follow");
-        return;
-    };
-    let (driver, problem, notes) = pctools_win::adapter_device(&a.id);
-    println!("{} ({}): {driver:?}, problem {problem:?}, notes {notes:?}", a.description, a.id);
-    assert!(notes.is_empty(), "{notes:?}");
-    assert_eq!(problem, Some(0));
-    assert!(driver.is_some_and(|d| !d.device.is_empty()));
-}

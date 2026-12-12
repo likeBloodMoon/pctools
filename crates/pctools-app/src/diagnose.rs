@@ -371,8 +371,14 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
         ui.add_space(6.0);
     }
     let problem = d.problem?;
-    if std::mem::take(&mut d.reveal) {
-        ui.scroll_to_cursor(Some(eframe::egui::Align::TOP));
+    // Keep the answer's heading at the top while it is being read, and
+    // once more when it arrives; scrolling by hand stops that.
+    let heading = eframe::egui::Rect::from_min_size(ui.cursor().min, eframe::egui::vec2(1.0, 1.0));
+    if d.reveal && ui.input(|i| i.is_scrolling() || i.smooth_scroll_delta != eframe::egui::Vec2::ZERO) {
+        d.reveal = false;
+    }
+    if d.reveal {
+        ui.scroll_to_rect(heading, Some(eframe::egui::Align::TOP));
     }
     ui::section(ui, &format!("{}: what was found", problem.title()));
     if problem.measures() {
@@ -412,6 +418,7 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
             Some(Ok(r)) => Some(guide::wifi_drops(r)),
             Some(Err(e)) => {
                 ui::info_bar(ui, Level::Bad, "Wi-Fi couldn't be checked", e);
+                d.reveal = false;
                 return None;
             }
             None => None,
@@ -421,6 +428,9 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
         ui::loading_card(ui, "Checking…");
         return None;
     };
+    if std::mem::take(&mut d.reveal) {
+        ui.scroll_to_rect(heading, Some(eframe::egui::Align::TOP));
+    }
     let mut go = None;
     for (i, s) in steps.iter().enumerate() {
         let level = crate::sleeptab::level(s.severity);
@@ -434,7 +444,7 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
                             let font = eframe::egui::TextStyle::Button.resolve(ui.style());
                             let text = format!("{}  {}", icon::ARROW_RIGHT, g.label());
                             let padding = ui.spacing().button_padding.x * 2.0;
-                            ui.painter().layout_no_wrap(text, font, pal.text).size().x + padding + 40.0
+                            ui.painter().layout_no_wrap(text, font, pal.text).size().x + padding + 16.0
                         });
                         ui.set_max_width((ui.available_width() - button).max(240.0));
                         // Wrapped, so a long title with its badge stays clear of the button.

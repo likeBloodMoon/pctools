@@ -1274,6 +1274,7 @@ pub mod diagnose {
             }),
             problem: Some(0),
             disconnects: Some(disconnects),
+            read_limit: None,
             log_oldest: Some(now - Duration::days(23)),
             wakes: Some(wakes),
             days: 7,
