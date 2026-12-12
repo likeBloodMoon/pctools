@@ -567,8 +567,6 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
                         }
                     });
                     if ui::checkbox(ui, &mut on, !busy).changed() {
-                        // The bar pinned under the page, drawn first, shows the count.
-                        ui.ctx().request_repaint();
                         if on {
                             s.pick_updates.insert(u.id.clone());
                         } else {
@@ -816,8 +814,6 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                 |ui| {
                     if a.id_complete() {
                         if ui::checkbox(ui, &mut on, !busy).changed() {
-                            // The bar pinned under the page, drawn first, shows the count.
-                            ui.ctx().request_repaint();
                             if on {
                                 s.pick_upgrades.insert(a.id.clone());
                             } else {
@@ -989,8 +985,6 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
         ui.push_id(a.id, |ui| {
             ui::settings_row(ui, icon::APP_WINDOW, a.title, a.what, |ui| {
                 if ui::checkbox(ui, &mut on, !busy).changed() {
-                    // The bar pinned under the page, drawn first, shows the count.
-                    ui.ctx().request_repaint();
                     if on {
                         s.pick_apps.insert(a.id);
                     } else {

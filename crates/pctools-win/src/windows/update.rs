@@ -171,7 +171,7 @@ fn paused_until() -> Option<String> {
         .ok()?;
     let until: String = key.get_value("PauseUpdatesExpiryTime").ok()?;
     let t = chrono::DateTime::parse_from_rfc3339(&until).ok()?;
-    (t > chrono::Utc::now()).then(|| t.with_timezone(&chrono::Local).format("%-d %B %Y").to_string())
+    (t > chrono::Utc::now()).then(|| pctools_core::format::date(&t.with_timezone(&chrono::Local)))
 }
 
 /// Windows Update's asynchronous download and install want a progress and

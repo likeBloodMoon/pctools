@@ -688,90 +688,116 @@ impl PcToolsApp {
                     crate::motion::new_page_visit(ui.ctx());
                 }
                 let enter = crate::motion::intro(ui.ctx(), egui::Id::unique("page-enter"), crate::motion::NORMAL);
-                // A page's main action stays in sight under a long list.
-                if matches!(self.page, Page::Maintenance) || (self.page == Page::Software && self.software.has_footer()) {
-                    egui::Panel::bottom("page-foot")
-                        .show_separator_line(false)
-                        .frame(egui::Frame::new().fill(pal.base).inner_margin(egui::Margin::symmetric(0, 10)))
+                // A page's main action stays in sight under a long list, in
+                // a bar drawn after the page so Tab reaches it last. Its
+                // height is the one it had the frame before.
+                let foot = matches!(self.page, Page::Maintenance) || (self.page == Page::Software && self.software.has_footer());
+                let foot_slot = egui::Id::unique("page-foot-height");
+                let foot_height = if foot {
+                    ui.data(|d| d.get_temp::<f32>(foot_slot)).unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+                let full = ui.max_rect();
+                let split = full.bottom() - foot_height;
+                let page = egui::Rect::from_min_max(full.min, egui::pos2(full.right(), split));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt(self.page.title())
+                        .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            // Starts part-way visible, so the page is readable
+                            // straight after the click while it settles in.
+                            ui.multiply_opacity(0.35 + 0.65 * enter);
                             let (left, width) = content_column(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.add_space(left);
                                 ui.vertical(|ui| {
                                     ui.set_width(width);
-                                    let logger = Arc::clone(&self.logger);
-                                    if self.page == Page::Maintenance {
-                                        crate::maintenance::footer(&mut self.maintenance, ui, self.is_admin, &logger);
-                                    } else {
-                                        crate::software::footer(&mut self.software, ui, self.is_admin);
+                                    ui.add_space(24.0 + 14.0 * (1.0 - enter));
+                                    ui::set_page_glyph(ui.ctx(), self.page.icon());
+                                    match self.page {
+                                        Page::Dashboard => pages::dashboard(self, ui),
+                                        Page::Storage => pages::storage(self, ui),
+                                        Page::Health => pages::health(self, ui),
+                                        Page::Diagnose => {
+                                            let health = self.health.done();
+                                            if let Some(go) = crate::diagnose::page(&mut self.diagnose, ui, self.is_admin, health) {
+                                                self.follow(ui.ctx(), go);
+                                            }
+                                        }
+                                        Page::History => {
+                                            let logger = Arc::clone(&self.logger);
+                                            if let Some(target) = crate::history::page(&mut self.history, ui, self.is_admin, &logger) {
+                                                self.open_target(ui.ctx(), target);
+                                            }
+                                        }
+                                        Page::Log => pages::log(self, ui),
+                                        Page::Maintenance => {
+                                            let logger = Arc::clone(&self.logger);
+                                            if crate::maintenance::page(&mut self.maintenance, ui, self.is_admin, &logger) {
+                                                // Disk space changed; refresh the numbers everywhere.
+                                                self.refresh_health(ui.ctx());
+                                            }
+                                        }
+                                        Page::Network => {
+                                            let logger = Arc::clone(&self.logger);
+                                            crate::network::page(&mut self.network, ui, self.is_admin, &logger);
+                                        }
+                                        Page::Tweaks => {
+                                            let logger = Arc::clone(&self.logger);
+                                            crate::tweaks::page(&mut self.tweaks, ui, self.is_admin, &logger);
+                                        }
+                                        Page::Repair => {
+                                            let logger = Arc::clone(&self.logger);
+                                            crate::repair::page(&mut self.repair, ui, self.is_admin, &logger);
+                                        }
+                                        Page::Software => {
+                                            let logger = Arc::clone(&self.logger);
+                                            crate::software::page(&mut self.software, ui, self.is_admin, &logger);
+                                            if let Some(go) = self.software.take_go() {
+                                                self.follow(ui.ctx(), go);
+                                            }
+                                        }
                                     }
+                                    ui.add_space(32.0);
                                 });
                             });
+                            ui::reveal_focus(ui);
                         });
+                });
+                if foot {
+                    let bar = egui::Rect::from_min_max(egui::pos2(full.left(), split), full.max);
+                    let height = ui
+                        .scope_builder(egui::UiBuilder::new().max_rect(bar), |ui| {
+                            egui::Frame::new()
+                                .fill(pal.base)
+                                .inner_margin(egui::Margin::symmetric(0, 10))
+                                .show(ui, |ui| {
+                                    let (left, width) = content_column(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(left);
+                                        ui.vertical(|ui| {
+                                            ui.set_width(width);
+                                            let logger = Arc::clone(&self.logger);
+                                            if self.page == Page::Maintenance {
+                                                crate::maintenance::footer(&mut self.maintenance, ui, self.is_admin, &logger);
+                                            } else {
+                                                crate::software::footer(&mut self.software, ui, self.is_admin);
+                                            }
+                                        });
+                                    });
+                                })
+                                .response
+                                .rect
+                                .height()
+                        })
+                        .inner;
+                    if (height - foot_height).abs() > 0.5 {
+                        ui.data_mut(|d| d.insert_temp(foot_slot, height));
+                        ui.ctx().request_discard("page foot");
+                    }
                 }
-                egui::ScrollArea::vertical()
-                    .id_salt(self.page.title())
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        // Starts part-way visible, so the page is readable
-                        // straight after the click while it settles in.
-                        ui.multiply_opacity(0.35 + 0.65 * enter);
-                        let (left, width) = content_column(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.add_space(left);
-                            ui.vertical(|ui| {
-                                ui.set_width(width);
-                                ui.add_space(24.0 + 14.0 * (1.0 - enter));
-                                ui::set_page_glyph(ui.ctx(), self.page.icon());
-                                match self.page {
-                                    Page::Dashboard => pages::dashboard(self, ui),
-                                    Page::Storage => pages::storage(self, ui),
-                                    Page::Health => pages::health(self, ui),
-                                    Page::Diagnose => {
-                                        let health = self.health.done();
-                                        if let Some(go) = crate::diagnose::page(&mut self.diagnose, ui, self.is_admin, health) {
-                                            self.follow(ui.ctx(), go);
-                                        }
-                                    }
-                                    Page::History => {
-                                        let logger = Arc::clone(&self.logger);
-                                        if let Some(target) = crate::history::page(&mut self.history, ui, self.is_admin, &logger) {
-                                            self.open_target(ui.ctx(), target);
-                                        }
-                                    }
-                                    Page::Log => pages::log(self, ui),
-                                    Page::Maintenance => {
-                                        let logger = Arc::clone(&self.logger);
-                                        if crate::maintenance::page(&mut self.maintenance, ui, self.is_admin, &logger) {
-                                            // Disk space changed; refresh the numbers everywhere.
-                                            self.refresh_health(ui.ctx());
-                                        }
-                                    }
-                                    Page::Network => {
-                                        let logger = Arc::clone(&self.logger);
-                                        crate::network::page(&mut self.network, ui, self.is_admin, &logger);
-                                    }
-                                    Page::Tweaks => {
-                                        let logger = Arc::clone(&self.logger);
-                                        crate::tweaks::page(&mut self.tweaks, ui, self.is_admin, &logger);
-                                    }
-                                    Page::Repair => {
-                                        let logger = Arc::clone(&self.logger);
-                                        crate::repair::page(&mut self.repair, ui, self.is_admin, &logger);
-                                    }
-                                    Page::Software => {
-                                        let logger = Arc::clone(&self.logger);
-                                        crate::software::page(&mut self.software, ui, self.is_admin, &logger);
-                                        if let Some(go) = self.software.take_go() {
-                                            self.follow(ui.ctx(), go);
-                                        }
-                                    }
-                                }
-                                ui.add_space(32.0);
-                            });
-                        });
-                        ui::reveal_focus(ui);
-                    });
             });
         if let Some(target) = ui::help_window(ui.ctx()) {
             self.open_target(ui.ctx(), target);

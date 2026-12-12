@@ -292,85 +292,83 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
     };
     let applied = states.iter().filter(|(_, s)| matches!(s, Ok(State::On))).count();
     ui::secondary(ui, &format!("{applied} of {} applied", TWEAKS.len()));
-    // On a wide window a switch far from its title is hard to pair with it.
-    ui.set_max_width(ui.available_width().min(1000.0));
-    for category in Category::ALL {
-        ui::section(ui, category.label());
-        for tw in TWEAKS.iter().filter(|tw| tw.category == category) {
-            let state = states
-                .iter()
-                .find(|(id, _)| *id == tw.id)
-                .map(|(_, s)| s.clone())
-                .unwrap_or(Err("not read".into()));
-            let blocked = tw.pro_only && t.home_edition;
-            let mut clicked = false;
-            let mut description = tw.description.to_string();
-            if tw.after != tweaks::After::Now {
-                description.push_str(&format!(" {}.", tw.after.label()));
-            }
-            let open = t.open.contains(tw.id);
-            let row = ui::settings_row(ui, "", tw.title, &description, |ui| {
-                if tw.pro_only {
-                    ui::badge(ui, "Pro and up", if blocked { pal.caution } else { pal.text3 });
+    // On a wide window a switch far from its title is hard to pair with
+    // it: the list keeps to a narrower column of its own.
+    ui.scope(|ui| {
+        ui.set_max_width(ui.available_width().min(1000.0));
+        for category in Category::ALL {
+            ui::section(ui, category.label());
+            for tw in TWEAKS.iter().filter(|tw| tw.category == category) {
+                let state = states
+                    .iter()
+                    .find(|(id, _)| *id == tw.id)
+                    .map(|(_, s)| s.clone())
+                    .unwrap_or(Err("not read".into()));
+                let blocked = tw.pro_only && t.home_edition;
+                let mut clicked = false;
+                let mut description = tw.description.to_string();
+                if tw.after != tweaks::After::Now {
+                    description.push_str(&format!(" {}.", tw.after.label()));
                 }
-                let no_admin = tw.needs_admin() && !is_admin;
-                if no_admin {
-                    ui::admin_badge(ui);
-                }
-                match &state {
-                    Ok(s) => {
-                        // The title is the change; this says whether it is made.
-                        let label = match s {
-                            State::On => "Applied",
-                            State::Off => "Not applied",
-                            State::Partly => "Partly applied",
-                        };
-                        ui::fixed(ui, 104.0, egui::Align::Max, |ui| ui.label(RichText::new(label).color(pal.text2)));
-                        let why = if blocked {
-                            "Windows Home ignores this policy."
-                        } else if no_admin {
-                            ui::NEEDS_ADMIN
+                let open = t.open.contains(tw.id);
+                let row = ui::settings_row(ui, "", tw.title, &description, |ui| {
+                    if tw.pro_only {
+                        ui::badge(ui, "Pro and up", if blocked { pal.caution } else { pal.text3 });
+                    }
+                    let no_admin = tw.needs_admin() && !is_admin;
+                    if no_admin {
+                        ui::admin_badge(ui);
+                    }
+                    match &state {
+                        Ok(s) => {
+                            // The title is the change; this says whether it is made.
+                            let label = match s {
+                                State::On => "Applied",
+                                State::Off => "Not applied",
+                                State::Partly => "Partly applied",
+                            };
+                            ui::fixed(ui, 104.0, egui::Align::Max, |ui| ui.label(RichText::new(label).color(pal.text2)));
+                            // Without admin the switch still previews; Apply,
+                            // under it, says why it can't run.
+                            let why = if blocked {
+                                "Windows Home ignores this policy."
+                            } else {
+                                "Waits for the change that is running to finish."
+                            };
+                            clicked = ui::switch(ui, *s == State::On, *s == State::Partly, !blocked && !t.job.is_running())
+                                .on_disabled_hover_text(why)
+                                .clicked();
+                        }
+                        Err(e) => {
+                            ui.label(RichText::new(format!("Could not read: {e}")).small().color(pal.caution));
+                        }
+                    }
+                    if ui::caret(ui, open, "What it writes, how it switches back, and when PC Tools changed it").clicked() {
+                        if open {
+                            t.open.remove(tw.id);
                         } else {
-                            "Waits for the change that is running to finish."
-                        };
-                        clicked = ui::switch(
-                            ui,
-                            *s == State::On,
-                            *s == State::Partly,
-                            !blocked && !no_admin && !t.job.is_running(),
-                        )
-                        .on_disabled_hover_text(why)
-                        .clicked();
+                            t.open.insert(tw.id);
+                        }
                     }
-                    Err(e) => {
-                        ui.label(RichText::new(format!("Could not read: {e}")).small().color(pal.caution));
-                    }
+                });
+                if t.reveal == Some(tw.id) {
+                    row.scroll_to_me(Some(egui::Align::Min));
+                    t.reveal = None;
                 }
-                if ui::caret(ui, open, "What it writes, how it switches back, and when PC Tools changed it").clicked() {
-                    if open {
-                        t.open.remove(tw.id);
-                    } else {
-                        t.open.insert(tw.id);
-                    }
+                ui.add_space(4.0);
+                if clicked && let Ok(s) = &state {
+                    let p = Pending::Tweak(tw.id, *s != State::On);
+                    t.start(ui.ctx(), p, Mode::Preview, is_admin, logger);
                 }
-            });
-            if t.reveal == Some(tw.id) {
-                row.scroll_to_me(Some(egui::Align::Min));
-                t.reveal = None;
-            }
-            ui.add_space(4.0);
-            if clicked && let Ok(s) = &state {
-                let p = Pending::Tweak(tw.id, *s != State::On);
-                t.start(ui.ctx(), p, Mode::Preview, is_admin, logger);
-            }
-            if open {
-                tweak_details(t, ui, tw, logger);
-            }
-            if let Ok(s) = &state {
-                result_panel(t, ui, Pending::Tweak(tw.id, *s != State::On), is_admin, tw.needs_admin(), logger);
+                if open {
+                    tweak_details(t, ui, tw, logger);
+                }
+                if let Ok(s) = &state {
+                    result_panel(t, ui, Pending::Tweak(tw.id, *s != State::On), is_admin, tw.needs_admin(), logger);
+                }
             }
         }
-    }
+    });
 }
 
 /// What a tweak writes, what switching it off puts back, and when PC Tools

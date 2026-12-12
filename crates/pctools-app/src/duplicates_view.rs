@@ -202,7 +202,8 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
         // The previous result stays while the next search runs, said in
         // words: dimmed, its text would be too faint to read.
         if running {
-            ui::caption(ui, "The last search's result, until this one finishes:");
+            ui::info_bar(ui, Level::Info, "Last result", "Shown until the search that is running finishes.");
+            ui.add_space(4.0);
         }
         let top = ui.cursor().min;
         groups(v, ui, &found);

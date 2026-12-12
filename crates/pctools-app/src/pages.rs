@@ -476,7 +476,8 @@ fn scan_section(app: &mut PcToolsApp, ui: &mut Ui) {
         // The previous result stays while the next scan runs, said in
         // words: dimmed, its text would be too faint to read.
         if running {
-            ui::caption(ui, "The last scan's result, until this one finishes:");
+            ui::info_bar(ui, Level::Info, "Last result", "Shown until the scan that is running finishes.");
+            ui.add_space(4.0);
         }
         let mut open = breadcrumbs(ui, &usage.root, running);
         ui.add_space(4.0);
@@ -488,6 +489,7 @@ fn scan_section(app: &mut PcToolsApp, ui: &mut Ui) {
                 &usage.largest_folders,
                 usage.total_bytes,
                 true,
+                running,
             );
             open = open.take().or(folder);
             usage_list(
@@ -497,6 +499,7 @@ fn scan_section(app: &mut PcToolsApp, ui: &mut Ui) {
                 &usage.largest_files,
                 usage.total_bytes,
                 false,
+                running,
             );
         });
         // Not while the next scan runs over this result.
@@ -588,8 +591,10 @@ fn breadcrumbs(ui: &mut Ui, root: &Path, running: bool) -> Option<PathBuf> {
 }
 
 /// Folders open on click (a scan of that folder, which is quick once the
-/// drive's table is read); files show in Explorer. Returns the folder to open.
-fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], total: u64, folders: bool) -> Option<PathBuf> {
+/// drive's table is read), except while another scan runs; files show in
+/// Explorer. Returns the folder to open.
+fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], total: u64, folders: bool, running: bool) -> Option<PathBuf> {
+    let folders_open = !running;
     let pal = p();
     let mut open = None;
     ui::card(ui, |ui| {
@@ -615,12 +620,18 @@ fn usage_list(ui: &mut Ui, title: &str, glyph: &str, entries: &[UsageEntry], tot
                             ui.add(
                                 egui::Label::new(RichText::new(name).color(pal.text))
                                     .truncate()
-                                    .sense(egui::Sense::click()),
+                                    .sense(if folders && !folders_open {
+                                        egui::Sense::hover()
+                                    } else {
+                                        egui::Sense::click()
+                                    }),
                             )
                         })
                         .inner;
                     ui::focus_ring(ui, &response, response.rect);
-                    let hint = if folders {
+                    let hint = if folders && !folders_open {
+                        "Opens once the scan that is running finishes"
+                    } else if folders {
                         "Click to look inside"
                     } else {
                         "Click to show in Explorer"
@@ -880,12 +891,8 @@ fn health_hero(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport, go: &mu
             ui::beside_controls(
                 ui,
                 |ui| {
-                    let title = match findings.len() {
-                        0 => "Nothing needs attention".to_string(),
-                        1 => "1 thing to look at".to_string(),
-                        n => format!("{n} things to look at"),
-                    };
-                    ui.label(RichText::new(title).font(theme::semibold(16.0)).color(pal.text));
+                    // The Dashboard's sentence and the sidebar's count say the same.
+                    ui.label(RichText::new(&report.summary).font(theme::semibold(16.0)).color(pal.text));
                     ui::caption(ui, &format!("Checked at {}", report.generated.format("%H:%M")));
                 },
                 |ui| {
@@ -1071,8 +1078,11 @@ fn security_rows(ui: &mut Ui, security: &pctools_core::model::SecurityStatus) {
             "health/restart-pending",
         ),
     ];
-    for (glyph, title, value, (badge, level), topic) in &rows {
-        ui::revealed(ui, &[*topic], |ui| {
+    // A link to a help topic two rows share outlines the first of them.
+    for (i, (glyph, title, value, (badge, level), topic)) in rows.iter().enumerate() {
+        let first = !rows[..i].iter().any(|r| r.4 == *topic);
+        let keys = if first { vec![*topic] } else { Vec::new() };
+        ui::revealed(ui, &keys, |ui| {
             crate::checks_view::row(ui, glyph, title, value, badge, *level, topic);
         });
     }

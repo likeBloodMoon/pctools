@@ -131,28 +131,41 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                 for t in tasks {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(icon::CALENDAR_CHECK).size(18.0).color(pal.accent_text));
-                        ui.vertical(|ui| {
-                            let what = if t.profile == "Health" {
-                                "Health report".to_string()
-                            } else {
-                                t.profile.clone()
-                            };
-                            ui.label(RichText::new(what).color(pal.text));
-                            let last = if t.last_run.is_empty() {
-                                t.last_outcome().to_string()
-                            } else {
-                                format!("{} ({})", t.last_outcome(), t.last_run)
-                            };
-                            ui::caption(ui, &format!("Next: {} · Last: {last}", t.next_run));
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui::button_enabled(ui, !s.busy(), icon::TRASH, "Remove").clicked() {
-                                remove = Some(t.profile.clone());
-                            }
-                            if ui::button_enabled(ui, !s.busy(), icon::PLAY, "Run now").clicked() {
-                                run = Some(t.profile.clone());
-                            }
-                        });
+                        ui::beside_controls(
+                            ui,
+                            |ui| {
+                                let what = if t.profile == "Health" {
+                                    "Health report".to_string()
+                                } else {
+                                    t.profile.clone()
+                                };
+                                ui.label(RichText::new(what).color(pal.text));
+                                let last = if t.last_run.is_empty() {
+                                    t.last_outcome().to_string()
+                                } else {
+                                    format!("{} ({})", t.last_outcome(), t.last_run)
+                                };
+                                // The times are Task Scheduler's own text, in the PC's
+                                // date format: reading them as dates would mean parsing
+                                // a language's format.
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(format!("Next: {} · Last: {last}", t.next_run))
+                                            .small()
+                                            .color(ui::faint(ui)),
+                                    )
+                                    .wrap(),
+                                );
+                            },
+                            |ui| {
+                                if ui::button_enabled(ui, !s.busy(), icon::PLAY, "Run now").clicked() {
+                                    run = Some(t.profile.clone());
+                                }
+                                if ui::button_enabled(ui, !s.busy(), icon::TRASH, "Remove").clicked() {
+                                    remove = Some(t.profile.clone());
+                                }
+                            },
+                        );
                     });
                     ui.add_space(4.0);
                 }

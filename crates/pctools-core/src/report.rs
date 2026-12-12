@@ -194,7 +194,7 @@ fn html(r: &HealthReport) -> String {
 <div class=\"dim\">{read} of {total} checks read</div></div></div>",
         name = esc(&r.computer_name),
         ver = esc(&r.tool_version),
-        when = r.generated.format("%-d %B %Y, %H:%M"),
+        when = crate::format::date_time(&r.generated),
         score = r.score,
         grade = r.grade.label(),
         summary = esc(&r.summary),

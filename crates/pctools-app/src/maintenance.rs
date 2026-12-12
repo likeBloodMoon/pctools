@@ -299,12 +299,6 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         "Pick what to clean, preview exactly what would go, then clean. Nothing is deleted without a preview.",
     );
     let running = m.job.is_running();
-    // Without administrator rights those can't be picked: a profile that
-    // names them picks the rest.
-    if !is_admin {
-        let registry = Arc::clone(&m.registry);
-        m.selected.retain(|id| registry.iter().any(|a| a.id() == *id && !a.needs_admin()));
-    }
 
     ui.horizontal(|ui| {
         ui.label(RichText::new("Start from a profile").color(pal.text2));
@@ -402,12 +396,9 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                                 }
                             }
                         }
-                        let box_ = ui::checkbox(ui, &mut on, !running && !blocked);
-                        if blocked {
-                            box_.on_hover_text(ui::NEEDS_ADMIN);
-                        } else if box_.changed() {
-                            // The bar pinned under the page, drawn first, shows the count.
-                            ui.ctx().request_repaint();
+                        // It stays pickable, so a profile saved without admin
+                        // keeps it; the run skips it and says so.
+                        if ui::checkbox(ui, &mut on, !running).changed() {
                             if on {
                                 m.selected.insert(id);
                             } else {
@@ -515,7 +506,19 @@ pub fn footer(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Log
                     m.accept_irreversible = false;
                     m.start(Mode::Preview, is_admin, logger, ui.ctx());
                 }
-                ui::caption(ui, &format!("{} selected", m.selected.len()));
+                let skipped = if is_admin {
+                    0
+                } else {
+                    m.selected.iter().filter_map(|id| m.action(id)).filter(|a| a.needs_admin()).count()
+                };
+                ui::caption(
+                    ui,
+                    &if skipped > 0 {
+                        format!("{} selected · {skipped} need admin and will be skipped", m.selected.len())
+                    } else {
+                        format!("{} selected", m.selected.len())
+                    },
+                );
                 if !m.selected.is_empty() && ui::link(ui, "Clear selection").clicked() {
                     m.selected.clear();
                 }
