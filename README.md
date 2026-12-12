@@ -167,7 +167,7 @@ Small crash dumps (Windows writes one per blue screen) are read directly. PC Too
 
 | What | How it is measured |
 |---|---|
-| Programs held up | A program thread at the highest normal priority asks to wake every millisecond on a high-resolution timer, and every wake-up's delay is noted. Windows plays sound in 10 ms blocks by default, and 2.7 ms is the smallest block its own HD Audio driver supports, so delays are judged against those two. This is what a program experiences, not a measurement inside the kernel. |
+| Programs held up | A program thread at the highest normal priority asks a high-resolution timer to wake it 1 ms later, again and again, and every wake-up's delay is noted. Windows plays sound in 10 ms blocks by default, and 2.7 ms is the smallest block its own HD Audio driver supports, so delays are judged against those two. This is what a program experiences, not a measurement inside the kernel. |
 | Time in drivers | Windows' "% DPC Time" and "% Interrupt Time" counters for every processor, in every processor group, once a second. |
 | Processor speed and limits | "% Processor Performance" and "% Performance Limit" for every processor, the power plan's maximum processor state, battery and energy saver, and the firmware's own speed limits from Kernel-Processor-Power event 37 over 7 days. |
 | Memory | Memory in use, memory promised to programs, and how often Windows read memory back from the disk each second. |

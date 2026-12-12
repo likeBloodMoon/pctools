@@ -1417,7 +1417,8 @@ pub mod diagnose {
 
     /// One wake-up a millisecond, with a few late ones in second 9.
     fn latency_samples() -> Vec<pctools_core::latency::Sample> {
-        (0..15_000u32)
+        // The last wake-up lands just past 15 s, as in a real run.
+        (0..=15_000u32)
             .map(|i| pctools_core::latency::Sample {
                 at_ms: i,
                 late_us: match i {
@@ -1456,9 +1457,10 @@ pub mod diagnose {
             .collect();
         LatencyReport {
             planned_secs: DEFAULT_SECS,
-            measured_ms: 15_000,
+            // A real run ends a moment after the time asked for.
+            measured_ms: 15_004,
             stopped: false,
-            lateness: Lateness::from_samples(&latency_samples(), 15_000),
+            lateness: Lateness::from_samples(&latency_samples(), 15_004, DEFAULT_SECS),
             seconds,
             processors: Some(12),
             power: Power {
@@ -1513,7 +1515,7 @@ pub mod diagnose {
                 .into_iter()
                 .filter(|s| u64::from(s.at_ms) < r.measured_ms)
                 .collect();
-            r.lateness = pctools_core::latency::Lateness::from_samples(&samples, r.measured_ms);
+            r.lateness = pctools_core::latency::Lateness::from_samples(&samples, r.measured_ms, r.planned_secs);
         }
         Ok(r)
     }

@@ -42,7 +42,7 @@ fn page_words(p: Page) -> &'static str {
             "system report secure boot certificates activation devices memory ram exclusions defender bitlocker firewall battery"
         }
         Page::Maintenance => "clean cleanup temp cache recycle bin browser profile",
-        Page::Diagnose => "crash blue screen bsod freeze start-up boot slow sleep battery drain stutter crackle latency",
+        Page::Diagnose => "crash blue screen bsod freeze start-up boot slow sleep battery drain",
         Page::Repair => "dism sfc chkdsk restore point fix windows update reset print wmi clock",
         Page::Network => "dns wifi wi-fi speed test ping latency bufferbloat traceroute router internet",
         Page::Tweaks => "settings privacy telemetry ads",
@@ -312,7 +312,9 @@ mod tests {
         assert!(find("bing").iter().any(|t| t == "No web results in Windows search"));
         assert!(find("secure boot").iter().any(|t| t == "Secure Boot certificates from 2011"));
         assert!(find("zzzz").is_empty());
-        assert!(find("crackle").contains(&"Stutter".to_string()));
+        // The words of a tab open that tab, not its page.
+        assert_eq!(find("crackle")[0], "Stutter");
+        assert_eq!(find("stutter")[0], "Stutter");
         assert_eq!(find("dpc")[0], "Stutter");
     }
 }

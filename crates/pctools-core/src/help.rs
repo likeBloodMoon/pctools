@@ -208,8 +208,8 @@ pub const TOPICS: &[Topic] = &[
     t(
         "latency/late-wakeups",
         "Programs were held up",
-        "Sound, video and games have to be on time: Windows plays sound in 10 ms blocks, and a program held up longer than a block misses it, so the sound clicks or crackles and frames stutter. While drivers handle a device, nothing else can run on that processor, so a slow driver holds every program up.",
-        "For the length of the test, a program thread at the highest normal priority asks to wake every millisecond on a high-resolution timer, and PC Tools notes how late each wake-up is. This is what a program experiences, not a measurement inside Windows' kernel, so it can't say which driver caused a delay.",
+        "Sound, video and games have to be on time: Windows plays sound in 10 ms blocks, and a program held up longer than a block can miss it, so the sound clicks or crackles and frames stutter. While drivers handle a device, nothing else can run on that processor, so a slow driver holds up every program on it.",
+        "For the length of the test, a program thread at the highest normal priority asks a high-resolution timer to wake it 1 ms later, again and again, and PC Tools notes how late each wake-up is. Sound threads can run at a higher priority than that, so a delay seen here doesn't always reach the sound. This is what a program experiences, not a measurement inside Windows' kernel, so it can't say which driver caused a delay.",
         "Usually a driver: update the Wi-Fi, Bluetooth, network, graphics and audio drivers from the PC's or the part's maker, and unplug USB devices one at a time while measuring again. Turning Wi-Fi or Bluetooth off for a test shows quickly whether they are the cause. A BIOS update sometimes helps too.",
     ),
     t(
@@ -230,15 +230,15 @@ pub const TOPICS: &[Topic] = &[
         "latency/power",
         "Power settings that slow the processor",
         "The power plan, energy saver and running on battery decide how fast the processor may run. Saving power is their job, so a slower processor is expected with them on.",
-        "From the active power plan and its maximum and minimum processor state for the power source in use, and from Windows' power status (battery, charger, energy saver).",
+        "From the active power plan and its maximum and minimum processor state for the power source in use, and from Windows' power status (battery, charger, energy saver). Plans can hold a second maximum for processors with two kinds of cores (PROCTHROTTLEMAX1 in powercfg); PC Tools reads only the main setting.",
         "While playing or recording, use the Balanced or High performance plan with the maximum processor state at 100%, turn energy saver off and plug a laptop in.",
     ),
     t(
         "latency/firmware-limit",
         "The firmware limited the processor",
-        "The PC's firmware (BIOS or UEFI) told Windows that the processor can't use part of its speed range, so it ran slower than it can. Windows writes this down when it happens.",
+        "The PC's firmware (BIOS or UEFI) told Windows that the processor can't use part of its speed range, so it ran slower than it can. Windows writes this down when it happens. It is a possible cause of stutter, not proof: it can be from hours or days ago.",
         "From Kernel-Processor-Power event 37 in the System event log, over the last 7 days. It needs no administrator rights.",
-        "Usually heat or a power limit: clean the fans, check the power supply, and look for a power capping or power limit setting in the BIOS. A firmware update from the PC's or board's maker can help.",
+        "Usually heat or a power limit, sometimes a change of power settings: clean the fans, check the power supply, and look for a power capping or power limit setting in the BIOS. A firmware update from the PC's or board's maker can help.",
     ),
     t(
         "latency/virtual-machine",

@@ -67,28 +67,28 @@ pub(crate) fn measure(secs: u32, progress: &LatencyProgress) -> Result<LatencyRe
     let measured = start.elapsed();
     let measured_ms = u64::try_from(measured.as_millis()).unwrap_or(u64::MAX);
     let mut r = LatencyReport {
-        planned_secs: secs,
+        planned_secs: secs.max(1),
         measured_ms,
         // A Stop pressed after the last second changed nothing.
         stopped: progress.cancelled() && measured < length,
         ..Default::default()
     };
     if let (Err(w), Err(c)) = (&wakes, &seconds) {
-        return Err(format!("nothing could be measured: {w}; {c}"));
+        return Err(latency::nothing_measured(w, c));
     }
     match wakes {
         Ok((samples, notes)) => {
-            r.lateness = Lateness::from_samples(&samples, measured_ms);
+            r.lateness = Lateness::from_samples(&samples, measured_ms, secs.max(1));
             r.notes.extend(notes);
         }
-        Err(e) => r.notes.push(format!("How late programs wake couldn't be measured: {e}.")),
+        Err(e) => r.notes.push(latency::timer_failed(&e)),
     }
     match seconds {
         Ok((seconds, notes)) => {
             r.seconds = seconds;
             r.notes.extend(notes);
         }
-        Err(e) => r.notes.push(format!("Time in drivers and processor speed couldn't be read: {e}.")),
+        Err(e) => r.notes.push(latency::counters_failed(&e)),
     }
 
     // SAFETY: plain call with a documented constant.

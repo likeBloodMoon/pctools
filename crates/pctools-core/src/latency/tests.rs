@@ -95,7 +95,7 @@ fn processor_instances() {
 
 #[test]
 fn a_clean_pc() {
-    let l = Lateness::from_samples(&wakes(15, |i| 60 + i % 90), 15_000).unwrap();
+    let l = Lateness::from_samples(&wakes(15, |i| 60 + i % 90), 15_000, 15).unwrap();
     assert_eq!(l.wakes, 15_000);
     assert_eq!(l.max_us, 149);
     assert_eq!(l.severity(), Severity::Good);
@@ -114,10 +114,10 @@ fn a_clean_pc() {
 #[test]
 fn dpc_spikes_hold_programs_up() {
     // A Wi-Fi driver every few seconds: 14 ms late, and processor 2 busy in drivers then.
-    let l = Lateness::from_samples(&wakes(15, |i| if i % 4000 == 3500 { 14_000 } else { 80 }), 15_000).unwrap();
+    let l = Lateness::from_samples(&wakes(15, |i| if i % 4000 == 3500 { 14_000 } else { 80 }), 15_000, 15).unwrap();
     assert_eq!(
-        (l.max_us, l.max_at_ms, l.over_default_block, l.over_small_block),
-        (14_000, 3500, 3, 3)
+        (l.max_us, l.max_second, l.over_default_block, l.over_small_block),
+        (14_000, 4, 3, 3)
     );
     let mut seconds = vec![quiet_second(); 15];
     let busy: Vec<CpuReading> = (0..8)
@@ -136,7 +136,7 @@ fn dpc_spikes_hold_programs_up() {
     let r = report(Some(l), seconds);
     assert_eq!(
         r.verdict(),
-        "Programs were held up for as long as 14 ms, long enough to make sound crackle."
+        "Programs were held up for as long as 14 ms, long enough that sound can crackle."
     );
     let f = r.findings();
     assert_eq!(f[0].severity, Severity::Bad);
@@ -159,7 +159,7 @@ fn a_throttled_laptop() {
     let hot: Vec<CpuReading> = (0..8).map(|n| reading(cpu(0, n), 0.2, 0.1, 55.0, 2800.0, 60.0)).collect();
     let mut seconds = vec![quiet_second(); 5];
     seconds.extend(vec![summarize(&hot, Some(0.0)); 10]);
-    let mut r = report(Some(Lateness::from_samples(&wakes(15, |_| 200), 15_000).unwrap()), seconds);
+    let mut r = report(Some(Lateness::from_samples(&wakes(15, |_| 200), 15_000, 15).unwrap()), seconds);
     r.power.on_battery = Some(true);
     r.firmware_limits = Some(FirmwareLimits {
         reports: 24,
@@ -167,7 +167,7 @@ fn a_throttled_laptop() {
         last: None,
         longest_secs: Some(5400),
     });
-    assert_eq!(r.lowest_limit(), Some((60.0, 10)));
+    assert_eq!(r.lowest_limit(), Some((60.0, 10, 15)));
     let f = r.findings();
     let limit = f.iter().find(|f| f.help == "latency/speed-limit").unwrap();
     assert_eq!(limit.severity, Severity::Caution);
@@ -221,7 +221,7 @@ fn a_virtual_machine() {
 
     let limited: Vec<CpuReading> = (0..2).map(|n| reading(cpu(0, n), 1.0, 0.5, 100.0, 2600.0, 50.0)).collect();
     let mut r = report(
-        Some(Lateness::from_samples(&wakes(15, |_| 4000), 15_000).unwrap()),
+        Some(Lateness::from_samples(&wakes(15, |_| 4000), 15_000, 15).unwrap()),
         vec![summarize(&limited, None); 15],
     );
     r.virtual_machine = Some("Hyper-V".into());
@@ -294,7 +294,7 @@ fn percents_are_kept_within_0_to_100() {
 #[test]
 fn a_stopped_measurement() {
     // Stopped 400 ms in: no whole second of counters yet.
-    let l = Lateness::from_samples(&wakes(1, |_| 300)[..400], 400);
+    let l = Lateness::from_samples(&wakes(1, |_| 300)[..400], 400, 15);
     let mut r = report(l, Vec::new());
     r.measured_ms = 400;
     r.stopped = true;
@@ -304,7 +304,7 @@ fn a_stopped_measurement() {
         "Stopped after 0.4 s. Nothing held programs up; whether the processor was slowed down couldn't be read."
     );
     // Stopped before the first wake-up.
-    assert_eq!(Lateness::from_samples(&[], 0), None);
+    assert_eq!(Lateness::from_samples(&[], 0, 15), None);
     let r = LatencyReport {
         stopped: true,
         measured_ms: 2,
@@ -312,7 +312,7 @@ fn a_stopped_measurement() {
     };
     assert_eq!(r.verdict(), "Stopped after 0.0 s. Nothing was measured.");
     // Stopped after six seconds of fifteen.
-    let mut r = report(Lateness::from_samples(&wakes(6, |_| 3000), 6000), vec![quiet_second(); 6]);
+    let mut r = report(Lateness::from_samples(&wakes(6, |_| 3000), 6000, 15), vec![quiet_second(); 6]);
     r.stopped = true;
     r.measured_ms = 6000;
     assert!(
@@ -323,11 +323,11 @@ fn a_stopped_measurement() {
 
 #[test]
 fn a_single_wake_up() {
-    let l = Lateness::from_samples(&[Sample { at_ms: 0, late_us: 700 }], 1).unwrap();
+    let l = Lateness::from_samples(&[Sample { at_ms: 0, late_us: 700 }], 1, 15).unwrap();
     assert_eq!((l.wakes, l.median_us, l.p99_us, l.max_us), (1, 700, 700, 700));
     assert_eq!(l.per_second_us, vec![700]);
     // A zero-length measurement still has one slot, not none.
-    let l = Lateness::from_samples(&[Sample { at_ms: 0, late_us: 5 }], 0).unwrap();
+    let l = Lateness::from_samples(&[Sample { at_ms: 0, late_us: 5 }], 0, 15).unwrap();
     assert_eq!(l.per_second_us, vec![5]);
 }
 
@@ -350,14 +350,15 @@ fn timing_saturates_and_ignores_the_wall_clock() {
             },
         ],
         2000,
+        15,
     )
     .unwrap();
     assert_eq!(l.per_second_us, vec![10, 90]);
     // Order doesn't matter.
     let mut shuffled = wakes(3, |i| (i * 7919) % 1000);
-    let in_order = Lateness::from_samples(&shuffled, 3000).unwrap();
+    let in_order = Lateness::from_samples(&shuffled, 3000, 3).unwrap();
     shuffled.reverse();
-    assert_eq!(Lateness::from_samples(&shuffled, 3000).unwrap(), in_order);
+    assert_eq!(Lateness::from_samples(&shuffled, 3000, 3).unwrap(), in_order);
 }
 
 #[test]
@@ -404,7 +405,7 @@ fn hybrid_cores_average_their_own_speeds() {
 
 #[test]
 fn threshold_boundaries() {
-    let at = |late: u32| Lateness::from_samples(&[Sample { at_ms: 0, late_us: late }], 1000).unwrap();
+    let at = |late: u32| Lateness::from_samples(&[Sample { at_ms: 0, late_us: late }], 1000, 1).unwrap();
     assert_eq!(SMALL_BLOCK_US, 2666);
     assert_eq!(at(SMALL_BLOCK_US).severity(), Severity::Good);
     assert_eq!(at(SMALL_BLOCK_US + 1).severity(), Severity::Caution);
@@ -448,7 +449,9 @@ fn threshold_boundaries() {
     };
     assert_eq!(limit(100.0), None);
     assert_eq!(limit(FULL_SPEED), None);
-    assert_eq!(limit(99.4), Some(Severity::Caution));
+    assert_eq!(limit(99.4), Some(Severity::Info));
+    assert_eq!(limit(LIMIT_CAUTION), Some(Severity::Info));
+    assert_eq!(limit(89.9), Some(Severity::Caution));
 
     let plan = |m: u32| {
         let mut r = report(None, vec![quiet_second()]);
@@ -467,7 +470,7 @@ fn threshold_boundaries() {
         has(&r, "latency/firmware-limit")
     };
     assert_eq!(firmware(0), None);
-    assert_eq!(firmware(1), Some(Severity::Caution));
+    assert_eq!(firmware(1), Some(Severity::Info));
 
     let memory = |used: u64| {
         let mut r = report(None, vec![quiet_second()]);
@@ -542,7 +545,7 @@ fn page_reads_and_speed_over_the_test() {
 
 #[test]
 fn every_finding_has_a_help_page_and_worst_comes_first() {
-    let l = Lateness::from_samples(&wakes(15, |i| if i == 5000 { 30_000 } else { 100 }), 15_000).unwrap();
+    let l = Lateness::from_samples(&wakes(15, |i| if i == 5000 { 30_000 } else { 100 }), 15_000, 15).unwrap();
     let hot: Vec<CpuReading> = (0..4).map(|n| reading(cpu(0, n), 2.0, 1.0, 60.0, 2000.0, 70.0)).collect();
     let r = LatencyReport {
         lateness: Some(l),
@@ -586,17 +589,22 @@ fn properties_hold_for_generated_measurements() {
     for round in 0..300 {
         let n = 1 + g.below(3000) as usize;
         let measured_ms = u64::from(g.below(20_000));
+        let planned = 1 + g.below(20);
         let samples: Vec<Sample> = (0..n)
             .map(|_| Sample {
                 at_ms: g.below(measured_ms as u32 + 500),
                 late_us: if g.below(50) == 0 { g.below(40_000) } else { g.below(900) },
             })
             .collect();
-        let l = Lateness::from_samples(&samples, measured_ms).unwrap();
+        let l = Lateness::from_samples(&samples, measured_ms, planned).unwrap();
         assert!(l.median_us <= l.p99_us && l.p99_us <= l.max_us, "round {round}");
         assert_eq!(l.max_us, samples.iter().map(|s| s.late_us).max().unwrap());
         assert_eq!(l.per_second_us.iter().copied().max(), Some(l.max_us));
-        assert_eq!(l.per_second_us.len() as u64, measured_ms.div_ceil(1000).max(1));
+        assert_eq!(
+            l.per_second_us.len() as u64,
+            measured_ms.div_ceil(1000).min(u64::from(planned)).max(1)
+        );
+        assert!(l.max_second >= 1 && l.max_second as usize <= l.per_second_us.len());
         assert!(l.over_default_block <= l.over_small_block && l.over_small_block <= l.wakes);
         // Percentiles never fall as p rises.
         let mut sorted: Vec<u32> = samples.iter().map(|s| s.late_us).collect();
@@ -649,7 +657,7 @@ fn properties_hold_for_generated_measurements() {
 
 #[test]
 fn facts_describe_what_was_read() {
-    let l = Lateness::from_samples(&wakes(15, |i| if i == 3500 { 14_000 } else { 80 }), 15_000).unwrap();
+    let l = Lateness::from_samples(&wakes(15, |i| if i == 3500 { 14_000 } else { 80 }), 15_000, 15).unwrap();
     let mut r = report(Some(l), vec![quiet_second(); 15]);
     r.memory = Some(Memory {
         total: 16 << 30,
@@ -666,7 +674,7 @@ fn facts_describe_what_was_read() {
     assert_eq!(get("Time in drivers"), "at most 0.2% of processor 0, in second 1");
     assert_eq!(get("Processor speed"), "120% of rated on average, about 4320 MHz");
     assert_eq!(get("Speed limit"), "none");
-    assert_eq!(get("Power plan"), "Balanced, processor 5% to 100%");
+    assert_eq!(get("Power plan"), "Balanced, processor 5% to 100% (main setting)");
     assert_eq!(get("Running on"), "mains, energy saver off");
     assert_eq!(get("Firmware limits, 7 days"), "none");
     r.firmware_limits = Some(FirmwareLimits {
@@ -703,4 +711,172 @@ fn facts_describe_what_was_read() {
     assert_eq!(get("Power plan").as_deref(), Some("unknown"));
     assert_eq!(get("Running on").as_deref(), Some("unknown"));
     assert_eq!(get("Processors read").as_deref(), Some("0"));
+}
+
+fn limited_second(limit: Option<f64>) -> Second {
+    let mut s = quiet_second();
+    s.limit_percent = limit;
+    s
+}
+
+#[test]
+fn past_events_and_plan_settings_are_not_measured_slowdowns() {
+    let clean = || Lateness::from_samples(&wakes(15, |_| 100), 15_000, 15);
+    let mut r = report(clean(), vec![quiet_second(); 15]);
+    r.firmware_limits = Some(FirmwareLimits {
+        reports: 1,
+        ..Default::default()
+    });
+    assert!(!r.verdict().contains("full speed"), "{}", r.verdict());
+    let mut r = report(clean(), vec![quiet_second(); 15]);
+    r.power.max_state = Some(99);
+    assert!(!r.verdict().contains("full speed"), "{}", r.verdict());
+}
+
+#[test]
+fn a_virtual_machine_verdict_says_nothing_about_speed() {
+    let mut r = report(
+        Lateness::from_samples(&wakes(15, |_| 100), 15_000, 15),
+        vec![limited_second(None); 15],
+    );
+    r.virtual_machine = Some("Hyper-V".into());
+    assert!(!r.verdict().contains("slowed"), "{}", r.verdict());
+    r.lateness = None;
+    assert!(!r.verdict().contains("slowed"), "{}", r.verdict());
+}
+
+#[test]
+fn firmware_history_is_a_possible_cause() {
+    let mut r = report(None, vec![quiet_second()]);
+    r.firmware_limits = Some(FirmwareLimits {
+        reports: 1,
+        processors: 1,
+        last: None,
+        longest_secs: Some(0),
+    });
+    let f = r.findings().into_iter().find(|f| f.help == "latency/firmware-limit").unwrap();
+    assert_eq!(f.severity, Severity::Info);
+    assert!(!f.detail.contains("0 seconds"), "{}", f.detail);
+    assert!(f.detail.contains("usually") && f.detail.contains("power settings"), "{}", f.detail);
+}
+
+#[test]
+fn a_small_limit_is_reported_not_judged_and_counted_over_seconds_read() {
+    let mut seconds = vec![limited_second(Some(100.0)); 13];
+    seconds.push(limited_second(Some(99.0)));
+    seconds.push(Second::default());
+    let r = report(None, seconds);
+    let f = r.findings().into_iter().find(|f| f.help == "latency/speed-limit").unwrap();
+    assert_eq!(f.severity, Severity::Info);
+    assert!(f.detail.starts_with("In 1 of 14 seconds"), "{}", f.detail);
+}
+
+#[test]
+fn a_run_that_ends_a_moment_late_has_no_extra_second() {
+    // 15 s asked for; the threads join 4 ms later, and the last wake-up
+    // was asked for at 14.999 s and came at 15.000 s.
+    let samples: Vec<Sample> = (0..=15_000)
+        .map(|i| Sample {
+            at_ms: i,
+            late_us: if i == 15_000 { 900 } else { 100 },
+        })
+        .collect();
+    let l = Lateness::from_samples(&samples, 15_004, 15).unwrap();
+    assert_eq!(l.per_second_us.len(), 15);
+    assert_eq!((l.max_us, l.max_second, l.per_second_us[14]), (900, 15, 900));
+    let r = report(Some(l), vec![quiet_second(); 15]);
+    for (_, v) in r.facts() {
+        assert!(!v.contains("second 16"), "{v}");
+    }
+    // Stopped part way, the second it stopped in still counts.
+    let l = Lateness::from_samples(&samples[..6400], 6400, 15).unwrap();
+    assert_eq!(l.per_second_us.len(), 7);
+}
+
+#[test]
+fn nothing_measured_says_each_reason_once() {
+    let e = nothing_measured("the timer didn't fire within 5 seconds", "the first reading of the counters failed");
+    assert_eq!(
+        e,
+        "How late programs wake couldn't be measured: the timer didn't fire within 5 seconds. Time in drivers and processor speed couldn't be read: the first reading of the counters failed."
+    );
+    assert_eq!(e.matches("couldn't").count(), 2);
+}
+
+/// What the verdict says, each claim checked against the readings in the
+/// same report, and against what its findings and Details say.
+fn check_verdict(r: &LatencyReport) {
+    let v = r.verdict();
+    let f = r.findings();
+    let facts = r.facts();
+    let fact = |k: &str| facts.iter().find(|(l, _)| *l == k).map(|(_, v)| v.as_str());
+    let vm = r.virtual_machine.is_some();
+    let limited = r.lowest_limit().is_some_and(|(_, n, _)| n > 0);
+    let severity = r.lateness.as_ref().map(|l| l.severity());
+    if v.contains("held below full speed") {
+        assert!(!vm && limited, "{v}");
+        assert!(f.iter().any(|f| f.help == "latency/speed-limit"), "{v}");
+        assert!(fact("Speed limit").is_some_and(|s| s.starts_with("down to")), "{v}");
+    }
+    if v.contains("or slowed the processor down") || v.contains("wasn't slowed down") {
+        assert!(!vm && r.lowest_limit().is_some() && !limited, "{v}");
+        assert!(f.iter().all(|f| f.help != "latency/speed-limit"), "{v}");
+        assert_eq!(fact("Speed limit"), Some("none"), "{v}");
+    }
+    if vm {
+        assert!(!v.contains("slowed") && !v.contains("full speed"), "{v}");
+    }
+    if v.contains("Nothing held programs up") {
+        assert_eq!(severity, Some(Severity::Good), "{v}");
+    }
+    if v.contains("Programs were held up") {
+        assert!(severity >= Some(Severity::Caution), "{v}");
+        let l = r.lateness.as_ref().unwrap();
+        assert!(v.contains(&ms(l.max_us)), "{v}");
+        assert!(f.iter().any(|f| f.title.starts_with("Programs were held up")), "{v}");
+    }
+    if v.contains("how late programs woke couldn't be measured") || v.contains("How late programs woke couldn't") {
+        assert!(r.lateness.is_none(), "{v}");
+    }
+    if v.contains("Nothing was measured") {
+        assert!(r.lateness.is_none(), "{v}");
+    }
+    assert_eq!(v.starts_with("Stopped after"), r.stopped, "{v}");
+}
+
+#[test]
+fn every_verdict_claim_is_backed_by_a_reading() {
+    let mut g = Lcg(0xC1A1);
+    for _ in 0..2000 {
+        let secs = g.below(16) as usize;
+        let seconds: Vec<Second> = (0..secs)
+            .map(|_| {
+                let mut s = quiet_second();
+                s.limit_percent = match g.below(4) {
+                    0 => None,
+                    1 => Some(f64::from(50 + g.below(51))),
+                    _ => Some(100.0),
+                };
+                s
+            })
+            .collect();
+        let lateness = (g.below(4) > 0).then(|| {
+            let peak = match g.below(3) {
+                0 => g.below(SMALL_BLOCK_US),
+                1 => SMALL_BLOCK_US + 1 + g.below(DEFAULT_BLOCK_US - SMALL_BLOCK_US),
+                _ => DEFAULT_BLOCK_US + 1 + g.below(30_000),
+            };
+            let at = g.below(15_000);
+            Lateness::from_samples(&wakes(15, |i| if i == at { peak } else { 50 }), 15_004, 15).unwrap()
+        });
+        let mut r = report(lateness, seconds);
+        r.stopped = g.below(5) == 0;
+        r.virtual_machine = (g.below(4) == 0).then(|| "Hyper-V".to_string());
+        r.power.max_state = Some(if g.below(3) == 0 { 60 + g.below(40) } else { 100 });
+        r.firmware_limits = Some(FirmwareLimits {
+            reports: g.below(3) as usize,
+            ..Default::default()
+        });
+        check_verdict(&r);
+    }
 }

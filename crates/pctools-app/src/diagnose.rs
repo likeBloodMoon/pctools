@@ -115,7 +115,7 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
     ui::page_header(
         ui,
         "Diagnose",
-        "Why this PC crashed, froze, started slowly, drained its battery or stutters, from what Windows itself records and measures. Read only.",
+        "Why this PC crashed, froze, started slowly, drained its battery or stutters, from what Windows records and what PC Tools measures. Read only.",
     );
     ui::tabs(
         ui,

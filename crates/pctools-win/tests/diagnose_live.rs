@@ -101,13 +101,15 @@ fn latency_check_measures() {
     assert!((3000..10_000).contains(&r.measured_ms), "{}", r.measured_ms);
     let l = r.lateness.as_ref().expect("the timer works on every supported Windows");
     println!(
-        "  {} wake-ups: median {} µs, p99 {} µs, max {} µs at {} ms; per second {:?}",
-        l.wakes, l.median_us, l.p99_us, l.max_us, l.max_at_ms, l.per_second_us
+        "  {} wake-ups: median {} µs, p99 {} µs, max {} µs in second {}; per second {:?}",
+        l.wakes, l.median_us, l.p99_us, l.max_us, l.max_second, l.per_second_us
     );
     // A 1 ms timer for 3 s; even a busy virtual machine wakes far more often than this.
     assert!(l.wakes >= 100 && l.wakes <= 3000, "{}", l.wakes);
     assert!(l.median_us <= l.p99_us && l.p99_us <= l.max_us);
-    assert_eq!(l.per_second_us.len() as u64, r.measured_ms.div_ceil(1000));
+    // One slot per second asked for, though the run ends a moment later.
+    assert_eq!(l.per_second_us.len(), 3);
+    assert!((1..=3).contains(&l.max_second), "{}", l.max_second);
     assert_eq!(progress.worst_us.load(std::sync::atomic::Ordering::Relaxed), l.max_us);
     // One reading a second, each from at least one processor.
     assert_eq!(r.seconds.len(), 3);

@@ -447,13 +447,13 @@ fn latency_measures_on_windows_only() {
         "median_us",
         "p99_us",
         "max_us",
-        "max_at_ms",
+        "max_second",
         "over_small_block",
         "over_default_block",
     ] {
         assert!(l[key].is_u64(), "{key}: {l}");
     }
-    assert!(l["per_second_us"].is_array());
+    assert_eq!(l["per_second_us"].as_array().map(Vec::len), Some(3));
     let seconds = json["seconds"].as_array().unwrap();
     assert_eq!(seconds.len(), 3);
     for key in ["drivers", "speed_percent", "mhz", "limit_percent", "page_reads", "processors"] {

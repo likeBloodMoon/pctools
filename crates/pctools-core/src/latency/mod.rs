@@ -34,6 +34,11 @@ pub const SMALL_BLOCK_US: u32 = 128 * 1_000_000 / 48_000;
 /// is full speed.
 const FULL_SPEED: f64 = 99.5;
 
+/// No published line exists for when a speed limit matters. Below 90% a
+/// tenth or more of the speed is taken away, which earns a caution;
+/// smaller limits are reported without judging them.
+const LIMIT_CAUTION: f64 = 90.0;
+
 /// How far back the firmware's speed limits are looked for.
 pub const FIRMWARE_DAYS: u32 = 7;
 
@@ -211,8 +216,8 @@ pub struct Lateness {
     pub median_us: u32,
     pub p99_us: u32,
     pub max_us: u32,
-    /// When the longest delay was, from the start.
-    pub max_at_ms: u32,
+    /// The second of the test the longest delay was in, from 1.
+    pub max_second: u32,
     /// Wake-ups later than a small and a default sound block.
     pub over_small_block: usize,
     pub over_default_block: usize,
@@ -228,27 +233,28 @@ fn percentile(sorted: &[u32], p: f64) -> u32 {
 
 impl Lateness {
     /// `None` without a single wake-up. Samples may come in any order.
-    pub fn from_samples(samples: &[Sample], measured_ms: u64) -> Option<Self> {
+    /// A run always ends a moment after the time it was asked for, and
+    /// its last wake-up can land just past it; that belongs to the last
+    /// second asked for, not to an extra one.
+    pub fn from_samples(samples: &[Sample], measured_ms: u64, planned_secs: u32) -> Option<Self> {
         let worst = samples.iter().max_by_key(|s| (s.late_us, std::cmp::Reverse(s.at_ms)))?;
         let mut sorted: Vec<u32> = samples.iter().map(|s| s.late_us).collect();
         sorted.sort_unstable();
-        // One slot per second measured, so a stray timestamp can't make
-        // the list longer than the test.
-        let secs = usize::try_from(measured_ms.div_ceil(1000))
+        let secs = usize::try_from(measured_ms.div_ceil(1000).min(u64::from(planned_secs)))
             .unwrap_or(usize::MAX)
             .clamp(1, 24 * 3600);
+        let slot = |at_ms: u32| ((at_ms / 1000) as usize).min(secs - 1);
         let mut per_second_us = vec![0u32; secs];
         for s in samples {
-            let i = (s.at_ms / 1000) as usize;
-            let slot = &mut per_second_us[i.min(secs - 1)];
-            *slot = (*slot).max(s.late_us);
+            let i = slot(s.at_ms);
+            per_second_us[i] = per_second_us[i].max(s.late_us);
         }
         Some(Lateness {
             wakes: samples.len(),
             median_us: percentile(&sorted, 0.5),
             p99_us: percentile(&sorted, 0.99),
             max_us: worst.late_us,
-            max_at_ms: worst.at_ms,
+            max_second: slot(worst.at_ms) as u32 + 1,
             over_small_block: sorted.iter().filter(|&&l| l > SMALL_BLOCK_US).count(),
             over_default_block: sorted.iter().filter(|&&l| l > DEFAULT_BLOCK_US).count(),
             per_second_us,
@@ -417,6 +423,21 @@ pub fn virtual_machine(manufacturer: &str, model: &str) -> Option<&'static str> 
     }
 }
 
+/// The note when the timer couldn't be used.
+pub fn timer_failed(reason: &str) -> String {
+    format!("How late programs wake couldn't be measured: {reason}.")
+}
+
+/// The note when the counters couldn't be read.
+pub fn counters_failed(reason: &str) -> String {
+    format!("Time in drivers and processor speed couldn't be read: {reason}.")
+}
+
+/// Why nothing at all was measured: both reasons, once each.
+pub fn nothing_measured(timer: &str, counters: &str) -> String {
+    format!("{} {}", timer_failed(timer), counters_failed(counters))
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct LatencyReport {
     /// How long it was meant to measure, and how long it did.
@@ -458,12 +479,25 @@ impl LatencyReport {
         Some((avg(|s| s.speed_percent)?, avg(|s| s.mhz)))
     }
 
-    /// The lowest speed limit seen, and in how many seconds the processor
-    /// was below full speed.
-    pub fn lowest_limit(&self) -> Option<(f64, usize)> {
+    /// The lowest speed limit seen, in how many seconds the processor was
+    /// below full speed, and how many seconds had a reading at all.
+    pub fn lowest_limit(&self) -> Option<(f64, usize, usize)> {
         let limits: Vec<f64> = self.seconds.iter().filter_map(|s| s.limit_percent).collect();
         let lowest = limits.iter().copied().reduce(f64::min)?;
-        Some((lowest, limits.iter().filter(|l| **l < FULL_SPEED).count()))
+        Some((lowest, limits.iter().filter(|l| **l < FULL_SPEED).count(), limits.len()))
+    }
+
+    /// Whether the speed limit can be judged: it was read, on a real
+    /// processor.
+    fn speed_judged(&self) -> bool {
+        self.virtual_machine.is_none() && self.lowest_limit().is_some()
+    }
+
+    /// Held below full speed during this measurement, by a limit Windows
+    /// reported. Past events and plan settings are possible causes, not
+    /// measurements, so they don't count.
+    fn slowed(&self) -> bool {
+        self.speed_judged() && self.lowest_limit().is_some_and(|(_, n, _)| n > 0)
     }
 
     /// Average and highest reads from the disk to bring memory back.
@@ -496,7 +530,7 @@ impl LatencyReport {
                     "Wake-ups",
                     format!("{}, half under {} late, 99% under {}", l.wakes, ms(l.median_us), ms(l.p99_us)),
                 ));
-                rows.push(("Longest delay", format!("{}, in second {}", ms(l.max_us), l.max_at_ms / 1000 + 1)));
+                rows.push(("Longest delay", format!("{}, in second {}", ms(l.max_us), l.max_second)));
             }
             None => rows.push(("Wake-ups", not())),
         }
@@ -516,11 +550,11 @@ impl LatencyReport {
             ));
             rows.push((
                 "Speed limit",
-                self.lowest_limit().map_or_else(not, |(lowest, n)| {
+                self.lowest_limit().map_or_else(not, |(lowest, n, read)| {
                     if n == 0 {
                         "none".to_string()
                     } else {
-                        format!("down to {lowest:.0}%, in {n} of {} seconds", self.seconds.len())
+                        format!("down to {lowest:.0}%, in {n} of {read} seconds")
                     }
                 }),
             ));
@@ -528,7 +562,7 @@ impl LatencyReport {
         let p = &self.power;
         let mut plan = p.plan.as_ref().map_or_else(|| "unknown".to_string(), |p| p.label().to_string());
         if let (Some(min), Some(max)) = (p.min_state, p.max_state) {
-            plan.push_str(&format!(", processor {min}% to {max}%"));
+            plan.push_str(&format!(", processor {min}% to {max}% (main setting)"));
         }
         rows.push(("Power plan", plan));
         let source = match p.on_battery {
@@ -587,11 +621,8 @@ impl LatencyReport {
         rows
     }
 
-    fn slowed(&self, f: &[Finding]) -> bool {
-        f.iter().any(|f| f.severity >= Severity::Caution && SLOWED.contains(&f.help))
-    }
-
-    /// The answer in one sentence.
+    /// The answer in one sentence. Each thing it says was measured in
+    /// this run; possible causes from before it are findings.
     pub fn verdict(&self) -> String {
         let secs = self.measured_ms as f64 / 1000.0;
         let prefix = if self.stopped {
@@ -602,13 +633,12 @@ impl LatencyReport {
         if self.lateness.is_none() && self.seconds.is_empty() {
             return format!("{prefix}Nothing was measured.");
         }
-        let findings = self.findings();
-        let slowed = self.slowed(&findings);
-        let held = self.lateness.as_ref().filter(|l| l.severity() >= Severity::Caution);
-        let text = match (held, slowed) {
-            (Some(l), slowed) => {
+        let slowed = self.slowed();
+        let measured = self.lateness.is_some();
+        let text = match self.lateness.as_ref().filter(|l| l.severity() >= Severity::Caution) {
+            Some(l) => {
                 let how = if l.severity() == Severity::Bad {
-                    "long enough to make sound crackle"
+                    "long enough that sound can crackle"
                 } else {
                     "enough for crackles in music software set to low latency"
                 };
@@ -619,17 +649,21 @@ impl LatencyReport {
                 };
                 format!("Programs were held up for as long as {}, {how}{also}.", ms(l.max_us))
             }
-            (None, true) => "Nothing held programs up, but the processor was held below full speed.".to_string(),
-            // Not slowed only counts where the speed limit was read; in a
-            // virtual machine it isn't a real processor's anyway.
-            (None, false) => match (
-                self.lateness.is_some(),
-                self.lowest_limit().is_some() || self.virtual_machine.is_some(),
-            ) {
-                (true, true) => "Nothing held programs up or slowed the processor down while measuring.".to_string(),
-                (true, false) => "Nothing held programs up; whether the processor was slowed down couldn't be read.".to_string(),
-                (false, true) => "The processor wasn't slowed down; how late programs woke couldn't be measured.".to_string(),
-                (false, false) => "Nothing was measured.".to_string(),
+            None if self.virtual_machine.is_some() => format!(
+                "{}; in a virtual machine the processor's speed can't be judged.",
+                if measured {
+                    "Nothing held programs up while measuring"
+                } else {
+                    "How late programs woke couldn't be measured"
+                }
+            ),
+            None => match (measured, slowed, self.speed_judged()) {
+                (true, true, _) => "Nothing held programs up, but the processor was held below full speed.".into(),
+                (true, false, true) => "Nothing held programs up or slowed the processor down while measuring.".into(),
+                (true, false, false) => "Nothing held programs up; whether the processor was slowed down couldn't be read.".into(),
+                (false, true, _) => "The processor was held below full speed; how late programs woke couldn't be measured.".into(),
+                (false, false, true) => "The processor wasn't slowed down; how late programs woke couldn't be measured.".into(),
+                (false, false, false) => "Nothing was measured.".into(),
             },
         };
         format!("{prefix}{text}")
@@ -646,10 +680,9 @@ impl LatencyReport {
             });
         }
         if let Some(l) = &self.lateness {
-            let worst_second = (l.max_at_ms / 1000) as usize;
             let drivers = self
                 .seconds
-                .get(worst_second)
+                .get(l.max_second as usize - 1)
                 .and_then(|s| s.drivers)
                 .map(|d| {
                     format!(
@@ -659,26 +692,26 @@ impl LatencyReport {
                     )
                 })
                 .unwrap_or_default();
-            let at = format!("in second {}", l.max_at_ms / 1000 + 1);
+            let at = format!("in second {}", l.max_second);
             let (title, detail) = match l.severity() {
                 Severity::Bad => (
                     format!("Programs were held up for as long as {}", ms(l.max_us)),
                     format!(
-                        "A program asking to wake every millisecond woke more than 10 ms late {}, the worst {at}. Windows plays sound in 10 ms blocks, so a delay this long usually makes it crackle and makes games stutter. Drivers (Wi-Fi, Bluetooth, network, graphics, audio, USB) are the usual cause.{drivers}",
+                        "A program asking to be woken 1 ms later, again and again, woke more than 10 ms late {}, the worst {at}. Windows plays sound in 10 ms blocks, so a delay this long can make it crackle and games stutter. Drivers (Wi-Fi, Bluetooth, network, graphics, audio, USB) are the usual cause.{drivers}",
                         crate::format::times(l.over_default_block as u64)
                     ),
                 ),
                 Severity::Caution => (
                     format!("Programs were held up for as long as {}", ms(l.max_us)),
                     format!(
-                        "A program asking to wake every millisecond woke more than 2.7 ms late {}, the worst {at}. That is fine for most sound, which Windows plays in 10 ms blocks, but music software and games set to low latency can crackle.{drivers}",
+                        "A program asking to be woken 1 ms later, again and again, woke more than 2.7 ms late {}, the worst {at}. That is fine for most sound, which Windows plays in 10 ms blocks, but music software and games set to low latency can crackle.{drivers}",
                         crate::format::times(l.over_small_block as u64)
                     ),
                 ),
                 _ => (
                     format!("Programs woke on time: at most {} late", ms(l.max_us)),
                     format!(
-                        "A program asking to wake every millisecond did so {} times; half were under {} late. Nothing held programs up long enough to make sound crackle.",
+                        "A program asking to be woken 1 ms later, again and again, woke {} times; half the time under {} late. Nothing held programs up long enough to make sound crackle.",
                         l.wakes,
                         ms(l.median_us)
                     ),
@@ -701,20 +734,20 @@ impl LatencyReport {
             });
         }
         if self.virtual_machine.is_none()
-            && let Some((lowest, seconds)) = self.lowest_limit().filter(|(_, n)| *n > 0)
+            && let Some((lowest, seconds, read)) = self.lowest_limit().filter(|(_, n, _)| *n > 0)
         {
             let plan = match self.power.max_state.filter(|&m| m < 100) {
-                Some(m) => format!(" The power plan allows only {m}%, which explains some of it."),
+                Some(m) => format!(" The power plan allows only {m}%, which may explain it."),
                 None => " The power plan allows full speed, so something else set the limit: usually heat or a laptop's power budget, sometimes energy saver or the power mode setting.".into(),
             };
             f.push(Finding {
-                severity: Severity::Caution,
+                severity: if lowest < LIMIT_CAUTION {
+                    Severity::Caution
+                } else {
+                    Severity::Info
+                },
                 title: format!("The processor was held to {lowest:.0}% of its rated speed"),
-                detail: format!(
-                    "In {} of {} seconds, Windows reported a limit on how fast the processor may run.{plan}",
-                    seconds,
-                    self.seconds.len()
-                ),
+                detail: format!("In {seconds} of {read} seconds, Windows reported a limit on how fast the processor may run.{plan}"),
                 help: "latency/speed-limit",
             });
         }
@@ -722,7 +755,7 @@ impl LatencyReport {
             f.push(Finding {
                 severity: Severity::Caution,
                 title: format!("The power plan lets the processor reach only {m}% of its speed"),
-                detail: "\"Maximum processor state\" in the plan's advanced settings is below 100%. It saves power and heat, and slows everything down. Set it to 100% while playing or recording.".into(),
+                detail: "\"Maximum processor state\" in the plan's advanced settings is below 100%. It saves power and heat, and can slow everything down. Set it to 100% while playing or recording.".into(),
                 help: "latency/power",
             });
         }
@@ -758,13 +791,20 @@ impl LatencyReport {
             };
             let longest = fl
                 .longest_secs
+                .filter(|&s| s > 0)
                 .map(|s| format!(", the longest stretch {}", stretch(s)))
                 .unwrap_or_default();
+            // Only what this run measured can say it didn't happen now.
+            let now = if self.speed_judged() && !self.slowed() {
+                " While measuring, the processor had no limit."
+            } else {
+                ""
+            };
             f.push(Finding {
-                severity: Severity::Caution,
+                severity: Severity::Info,
                 title: format!("The firmware held the processor below full speed in the last {FIRMWARE_DAYS} days"),
                 detail: format!(
-                    "Windows logged it {}{processors}{longest}, the last on {}. The PC's firmware (BIOS or UEFI) does this for heat, a power limit set in it, or a weak power supply.",
+                    "Windows logged it {}{processors}{longest}, the last on {}. The PC's firmware (BIOS or UEFI) usually does this for heat, a power limit set in it, a weak power supply, or after a change of power settings.{now}",
                     crate::format::times(fl.reports as u64),
                     fl.last
                         .map(|t| t.format("%-d %b %H:%M").to_string())
@@ -802,9 +842,6 @@ fn stretch(secs: u64) -> String {
         s => crate::format::count((s + 1800) / 3600, "hour"),
     }
 }
-
-/// Help topics of findings that mean "slowed down" rather than "held up".
-const SLOWED: [&str; 3] = ["latency/speed-limit", "latency/power", "latency/firmware-limit"];
 
 #[cfg(test)]
 mod tests;

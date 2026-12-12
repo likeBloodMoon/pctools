@@ -22,6 +22,9 @@ use crate::ui::{self, Level};
 pub struct LatencyView {
     job: Job<Result<LatencyReport, String>>,
     progress: Arc<LatencyProgress>,
+    /// Pictures of the page show the state without admin rights too.
+    #[cfg(test)]
+    not_admin: bool,
 }
 
 impl LatencyView {
@@ -84,10 +87,13 @@ fn not_started(v: &mut LatencyView, ui: &mut Ui, is_admin: bool) {
         ui.add_space(4.0);
         ui::caption(
             ui,
-            "It notes how late a program asking to wake every millisecond really wakes, how much of each processor's time drivers take, and how fast the processor runs against its rated speed. It uses one processor lightly while it runs.",
+            "It notes how late a program that asks to be woken 1 ms later, again and again, really wakes, how much of each processor's time drivers take, and how fast the processor runs against its rated speed. It uses one processor lightly while it runs.",
         );
     });
-    if !is_admin && !demo::enabled() {
+    let not_admin = !is_admin && !demo::enabled();
+    #[cfg(test)]
+    let not_admin = not_admin || v.not_admin;
+    if not_admin {
         ui.add_space(6.0);
         ui::caption(
             ui,
@@ -186,7 +192,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
         });
     });
     ui.add_space(12.0);
-    tiles(ui, r);
+    tiles(ui, r, &findings);
     ui.add_space(12.0);
 
     if !findings.is_empty() {
@@ -251,7 +257,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
             );
             ui::caption(
                 ui,
-                "How late a program asking to wake every millisecond woke, at worst, in each second. Above the line, music software set to low latency can crackle; above 10 ms, any sound can.",
+                "How late a program asking to be woken 1 ms later woke, at worst, in each second. Above the line, music software set to low latency can crackle; above 10 ms, any sound can.",
             );
         });
     }
@@ -272,7 +278,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
                 points: points(|s| s.speed_percent),
                 fill: true,
             }];
-            if r.lowest_limit().is_some_and(|(_, n)| n > 0) {
+            if r.lowest_limit().is_some_and(|(_, n, _)| n > 0) {
                 series.push(charts::Series {
                     name: "Limit",
                     color: Level::Caution.color(),
@@ -311,7 +317,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
     again
 }
 
-fn tiles(ui: &mut Ui, r: &LatencyReport) {
+fn tiles(ui: &mut Ui, r: &LatencyReport, findings: &[pctools_core::sleep::Finding]) {
     let dash = || "–".to_string();
     ui.columns(4, |cols| {
         let (value, detail, lvl) = match &r.lateness {
@@ -336,12 +342,17 @@ fn tiles(ui: &mut Ui, r: &LatencyReport) {
         };
         ui::stat_tile(&mut cols[2], icon::GAUGE, "Speed", &value, &detail, Level::Neutral);
         let (value, detail, lvl) = match r.lowest_limit().filter(|_| real) {
-            Some((_, 0)) => ("None".to_string(), "full speed".to_string(), Level::Good),
-            Some((lowest, n)) => (
+            Some((_, 0, _)) => ("None".to_string(), "full speed".to_string(), Level::Good),
+            Some((lowest, n, read)) => (
                 format!("{lowest:.0}%"),
-                format!("{n} of {} seconds", r.seconds.len()),
-                Level::Caution,
+                format!("{n} of {read} seconds"),
+                // The same judgement as the finding's.
+                findings
+                    .iter()
+                    .find(|f| f.help == "latency/speed-limit")
+                    .map_or(Level::Info, |f| level(f.severity)),
             ),
+            None if !real => (dash(), "Not real in a VM".into(), Level::Neutral),
             None => (dash(), "Not measured".into(), Level::Neutral),
         };
         ui::stat_tile(&mut cols[3], icon::THERMOMETER, "Limit", &value, &detail, lvl);
@@ -353,6 +364,8 @@ fn tiles(ui: &mut Ui, r: &LatencyReport) {
 #[derive(Clone, Copy)]
 pub enum Shot {
     Idle,
+    NotAdmin,
+    VirtualMachine,
     Measuring,
     Stopped,
     Clean,
@@ -366,6 +379,32 @@ impl LatencyView {
         let mut r = demo::diagnose::latency();
         let job = match shot {
             Shot::Idle => Job::Idle,
+            Shot::NotAdmin => {
+                return LatencyView {
+                    not_admin: true,
+                    ..Default::default()
+                };
+            }
+            Shot::VirtualMachine => {
+                // As a Hyper-V CI runner reads: no speed counters, a fixed plan.
+                for s in &mut r.seconds {
+                    s.speed_percent = None;
+                    s.mhz = None;
+                    s.limit_percent = None;
+                }
+                let samples: Vec<_> = (0..=15_000)
+                    .map(|i| latency::Sample {
+                        at_ms: i,
+                        late_us: 380 + (i * 37) % 600,
+                    })
+                    .collect();
+                r.lateness = latency::Lateness::from_samples(&samples, 15_004, 15);
+                r.virtual_machine = Some("Hyper-V".into());
+                r.power.plan = Some(latency::Plan::HighPerformance);
+                r.power.min_state = Some(100);
+                r.firmware_limits = Some(Default::default());
+                Job::Done(Ok(r))
+            }
             Shot::Measuring => {
                 let v = LatencyView::default();
                 v.progress.elapsed_ms.store(7000, Ordering::Relaxed);
@@ -392,24 +431,33 @@ impl LatencyView {
                 r.measured_ms = 6400;
                 r.seconds.truncate(6);
                 let samples: Vec<_> = (0..6400)
-                    .map(|i| latency::Sample { at_ms: i, late_us: 140 + (i * 37) % 420 })
+                    .map(|i| latency::Sample {
+                        at_ms: i,
+                        late_us: 140 + (i * 37) % 420,
+                    })
                     .collect();
-                r.lateness = latency::Lateness::from_samples(&samples, 6400);
+                r.lateness = latency::Lateness::from_samples(&samples, 6400, 15);
                 r.firmware_limits = Some(Default::default());
                 Job::Done(Ok(r))
             }
             Shot::Clean => {
                 let first = r.seconds[0];
                 r.seconds = vec![first; 15];
-                let samples: Vec<_> = (0..15_000)
-                    .map(|i| latency::Sample { at_ms: i, late_us: 140 + (i * 37) % 420 })
+                let samples: Vec<_> = (0..=15_000)
+                    .map(|i| latency::Sample {
+                        at_ms: i,
+                        late_us: 140 + (i * 37) % 420,
+                    })
                     .collect();
-                r.lateness = latency::Lateness::from_samples(&samples, 15_000);
+                r.lateness = latency::Lateness::from_samples(&samples, 15_004, 15);
                 r.firmware_limits = Some(Default::default());
                 Job::Done(Ok(r))
             }
             Shot::Findings => Job::Done(Ok(r)),
-            Shot::Error => Job::Done(Err("nothing could be measured: Windows' high-resolution timer isn't available; Windows' performance counters couldn't be opened (error 0xc0000bb8)".into())),
+            Shot::Error => Job::Done(Err(latency::nothing_measured(
+                "Windows' high-resolution timer isn't available; it needs Windows 10 version 1803 or later",
+                "Windows' performance counters couldn't be opened (error 0xc0000bb8)",
+            ))),
         };
         LatencyView { job, ..Default::default() }
     }

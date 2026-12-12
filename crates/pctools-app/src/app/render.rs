@@ -201,7 +201,7 @@ fn render() {
     // Tabs and opened rows that the pages above don't show.
     type Setup = fn(&mut PcToolsApp);
     use crate::latency_view::Shot;
-    let tabs: [(&str, Setup); 10] = [
+    let tabs: [(&str, Setup); 12] = [
         ("autostart", |a| {
             a.page = Page::Diagnose;
             a.diagnose.show_autostart();
@@ -241,6 +241,14 @@ fn render() {
         ("latency-error", |a| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::Error);
+        }),
+        ("latency-not-admin", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_latency_shot(Shot::NotAdmin);
+        }),
+        ("latency-vm", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_latency_shot(Shot::VirtualMachine);
         }),
     ];
     for (name, setup) in tabs {
