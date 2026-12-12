@@ -14,6 +14,7 @@ mod drivers_view;
 mod drives;
 mod history;
 mod job;
+mod latency_view;
 mod maintenance;
 mod motion;
 mod network;

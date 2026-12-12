@@ -421,3 +421,51 @@ fn apps_by_listed_id_only() {
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("has not removed any apps"));
 }
+
+#[test]
+fn latency_measures_on_windows_only() {
+    // Too short or too long is refused before anything runs.
+    for n in ["1", "121"] {
+        let out = cli().args(["latency", "--seconds", n]).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{n}");
+    }
+    let out = cli().args(["latency", "--seconds", "3", "--json"]).output().unwrap();
+    if cfg!(not(windows)) {
+        assert_eq!(out.status.code(), Some(2));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("only on Windows"));
+        return;
+    }
+    assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    println!("{}", serde_json::to_string_pretty(&json).unwrap());
+    assert_eq!(json["planned_secs"], 3);
+    assert_eq!(json["stopped"], false);
+    assert!(json["measured_ms"].as_u64().unwrap() >= 3000);
+    let l = &json["lateness"];
+    for key in [
+        "wakes",
+        "median_us",
+        "p99_us",
+        "max_us",
+        "max_at_ms",
+        "over_small_block",
+        "over_default_block",
+    ] {
+        assert!(l[key].is_u64(), "{key}: {l}");
+    }
+    assert!(l["per_second_us"].is_array());
+    let seconds = json["seconds"].as_array().unwrap();
+    assert_eq!(seconds.len(), 3);
+    for key in ["drivers", "speed_percent", "mhz", "limit_percent", "page_reads", "processors"] {
+        assert!(seconds[0].get(key).is_some(), "{key}: {}", seconds[0]);
+    }
+    for key in ["plan", "max_state", "min_state", "on_battery", "energy_saver"] {
+        assert!(json["power"].get(key).is_some(), "{key}");
+    }
+    assert!(json["processors"].as_u64().unwrap() >= 1);
+    assert!(json["notes"].is_array());
+    // And as text, led by the verdict.
+    let out = cli().args(["latency", "--seconds", "3"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Wake-ups") && text.contains("Power plan"), "{text}");
+}

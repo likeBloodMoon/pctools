@@ -1,4 +1,4 @@
-//! Crash and boot history on a real machine. Read only.
+//! Crash, boot, sleep and latency readings on a real machine. Read only.
 
 #![cfg(windows)]
 
@@ -71,4 +71,83 @@ fn sleep_report_reads_what_windows_keeps() {
         assert!(r.blockers.is_some(), "powercfg /requests should be readable as admin");
     }
     assert!(!r.notes.iter().any(|n| n.contains("couldn't be read")), "{:?}", r.notes);
+}
+
+#[test]
+fn latency_check_measures() {
+    use pctools_core::latency::LatencyProgress;
+    let progress = LatencyProgress::default();
+    let t = Instant::now();
+    let r = pctools_win::measure_latency(3, &progress).expect("something is measured");
+    println!(
+        "latency in {:.1} s: measured {} ms, {} seconds of counters, {:?} processors, vm {:?}, power {:?}, firmware {:?}, notes {:?}",
+        t.elapsed().as_secs_f32(),
+        r.measured_ms,
+        r.seconds.len(),
+        r.processors,
+        r.virtual_machine,
+        r.power,
+        r.firmware_limits,
+        r.notes
+    );
+    println!("  {}", r.verdict());
+    for s in &r.seconds {
+        println!("  {s:?}");
+    }
+    for f in r.findings() {
+        println!("  {:?} {}: {}", f.severity, f.title, f.detail);
+    }
+    assert!(!r.stopped);
+    assert!((3000..10_000).contains(&r.measured_ms), "{}", r.measured_ms);
+    let l = r.lateness.as_ref().expect("the timer works on every supported Windows");
+    println!(
+        "  {} wake-ups: median {} µs, p99 {} µs, max {} µs at {} ms; per second {:?}",
+        l.wakes, l.median_us, l.p99_us, l.max_us, l.max_at_ms, l.per_second_us
+    );
+    // A 1 ms timer for 3 s; even a busy virtual machine wakes far more often than this.
+    assert!(l.wakes >= 100 && l.wakes <= 3000, "{}", l.wakes);
+    assert!(l.median_us <= l.p99_us && l.p99_us <= l.max_us);
+    assert_eq!(l.per_second_us.len() as u64, r.measured_ms.div_ceil(1000));
+    assert_eq!(progress.worst_us.load(std::sync::atomic::Ordering::Relaxed), l.max_us);
+    // One reading a second, each from at least one processor.
+    assert_eq!(r.seconds.len(), 3);
+    let all = r.processors.expect("Windows counts its processors");
+    assert!(r.seconds.iter().all(|s| s.processors >= 1 && s.processors <= all));
+    for s in &r.seconds {
+        if let Some(d) = s.drivers {
+            assert!((0.0..=100.0).contains(&d.dpc) && (0.0..=100.0).contains(&d.interrupt), "{d:?}");
+        }
+        if let Some(l) = s.limit_percent {
+            assert!((0.0..=100.0).contains(&l), "{l}");
+        }
+        if let Some(p) = s.speed_percent {
+            assert!((0.0..1000.0).contains(&p), "{p}");
+        }
+        if let Some(m) = s.mhz {
+            assert!((0.0..20_000.0).contains(&m), "{m}");
+        }
+    }
+    assert_eq!(progress.seconds().len(), 3);
+    assert!(r.power.plan.is_some(), "every Windows has an active power plan");
+    assert!(r.memory.as_ref().is_some_and(|m| m.total > 1 << 30));
+    assert!(r.firmware_limits.is_some(), "{:?}", r.notes);
+}
+
+#[test]
+fn latency_check_stops_quickly() {
+    use pctools_core::latency::LatencyProgress;
+    let progress = LatencyProgress::default();
+    let t = Instant::now();
+    let r = std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        pctools_win::measure_latency(15, &progress).expect("something is measured")
+    });
+    println!("stopped after {} ms: {}", t.elapsed().as_millis(), r.verdict());
+    assert!(r.stopped);
+    assert!(t.elapsed().as_secs() < 10, "{:?}", t.elapsed());
+    assert!(r.measured_ms < 4000, "{}", r.measured_ms);
+    assert!(r.seconds.len() <= 2);
 }

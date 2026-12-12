@@ -22,6 +22,7 @@ enum Tab {
     Crashes,
     Boot,
     Sleep,
+    Latency,
     Autostart,
 }
 
@@ -33,12 +34,23 @@ pub struct DiagnosePage {
     sleep: Job<pctools_core::sleep::SleepReport>,
     problem: Option<Problem>,
     autostart: crate::autostart_view::AutostartView,
+    latency: crate::latency_view::LatencyView,
     update_failures: Job<Result<Vec<UpdateFailure>, String>>,
 }
 
 impl DiagnosePage {
     pub fn busy(&self) -> bool {
+        self.reading() || self.latency.busy()
+    }
+
+    /// Reading what Windows recorded, which "Read again" repeats.
+    fn reading(&self) -> bool {
         self.crashes.is_running() || self.boot.is_running() || self.sleep.is_running() || self.update_failures.is_running()
+    }
+
+    /// Opens the stutter check, for Ctrl+K.
+    pub fn show_latency(&mut self) {
+        self.tab = Tab::Latency;
     }
 }
 
@@ -48,6 +60,13 @@ impl DiagnosePage {
     #[cfg(test)]
     pub fn show_autostart(&mut self) {
         self.tab = Tab::Autostart;
+    }
+
+    /// For pictures of the stutter and crackle check in each state.
+    #[cfg(test)]
+    pub fn show_latency_shot(&mut self, shot: crate::latency_view::Shot) {
+        self.tab = Tab::Latency;
+        self.latency = crate::latency_view::LatencyView::shot(shot);
     }
 }
 
@@ -96,7 +115,7 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
     ui::page_header(
         ui,
         "Diagnose",
-        "Why this PC crashed, froze, started slowly or drained its battery, from what Windows itself recorded. Read only.",
+        "Why this PC crashed, froze, started slowly, drained its battery or stutters, from what Windows itself records and measures. Read only.",
     );
     ui::tabs(
         ui,
@@ -106,10 +125,11 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
             (Tab::Crashes, "Crashes"),
             (Tab::Boot, "Start-up"),
             (Tab::Sleep, "Sleep and battery"),
+            (Tab::Latency, "Stutter"),
             (Tab::Autostart, "What starts by itself"),
         ],
     );
-    if !is_admin && !demo::enabled() && d.tab != Tab::Autostart {
+    if !is_admin && !demo::enabled() && !matches!(d.tab, Tab::Autostart | Tab::Latency) {
         ui::info_bar(
             ui,
             Level::Info,
@@ -130,14 +150,17 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
             None => ui::loading_card(ui, "Reading Windows' boot measurements…"),
         },
         Tab::Autostart => crate::autostart_view::view(&mut d.autostart, ui, is_admin),
+        Tab::Latency => crate::latency_view::view(&mut d.latency, ui, is_admin),
         Tab::Sleep => match d.sleep.done() {
             Some(r) => crate::sleeptab::tab(ui, r),
             None => ui::loading_card(ui, "Reading the battery report and wake history…"),
         },
     }
     ui.add_space(12.0);
-    // The audit has its own "Check again".
-    if d.tab != Tab::Autostart && ui::button_enabled(ui, !d.busy(), icon::ARROWS_CLOCKWISE, "Read again").clicked() {
+    // The audit and the measurement have buttons of their own.
+    if !matches!(d.tab, Tab::Autostart | Tab::Latency)
+        && ui::button_enabled(ui, !d.reading(), icon::ARROWS_CLOCKWISE, "Read again").clicked()
+    {
         d.crashes = Job::Idle;
         d.boot = Job::Idle;
         d.sleep = Job::Idle;

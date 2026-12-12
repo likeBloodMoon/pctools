@@ -82,6 +82,10 @@ jobs:
           .\target\ci\pctools-cli.exe sleep
           if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
           "sleep took $($sw.ElapsedMilliseconds) ms"
+          $sw.Restart()
+          .\target\ci\pctools-cli.exe latency --seconds 5
+          if ($LASTEXITCODE -gt 1) { exit $LASTEXITCODE }
+          "latency took $($sw.ElapsedMilliseconds) ms"
           foreach ($p in "slow-start", "crashes", "battery", "updates") {
             $sw.Restart()
             .\target\ci\pctools-cli.exe check $p

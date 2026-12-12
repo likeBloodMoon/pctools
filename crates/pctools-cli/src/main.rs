@@ -140,6 +140,14 @@ enum Command {
         #[arg(long, default_value_t = 14, value_parser = clap::value_parser!(u32).range(1..=60))]
         days: u32,
     },
+    /// Measures whether something holds the processor up (drivers, late
+    /// wake-ups) or slows it down (a speed limit, the power plan): the
+    /// usual causes of crackling sound and stutter. Read-only.
+    Latency {
+        /// How long to measure.
+        #[arg(long, default_value_t = pctools_core::latency::DEFAULT_SECS, value_parser = clap::value_parser!(u32).range(3..=120))]
+        seconds: u32,
+    },
     /// Record how this PC is set up, and show what changed since the last
     /// time: services, drivers, tasks, autostarts, programs and more.
     Snapshot {
@@ -560,6 +568,19 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             let r = pctools_win::sleep::report(*days);
             emit(cli, &r, text::sleep)?;
             Ok(exit::SUCCESS)
+        }
+        Command::Latency { seconds } => {
+            if !cli.quiet && !cli.json {
+                eprintln!("Measuring for {seconds} seconds. Play the sound or game that stutters meanwhile…");
+            }
+            let r = pctools_win::measure_latency(*seconds, &Default::default()).map_err(anyhow::Error::msg)?;
+            logger.info(format!("Latency check: {}", r.verdict()));
+            emit(cli, &r, text::latency)?;
+            let worst = r.findings().iter().map(|f| f.severity).max();
+            Ok(match worst {
+                Some(pctools_core::sleep::Severity::Bad | pctools_core::sleep::Severity::Caution) => exit::WARNING,
+                _ => exit::SUCCESS,
+            })
         }
         Command::Snapshot { what } => snapshot_command(cli, logger, what.as_ref().unwrap_or(&SnapshotCommand::Take)),
         Command::History { what } => history_command(cli, logger, what.as_ref().unwrap_or(&HistoryCommand::List { all: false })),

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0 (in progress)
+
+- **Stutter**, a new tab on Diagnose, for sound that crackles and games or video that stutter. It measures for 15 seconds, with live progress and Stop, while you play what stutters: how late a high-priority program thread wakes from a 1 ms timer, how much of each processor's time drivers take (DPCs and interrupts, every processor group), each processor's speed against its rated speed and any limit on it, the power plan's maximum processor state, battery and energy saver, the firmware's speed limits from the last 7 days, and memory. It then says in one sentence whether something held programs up or slowed the processor down, judging delays against Windows' 10 ms sound blocks and the 2.7 ms smallest block of its HD Audio driver, with a finding and a help page for each cause. It needs no administrator rights, only reads, and never names a driver it didn't measure. CLI: `latency`.
+
 ## 0.9.0 (in progress)
 
 - **Step by step**: every Windows Update install, app update, app removal, repair and cleanup has a small arrow under it that opens its steps as a timeline: what ran, for how long, how far along it is, what it found and what the tool printed. It opens by itself when a step fails, and "Copy all" puts the whole run on the clipboard.

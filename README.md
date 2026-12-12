@@ -60,7 +60,7 @@ The two hashes should match. If they don't, delete the file.
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More below.](#network) |
 | **Tweaks** | 44 Windows settings as switches, startup apps, and optional services. [More below.](#tweaks) |
-| **Diagnose** | Blue screens, freezes, hardware errors and app crashes over 30 days with the driver they point at, how long each start took, and an autostart audit of everything that starts by itself with its signature. [More below.](#diagnose) |
+| **Diagnose** | Blue screens, freezes, hardware errors and app crashes over 30 days with the driver they point at, how long each start took, a 15-second check for what makes sound crackle and games stutter, and an autostart audit of everything that starts by itself with its signature. [More below.](#diagnose) |
 | **Repair** | DISM, SFC and CHKDSK in the right order, behind a restore point. [More below.](#repair) |
 | **Software** | Windows Update, app updates with winget, built-in apps to remove, and drivers with their age and signer, backed up and restored through Windows' own pnputil. [More below.](#software) |
 | **History** | Every change PC Tools made, with Undo; "Did it help?", which measures a cleanup in free space and a startup change in start time, before and after; and what changed on the PC from any cause. [More below.](#history) |
@@ -162,6 +162,17 @@ Windows records far more about its own problems than it shows. The Diagnose page
 Small crash dumps (Windows writes one per blue screen) are read directly. PC Tools finds the module the processor stopped in, the modules a stop code's parameters point into, and the drivers on the crashing thread's stack, then sets aside the ones that are part of Windows by checking each file's publisher. What's left goes into **What it points at**, with a confidence: the same driver in most dumps is likely, signs of hardware or repeated freezes are possible, and a single sighting is only a lead. A crash shows where things went wrong, which is usually but not always where they were made wrong, and the page says so.
 
 **Start-up** charts each start, split into the time to the desktop (drivers, the disk, the firmware) and the time until it's usable (apps that start with Windows), from Windows' own boot measurements. It lists the apps, drivers and services Windows found slowing starts down, and how much each one added.
+
+**Stutter** answers "my sound crackles, or games and video stutter: is something holding this PC up, or slowing it down?" It measures for 15 seconds while you play whatever stutters, then says what it saw in one sentence, with the evidence under it:
+
+| What | How it is measured |
+|---|---|
+| Programs held up | A program thread at the highest normal priority asks to wake every millisecond on a high-resolution timer, and every wake-up's delay is noted. Windows plays sound in 10 ms blocks by default, and 2.7 ms is the smallest block its own HD Audio driver supports, so delays are judged against those two. This is what a program experiences, not a measurement inside the kernel. |
+| Time in drivers | Windows' "% DPC Time" and "% Interrupt Time" counters for every processor, in every processor group, once a second. |
+| Processor speed and limits | "% Processor Performance" and "% Performance Limit" for every processor, the power plan's maximum processor state, battery and energy saver, and the firmware's own speed limits from Kernel-Processor-Power event 37 over 7 days. |
+| Memory | Memory in use, memory promised to programs, and how often Windows read memory back from the disk each second. |
+
+Counters are read by their English names, so any language of Windows answers. In a virtual machine the check says so, and leaves out speed readings that don't describe a real processor. It needs no administrator rights. It can't name the driver behind a delay, which would take a kernel trace, so it never names one.
 
 Reading crash dumps and boot measurements needs administrator rights. Without them, the page works from the event logs and says what it couldn't see.
 
@@ -361,6 +372,7 @@ pctools-cli schedule remove Weekly
 pctools-cli crashes                          # the last 30 days, with leads
 pctools-cli crashes --days 90
 pctools-cli boot                             # start times and what slowed them
+pctools-cli latency                          # 15 s: what holds the processor up or slows it down
 pctools-cli history                          # every change PC Tools made
 pctools-cli history undo 12
 pctools-cli snapshot                         # take one, show what changed

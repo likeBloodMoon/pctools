@@ -132,7 +132,13 @@ fn render() {
         Ok("light") => ThemeChoice::Light,
         _ => ThemeChoice::Dark,
     };
-    let (w, h, ppp) = (1600.0_f32, 1000.0_f32, 1.0_f32);
+    // PCTOOLS_SHOTS_SIZE=900x1800 checks a narrow window, or a whole page.
+    let size = std::env::var("PCTOOLS_SHOTS_SIZE").unwrap_or_default();
+    let (w, h) = size
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .unwrap_or((1600.0_f32, 1000.0_f32));
+    let ppp = 1.0_f32;
     let ctx = egui::Context::default();
     let mut app = PcToolsApp::with_context(
         &ctx,
@@ -194,7 +200,8 @@ fn render() {
 
     // Tabs and opened rows that the pages above don't show.
     type Setup = fn(&mut PcToolsApp);
-    let tabs: [(&str, Setup); 4] = [
+    use crate::latency_view::Shot;
+    let tabs: [(&str, Setup); 10] = [
         ("autostart", |a| {
             a.page = Page::Diagnose;
             a.diagnose.show_autostart();
@@ -210,6 +217,30 @@ fn render() {
         ("cleanup", |a| {
             a.page = Page::Maintenance;
             a.maintenance.open_row("temp");
+        }),
+        ("latency", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_latency_shot(Shot::Findings);
+        }),
+        ("latency-idle", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_latency_shot(Shot::Idle);
+        }),
+        ("latency-measuring", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_latency_shot(Shot::Measuring);
+        }),
+        ("latency-stopped", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_latency_shot(Shot::Stopped);
+        }),
+        ("latency-clean", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_latency_shot(Shot::Clean);
+        }),
+        ("latency-error", |a| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_latency_shot(Shot::Error);
         }),
     ];
     for (name, setup) in tabs {

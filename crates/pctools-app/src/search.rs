@@ -18,6 +18,7 @@ pub enum Target {
     WindowsUpdate,
     AppUpdates,
     BuiltinApps,
+    Latency,
     Tweak(&'static str),
     Help(&'static str),
 }
@@ -41,7 +42,7 @@ fn page_words(p: Page) -> &'static str {
             "system report secure boot certificates activation devices memory ram exclusions defender bitlocker firewall battery"
         }
         Page::Maintenance => "clean cleanup temp cache recycle bin browser profile",
-        Page::Diagnose => "crash blue screen bsod freeze start-up boot slow sleep battery drain",
+        Page::Diagnose => "crash blue screen bsod freeze start-up boot slow sleep battery drain stutter crackle latency",
         Page::Repair => "dism sfc chkdsk restore point fix windows update reset print wmi clock",
         Page::Network => "dns wifi wi-fi speed test ping latency bufferbloat traceroute router internet",
         Page::Tweaks => "settings privacy telemetry ads",
@@ -93,6 +94,12 @@ fn entries() -> Vec<Entry> {
         "bloatware remove copilot software",
         icon::TRASH,
         Target::BuiltinApps,
+    ));
+    out.push(tab(
+        "Stutter",
+        "crackle latency dpc drivers audio sound lag throttling slow processor speed diagnose",
+        icon::WAVEFORM,
+        Target::Latency,
     ));
     for t in TWEAKS {
         out.push(Entry {
@@ -305,5 +312,7 @@ mod tests {
         assert!(find("bing").iter().any(|t| t == "No web results in Windows search"));
         assert!(find("secure boot").iter().any(|t| t == "Secure Boot certificates from 2011"));
         assert!(find("zzzz").is_empty());
+        assert!(find("crackle").contains(&"Stutter".to_string()));
+        assert_eq!(find("dpc")[0], "Stutter");
     }
 }

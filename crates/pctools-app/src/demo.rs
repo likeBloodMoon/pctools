@@ -1414,6 +1414,108 @@ pub mod diagnose {
             notes: vec![],
         }
     }
+
+    /// One wake-up a millisecond, with a few late ones in second 9.
+    fn latency_samples() -> Vec<pctools_core::latency::Sample> {
+        (0..15_000u32)
+            .map(|i| pctools_core::latency::Sample {
+                at_ms: i,
+                late_us: match i {
+                    8_412 => 4_100,
+                    8_100 => 2_900,
+                    8_730 => 3_300,
+                    _ => 140 + (i * 37) % 420,
+                },
+            })
+            .collect()
+    }
+
+    /// A laptop with a Wi-Fi driver that holds things up once and a
+    /// processor that gets hot towards the end.
+    pub fn latency() -> pctools_core::latency::LatencyReport {
+        use pctools_core::latency::*;
+        let seconds: Vec<Second> = (0..15u16)
+            .map(|s| {
+                let hot = s >= 11;
+                let readings: Vec<CpuReading> = (0..12u16)
+                    .map(|n| CpuReading {
+                        cpu: Cpu { group: 0, number: n },
+                        dpc: Some(if n == 0 && s == 8 {
+                            6.8
+                        } else {
+                            0.2 + f64::from((n + s) % 4) * 0.1
+                        }),
+                        interrupt: Some(if n == 0 { 0.9 } else { 0.1 }),
+                        performance: Some(if hot { 74.0 } else { 128.0 + f64::from((n * 7 + s * 3) % 20) }),
+                        rated_mhz: Some(if n < 4 { 2100.0 } else { 1500.0 }),
+                        limit: Some(if hot { 78.0 } else { 100.0 }),
+                    })
+                    .collect();
+                summarize(&readings, Some(f64::from(s % 5) * 1.5))
+            })
+            .collect();
+        LatencyReport {
+            planned_secs: DEFAULT_SECS,
+            measured_ms: 15_000,
+            stopped: false,
+            lateness: Lateness::from_samples(&latency_samples(), 15_000),
+            seconds,
+            processors: Some(12),
+            power: Power {
+                plan: Some(Plan::Balanced),
+                max_state: Some(100),
+                min_state: Some(5),
+                on_battery: Some(false),
+                energy_saver: Some(false),
+            },
+            firmware_limits: Some(FirmwareLimits {
+                events: 2,
+                last: Some(Local::now() - Duration::hours(26)),
+                longest_secs: Some(412),
+            }),
+            memory: Some(pctools_core::checks::Memory {
+                total: 16 << 30,
+                available: 5 << 30,
+                commit_used: 18 << 30,
+                commit_limit: 31 << 30,
+                ..Default::default()
+            }),
+            virtual_machine: None,
+            notes: vec![],
+        }
+    }
+
+    /// Plays the measurement above into `progress` over about three
+    /// seconds, and stops when asked as the real one does.
+    pub fn measure_latency(progress: &pctools_core::latency::LatencyProgress) -> Result<pctools_core::latency::LatencyReport, String> {
+        use std::sync::atomic::Ordering;
+        let mut r = latency();
+        let per_second = r.lateness.as_ref().map(|l| l.per_second_us.clone()).unwrap_or_default();
+        for (i, second) in r.seconds.clone().into_iter().enumerate() {
+            if progress.cancel.load(Ordering::Relaxed) {
+                r.stopped = true;
+                r.measured_ms = i as u64 * 1000;
+                r.seconds.truncate(i);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            progress
+                .worst_us
+                .fetch_max(per_second.get(i).copied().unwrap_or(0), Ordering::Relaxed);
+            progress.elapsed_ms.store((i as u64 + 1) * 1000, Ordering::Relaxed);
+            if let Ok(mut s) = progress.seconds.lock() {
+                s.push(second);
+            }
+        }
+        if r.stopped {
+            let samples: Vec<_> = latency_samples()
+                .into_iter()
+                .filter(|s| u64::from(s.at_ms) < r.measured_ms)
+                .collect();
+            r.lateness = pctools_core::latency::Lateness::from_samples(&samples, r.measured_ms);
+        }
+        Ok(r)
+    }
 }
 
 /// A believable autostart audit: one odd entry, one new one, the rest fine.

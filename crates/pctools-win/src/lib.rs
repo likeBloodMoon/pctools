@@ -82,6 +82,21 @@ pub fn autostart_audit() -> Result<pctools_core::autostart::Audit, String> {
     Err("the autostart audit is only on Windows".into())
 }
 
+/// The latency and throttling check: measures for `secs` seconds, or
+/// until `progress.cancel`, while reporting live into `progress`.
+pub fn measure_latency(
+    secs: u32,
+    progress: &pctools_core::latency::LatencyProgress,
+) -> Result<pctools_core::latency::LatencyReport, String> {
+    #[cfg(windows)]
+    return windows::latency::measure(secs, progress);
+    #[cfg(not(windows))]
+    {
+        let _ = (secs, progress);
+        Err("the latency check is only on Windows".into())
+    }
+}
+
 /// The signature of the program a command or path names.
 #[cfg(windows)]
 pub fn signature_of(program: &str) -> pctools_core::autostart::Signature {

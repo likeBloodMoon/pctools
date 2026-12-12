@@ -42,6 +42,7 @@ mod elevation;
 pub(crate) mod eventlog;
 mod events;
 mod hardware;
+pub(crate) mod latency;
 pub(crate) mod mft;
 mod net;
 pub(crate) mod power;

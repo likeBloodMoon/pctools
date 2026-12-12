@@ -889,7 +889,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str
     let id = ui.next_auto_id();
     let mut under = None;
     ui.horizontal(|ui| {
-        for (value, label) in items {
+        for (i, (value, label)) in items.iter().enumerate() {
             let selected = *current == *value;
             let text = RichText::new(*label).size(15.0).color(if selected { pal.text } else { pal.text2 });
             let r = ui.add(egui::Label::new(if selected { text.font(theme::semibold(15.0)) } else { text }).sense(Sense::click()));
@@ -899,7 +899,10 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, items: &[(T, &str
             if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 *current = *value;
             }
-            ui.add_space(20.0);
+            // Space between tabs only, so a full row still fits a narrow window.
+            if i + 1 < items.len() {
+                ui.add_space(20.0);
+            }
         }
     });
     if let Some(r) = under {

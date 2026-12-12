@@ -863,6 +863,28 @@ pub fn sleep(r: &pctools_core::sleep::SleepReport) -> String {
     out
 }
 
+pub fn latency(r: &pctools_core::latency::LatencyReport) -> String {
+    use pctools_core::sleep::Severity;
+    let mut out = format!("{}\n\n", r.verdict());
+    for f in r.findings() {
+        let mark = match f.severity {
+            Severity::Good => "ok  ",
+            Severity::Info => "info",
+            Severity::Caution => "warn",
+            Severity::Bad => "bad ",
+        };
+        let _ = writeln!(out, "[{mark}] {}\n       {}", f.title, f.detail);
+    }
+    out.push('\n');
+    for (label, value) in r.facts() {
+        let _ = writeln!(out, "{label:<26}{value}");
+    }
+    for n in &r.notes {
+        let _ = writeln!(out, "\nNote: {n}");
+    }
+    out
+}
+
 pub fn boot(r: &pctools_core::boot::BootReport) -> String {
     use pctools_core::boot::{top_slow, verdict};
     let mut out = format!("{}\n", verdict(r));

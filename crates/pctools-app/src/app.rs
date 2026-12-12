@@ -710,6 +710,10 @@ impl PcToolsApp {
                 self.software.show_builtin();
                 self.page = Page::Software;
             }
+            Target::Latency => {
+                self.diagnose.show_latency();
+                self.page = Page::Diagnose;
+            }
             Target::Help(topic) => ui::open_help(ctx, topic),
         }
     }
