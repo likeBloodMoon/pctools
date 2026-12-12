@@ -359,6 +359,9 @@ fn every_claim_is_backed_by_a_reading() {
         let steps = wifi_drops(&r);
         let head = &steps[0];
         assert!(head.confidence.is_none() && head.help().starts_with("guide/"));
+        for s in &steps {
+            assert!(crate::help::topic(s.help()).is_some(), "{} has no help page", s.help());
+        }
         let Some(status) = &r.status else {
             assert_eq!(steps.len(), 1);
             assert_eq!(head.title.contains("no Wi-Fi adapter"), !r.adapter_listed);

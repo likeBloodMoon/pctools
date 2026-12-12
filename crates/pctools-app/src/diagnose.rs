@@ -454,7 +454,7 @@ fn measurement_card(d: &mut DiagnosePage, ui: &mut Ui) {
                     )
                 }
                 Some((Err(_), _)) => (
-                    "The measurement couldn't run. The first card below says why.".to_string(),
+                    "The measurement didn't run. The first card below says why.".to_string(),
                     "Try again".to_string(),
                 ),
                 None => (

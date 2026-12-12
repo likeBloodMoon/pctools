@@ -51,10 +51,12 @@ fn from_measurement(r: &LatencyReport, limit: Confidence, findings: &mut Vec<Ste
 fn measurement(measured: Measured, what: &str) -> String {
     match measured {
         Measured::NotYet => format!("Not measured yet: measure while {what} to see delays and slowdowns."),
-        Measured::Running => "Measuring now; until it finishes, these findings come from what PC Tools already knows.".into(),
+        Measured::Running => "Measuring now; until it finishes, this is only what PC Tools already knows.".into(),
         Measured::Failed(e) => {
+            let mut reason = e.chars();
+            let first = reason.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
             let stop = if e.ends_with('.') { "" } else { "." };
-            format!("The measurement couldn't run: {e}{stop}")
+            format!("The measurement didn't run. {first}{}{stop}", reason.as_str())
         }
         Measured::Done(r) if r.stopped => format!(
             "Measured for {:.1} of {} seconds, stopped early: {}",
@@ -117,16 +119,16 @@ fn judged(measured: Measured) -> bool {
     matches!(measured, Measured::Done(r) if r.tone().is_some())
 }
 
-/// Old drivers of one device class, as findings; a note when the list
+/// Old drivers of one device class as findings, or a note when the list
 /// couldn't be read.
-fn old_drivers(drivers: &Result<Vec<Driver>, String>, class: &str, when: &str, findings: &mut Vec<Step>, notes: &mut Vec<Step>) {
+fn old_drivers(drivers: &Result<Vec<Driver>, String>, class: &str, when: &str, help: &'static str) -> Result<Vec<Step>, Step> {
     match drivers {
-        Ok(list) => findings.extend(
-            list.iter()
-                .filter(|d| d.class.eq_ignore_ascii_case(class))
-                .filter_map(|d| old_driver(d, when)),
-        ),
-        Err(e) => notes.push(step(Severity::Info, "The drivers couldn't be listed", e.clone(), Some(Go::Drivers))),
+        Ok(list) => Ok(list
+            .iter()
+            .filter(|d| d.class.eq_ignore_ascii_case(class))
+            .filter_map(|d| old_driver(d, when))
+            .collect()),
+        Err(e) => Err(step(Severity::Info, "The drivers couldn't be listed", e.clone(), Some(Go::Drivers)).about(help)),
     }
 }
 
@@ -168,7 +170,10 @@ pub fn stutter(measured: Measured, health: &HealthReport, drivers: &Result<Vec<D
             .sure(Confidence::Medium),
         );
     }
-    old_drivers(drivers, "Display", "games stutter", &mut findings, &mut notes);
+    match old_drivers(drivers, "Display", "games stutter", "guide/stutter") {
+        Ok(old) => findings.extend(old),
+        Err(note) => notes.push(note),
+    }
     let read = [
         (memory, "memory"),
         (system_drive(health).is_some(), "free space"),
@@ -208,20 +213,29 @@ pub fn sound(measured: Measured, health: &HealthReport, drivers: &Result<Vec<Dri
                 );
             }
         }
-        Some(Err(e)) => notes.push(step(
-            Severity::Info,
-            "Devices with a problem couldn't be read",
-            e.clone(),
-            Some(Go::Health),
-        )),
-        None => notes.push(step(
-            Severity::Info,
-            "Devices with a problem weren't checked",
-            "The health check couldn't read Windows' device list here.",
-            Some(Go::Health),
-        )),
+        Some(Err(e)) => notes.push(
+            step(
+                Severity::Info,
+                "Devices with a problem couldn't be read",
+                e.clone(),
+                Some(Go::Health),
+            )
+            .about("devices/problem"),
+        ),
+        None => notes.push(
+            step(
+                Severity::Info,
+                "Devices with a problem weren't checked",
+                "The health check couldn't read Windows' device list here.",
+                Some(Go::Health),
+            )
+            .about("devices/problem"),
+        ),
     }
-    old_drivers(drivers, "Media", "sound misbehaves", &mut findings, &mut notes);
+    match old_drivers(drivers, "Media", "sound misbehaves", "guide/sound") {
+        Ok(old) => findings.extend(old),
+        Err(note) => notes.push(note),
+    }
     let read = [
         (memory, "memory"),
         (devices_read, "the sound devices"),

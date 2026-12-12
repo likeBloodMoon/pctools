@@ -194,14 +194,11 @@ mod tests {
     }
 
     /// Any adapter will do to follow the way from its GUID to its device:
-    /// CI runners have a wired one and no Wi-Fi.
+    /// CI runners have no Wi-Fi, so this takes the one they connect with.
     #[test]
     fn an_adapter_leads_to_its_driver_and_state() {
         let adapters = super::super::WindowsNet.adapters().expect("adapters");
-        let a = adapters
-            .iter()
-            .find(|a| a.up && a.kind != AdapterKind::Loopback)
-            .expect("an adapter that is up");
+        let a = pctools_core::net::primary_adapter(&adapters).expect("a connection");
         let mut r = WifiReading::default();
         device(&a.id, &mut r);
         println!(

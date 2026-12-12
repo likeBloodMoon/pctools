@@ -51,7 +51,7 @@ pub fn parse_disconnect(xml: &str) -> Option<Disconnect> {
 pub enum WifiState {
     /// Neither the WLAN API nor the adapter list knows a Wi-Fi adapter.
     NoAdapter,
-    /// The adapter list has one, but Windows' Wi-Fi service didn't answer.
+    /// The adapter list has one, but Windows' Wi-Fi service reports none.
     NotAnswering,
     Present,
 }
@@ -167,7 +167,7 @@ fn unavailable(r: &WifiReading) -> Step {
     let (title, detail) = match (r.state(), r.connected_by) {
         (WifiState::NotAnswering, _) => (
             "Windows' Wi-Fi service isn't answering",
-            "Windows lists a Wi-Fi adapter, but WLAN AutoConfig, the service that runs it, didn't respond, so nothing about Wi-Fi could be read. It may be stopped or turned off.",
+            "Windows lists a Wi-Fi adapter, but WLAN AutoConfig, the service that runs Wi-Fi, reported none, so nothing about Wi-Fi could be read. The service may be stopped, or the adapter turned off.",
         ),
         (_, Some(AdapterKind::Ethernet)) => (
             "This PC has no Wi-Fi adapter",

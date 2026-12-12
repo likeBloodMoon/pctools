@@ -488,7 +488,7 @@ fn check_leads_with_what_it_established() {
         assert!(detail.starts_with("Measured for 3 seconds: "), "{detail}");
     } else {
         assert!(
-            detail.starts_with("The measurement couldn't run: the latency check is only on Windows."),
+            detail.starts_with("The measurement didn't run. The latency check is only on Windows."),
             "{detail}"
         );
     }

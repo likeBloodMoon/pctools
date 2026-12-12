@@ -258,7 +258,7 @@ fn readings_that_are_missing_are_said_not_guessed() {
     assert!(
         steps[0]
             .detail
-            .starts_with("The measurement couldn't run: the latency check is only on Windows. ")
+            .starts_with("The measurement didn't run. The latency check is only on Windows. ")
     );
     assert!(steps[1..].iter().all(|s| s.confidence.is_none()));
     // A run that read nothing at all isn't a clean result either.
@@ -312,6 +312,9 @@ fn a_sound_device_with_a_problem_is_likely_and_others_are_left_out() {
 fn check(steps: &[Step], m: Measured, h: &HealthReport, drivers: &Result<Vec<Driver>, String>, class: &str) {
     let head = &steps[0];
     assert!(head.confidence.is_none() && head.go.is_none() && head.help().starts_with("guide/"));
+    for s in steps {
+        assert!(crate::help::topic(s.help()).is_some(), "{} has no help page", s.help());
+    }
     let findings: Vec<&Step> = steps[1..].iter().take_while(|s| s.confidence.is_some()).collect();
     let notes = &steps[1 + findings.len()..];
     assert!(notes.iter().all(|s| s.confidence.is_none()), "findings and notes are mixed");
@@ -339,7 +342,7 @@ fn check(steps: &[Step], m: Measured, h: &HealthReport, drivers: &Result<Vec<Dri
     // The headline says where the measurement stands, and only that.
     assert_eq!(head.detail.starts_with("Not measured yet"), matches!(m, Measured::NotYet));
     assert_eq!(
-        head.detail.starts_with("The measurement couldn't run"),
+        head.detail.starts_with("The measurement didn't run"),
         matches!(m, Measured::Failed(_))
     );
     assert_eq!(head.detail.starts_with("Measured for"), matches!(m, Measured::Done(_)));
@@ -513,7 +516,12 @@ fn every_claim_is_backed_by_a_reading() {
                 .count(),
             _ => 0,
         };
-        assert_eq!(snd.iter().filter(|x| x.help() == "devices/problem").count(), broken);
+        assert_eq!(
+            snd.iter()
+                .filter(|x| x.help() == "devices/problem" && x.confidence.is_some())
+                .count(),
+            broken
+        );
         for (i, hit) in [
             s[0].title.contains("likely"),
             s[0].title.contains("possible"),
