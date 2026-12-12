@@ -232,12 +232,14 @@ fn cleanup_details(ui: &mut Ui, action: &dyn Action, preview: Option<&ActionResu
             ui::caption(ui, "PC Tools hasn't run it on this PC yet.");
             return;
         }
+        let titles: Vec<String> = mine.iter().map(|e| pctools_core::journal::shown_title(&e.title)).collect();
         let events: Vec<_> = mine
             .iter()
-            .map(|e| ui::Event {
+            .zip(&titles)
+            .map(|(e, title)| ui::Event {
                 color: pal.accent_text,
                 when: pctools_core::format::date_time(&e.time),
-                title: &e.title,
+                title,
                 detail: e.detail.clone(),
             })
             .collect();

@@ -1273,10 +1273,17 @@ fn history_command(cli: &Cli, logger: &Logger, what: &HistoryCommand) -> Result<
                 anyhow::bail!("change #{number} was already undone");
             }
             let Some(undo) = &e.undo else {
-                anyhow::bail!("change #{number} ({}) can't be undone", e.title);
+                anyhow::bail!(
+                    "change #{number} ({}) can't be undone",
+                    pctools_core::journal::shown_title(&e.title)
+                );
             };
             if cli.preview {
-                println!("Would undo #{number} ({}): {}.", e.title, undo.describe());
+                println!(
+                    "Would undo #{number} ({}): {}.",
+                    pctools_core::journal::shown_title(&e.title),
+                    undo.describe()
+                );
                 return Ok(exit::SUCCESS);
             }
             let undoer = pctools_win::journal::Undoer {

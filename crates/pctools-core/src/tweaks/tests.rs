@@ -73,16 +73,26 @@ fn on_then_off_restores_exactly_what_was_there() {
     let preview = set(&reg, t, true, Mode::Preview, false, &mut backups);
     assert_eq!(preview.status, Status::Success);
     assert_eq!(preview.changes.len(), 5);
+    // The title is the change: its state is applied or not, never "on".
+    assert_eq!(preview.detail, format!("Would apply: {} (5 changes).", t.title));
     assert!(preview.changes.iter().any(|c| c.what == "from 7 to 0"), "{:?}", preview.changes);
     assert_eq!(snapshot(&reg), before, "a preview writes nothing");
     assert!(backups.0.is_empty());
 
     let r = set(&reg, t, true, Mode::Apply, false, &mut backups);
     assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert!(r.detail.starts_with(&format!("Applied: {}.", t.title)), "{}", r.detail);
     assert_eq!(state(&reg, t).unwrap(), State::On);
     assert!(backups.0.contains_key(t.id));
 
-    assert_eq!(set(&reg, t, true, Mode::Apply, false, &mut backups).status, Status::Skipped);
+    let again = set(&reg, t, true, Mode::Apply, false, &mut backups);
+    assert_eq!((again.status, again.detail.as_str()), (Status::Skipped, "Already applied."));
+    let preview = set(&reg, t, false, Mode::Preview, false, &mut backups);
+    assert!(
+        preview.detail.starts_with(&format!("Would revert: {}", t.title)),
+        "{}",
+        preview.detail
+    );
 
     let r = set(&reg, t, false, Mode::Apply, false, &mut backups);
     assert_eq!(r.status, Status::Success, "{}", r.detail);
@@ -119,7 +129,12 @@ fn off_without_a_backup_writes_windows_defaults() {
     assert_eq!(state(&reg, t).unwrap(), State::On);
     let mut b = Backups::default();
     let p = set(&reg, t, false, Mode::Preview, false, &mut b);
-    assert!(p.detail.contains("Windows' defaults"), "{}", p.detail);
+    assert!(
+        p.detail
+            .ends_with("Nothing was saved when it was applied, so Windows' defaults are used."),
+        "{}",
+        p.detail
+    );
     assert_eq!(set(&reg, t, false, Mode::Apply, false, &mut b).status, Status::Success);
     assert_eq!(
         reg.get(Hive::User, t.settings[0].key, "HideFileExt").unwrap(),

@@ -894,12 +894,14 @@ fn app_details(ui: &mut Ui, a: &AppUpgrade, details: Option<&AppDetails>) {
             ui::caption(ui, "PC Tools hasn't updated it on this PC.");
             return;
         }
+        let titles: Vec<String> = mine.iter().map(|e| pctools_core::journal::shown_title(&e.title)).collect();
         let events: Vec<_> = mine
             .iter()
-            .map(|e| ui::Event {
+            .zip(&titles)
+            .map(|(e, title)| ui::Event {
                 color: pal.accent_text,
                 when: pctools_core::format::date_time(&e.time),
-                title: &e.title,
+                title,
                 detail: e.detail.clone(),
             })
             .collect();

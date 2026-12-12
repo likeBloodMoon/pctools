@@ -40,7 +40,8 @@ pub enum Undo {
 impl Undo {
     pub fn describe(&self) -> String {
         match self {
-            Undo::Tweak { on, .. } => format!("Switch it back {}", if *on { "on" } else { "off" }),
+            // A tweak's title is the change, so its undo is said as one.
+            Undo::Tweak { on, .. } => if *on { "Apply it again" } else { "Undo the change" }.into(),
             Undo::Service { .. } => "Put the service back as it was".into(),
             Undo::Startup { enabled, .. } => format!("Switch it back {}", if *enabled { "on" } else { "off" }),
             Undo::Dns => "Restore the DNS servers from before".into(),

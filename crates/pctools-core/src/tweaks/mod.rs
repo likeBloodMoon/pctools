@@ -296,7 +296,7 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
     };
     if current == if on { State::On } else { State::Off } {
         result.status = Status::Skipped;
-        result.detail = format!("Already {}.", if on { "on" } else { "off" });
+        result.detail = if on { "Already applied." } else { "Not applied already." }.into();
         return result;
     }
 
@@ -346,17 +346,19 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
         steps.push(step);
     }
 
-    let verb = if on { "turn on" } else { "turn off" };
+    // The title names a change, so "turn on" before it read as a double
+    // negative ("Would turn on Turn off the advertising ID").
+    let verb = if on { "apply" } else { "revert" };
     if mode == Mode::Preview {
         result.detail = format!(
-            "Would {verb} {}: {}.",
+            "Would {verb}: {} ({}).",
             tweak.title,
             crate::format::count(result.changes.len() as u64, "change")
         );
         if !on && saved.is_none() {
             result
                 .detail
-                .push_str(" Nothing was saved when it was turned on, so Windows' defaults are used.");
+                .push_str(" Nothing was saved when it was applied, so Windows' defaults are used.");
         }
         return result;
     }
@@ -402,7 +404,7 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
     });
     if let Some(e) = failed.first() {
         result.status = Status::Failed;
-        result.detail = format!("Could not {verb} {}: {e}", tweak.title);
+        result.detail = format!("Could not {verb}: {}. {e}", tweak.title);
     } else if !took {
         result.status = Status::Warning;
         result.detail = format!("{}: the values were written, but Windows reads them back differently.", tweak.title);
@@ -410,7 +412,12 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
         if !on {
             backups.0.remove(tweak.id);
         }
-        result.detail = format!("{} is {}. {}.", tweak.title, if on { "on" } else { "off" }, tweak.after.label());
+        result.detail = format!(
+            "{}: {}. {}.",
+            if on { "Applied" } else { "Reverted" },
+            tweak.title,
+            tweak.after.label()
+        );
     }
     result
 }

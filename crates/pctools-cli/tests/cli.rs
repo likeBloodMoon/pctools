@@ -354,6 +354,40 @@ fn clean_preview_then_apply() {
 }
 
 #[test]
+fn history_reads_tweaks_as_applied_in_old_journals_too() {
+    // Lines as versions before 0.10 wrote them.
+    let local = sandbox("old-journal");
+    let dir = local.join("Local").join("PCTools");
+    std::fs::create_dir_all(&dir).unwrap();
+    let line = |seq: u64, title: &str, extra: &str| {
+        format!(
+            r#"{{"seq":{seq},"time":"2026-12-01T10:00:00+01:00","version":"0.9.0","action":"advertising-id","title":"{title}","detail":"Changed 1 value."{extra}}}"#
+        )
+    };
+    let undo = r#","undo":{"kind":"tweak","id":"advertising-id","on":false}"#;
+    std::fs::write(
+        dir.join("journal.jsonl"),
+        [
+            line(1, "Turned on: Turn off the advertising ID", undo),
+            line(2, "Turned on: No tailored experiences", undo),
+            line(3, "Undid: Turned on: No tailored experiences", r#","undoes":2"#),
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    let out = cli_in(&local).arg("history").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Applied: Turn off the advertising ID"), "{text}");
+    assert!(!text.contains("Turned on"), "{text}");
+    let out = cli_in(&local).args(["history", "undo", "1", "--preview"]).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "Would undo #1 (Applied: Turn off the advertising ID): Undo the change."
+    );
+    std::fs::remove_dir_all(local).unwrap();
+}
+
+#[test]
 fn clean_needs_names_and_rejects_unknown_ones() {
     let out = cli().arg("clean").output().unwrap();
     assert_eq!(out.status.code(), Some(2));
