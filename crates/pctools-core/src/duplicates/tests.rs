@@ -292,6 +292,8 @@ struct Fake {
     touched: Vec<&'static str>,
     /// Runs once, on the first read of the named file.
     on_read: Mutex<OnRead>,
+    /// Runs before the first file is identified, after the listing.
+    before_identify: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Folder deleted when the first folder is listed, after its listing
     /// entry was read and before it is opened.
     vanish: Mutex<Option<PathBuf>>,
@@ -348,6 +350,9 @@ impl FileSystem for Fake {
     }
 
     fn identify(&self, path: &Path) -> io::Result<Found> {
+        if let Some(f) = self.before_identify.lock().unwrap().take() {
+            f();
+        }
         if self.cloud_later.contains(&base(path).as_str()) {
             return Ok(Found::NotHere);
         }
@@ -489,6 +494,32 @@ fn a_file_changed_on_disk_mid_read_gets_no_verdict() {
         assert_eq!(d.skipped.changed, 1, "{what}");
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+/// A file written through one of its names between the listing and the
+/// comparison: on NTFS the listing can show its other names at the old
+/// size. They are compared at the size they really have.
+#[test]
+fn hard_links_listed_at_an_old_size_are_compared_at_the_real_one() {
+    let root = temp("stale");
+    let old = content(22, 6000);
+    let a = put(&root, "a", &old);
+    fs::hard_link(&a, root.join("a2")).unwrap();
+    put(&root, "old-copy", &old);
+    let mut grown = old.clone();
+    grown.extend_from_slice(b"grown");
+    put(&root, "grown-copy", &grown);
+    let fake = Fake::default();
+    *fake.before_identify.lock().unwrap() = Some(Box::new(move || {
+        let mut f = fs::OpenOptions::new().append(true).open(&a).unwrap();
+        std::io::Write::write_all(&mut f, b"grown").unwrap();
+    }));
+    let d = run_fake(&root, &fake);
+    assert_eq!(names(&d), vec![vec![vec!["a", "a2"], vec!["grown-copy"]]]);
+    assert_eq!(d.groups[0].files[0].links, 2);
+    assert_eq!(d.groups[0].size, 6005);
+    assert_eq!(d.skipped, Skipped::default());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

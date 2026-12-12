@@ -17,6 +17,7 @@ use std::fs::Metadata;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
@@ -429,34 +430,33 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
     result.left_out.sort();
     // Only sizes shared by two names are worth opening; the biggest first,
     // so a scan that is stopped has found what matters most.
-    let mut sizes: Vec<(u64, Vec<PathBuf>)> = by_size.into_iter().filter(|(_, names)| names.len() > 1).collect();
+    let mut sizes: Vec<(u64, &[PathBuf])> = by_size
+        .iter()
+        .filter(|(_, names)| names.len() > 1)
+        .map(|(size, names)| (*size, names.as_slice()))
+        .collect();
     sizes.sort_unstable_by_key(|s| std::cmp::Reverse(s.0));
 
     progress.set_step("Comparing files of the same size");
     progress.files.store(0, Ordering::Relaxed);
     progress.bytes.store(0, Ordering::Relaxed);
-    // Reading whole files from many threads at once makes a hard disk seek
-    // between them; a few keep an SSD busy.
-    let next = AtomicUsize::new(0);
-    let found: Vec<(Vec<Group>, Skipped)> = std::thread::scope(|s| {
-        let workers: Vec<_> = (0..options.threads.clamp(1, 4))
-            .map(|_| {
-                s.spawn(|| {
-                    let mut groups = Vec::new();
-                    let mut skipped = Skipped::default();
-                    while let Some((size, names)) = sizes.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        if progress.cancel.load(Ordering::Relaxed) {
-                            break;
-                        }
-                        groups.extend(same_size(fs, *size, names, progress, &mut skipped));
-                    }
-                    (groups, skipped)
-                })
-            })
-            .collect();
-        workers.into_iter().map(|w| w.join().unwrap_or_default()).collect()
-    });
-    for (groups, skipped) in found {
+    // NTFS updates a file's size only in the folder entry it was written
+    // through, so a listing can show another hard link of it at an old
+    // size. Such names are compared again at their real size afterwards.
+    let moved = Mutex::new(Vec::new());
+    let mut by_result: HashMap<u64, (Vec<Group>, Skipped)> = compare_sizes(fs, &sizes, options.threads, Some(&moved), progress);
+    let mut again: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+    for (path, size) in moved.into_inner().unwrap_or_default() {
+        if size >= result.minimum_size {
+            again
+                .entry(size)
+                .or_insert_with(|| by_size.get(&size).cloned().unwrap_or_default())
+                .push(path);
+        }
+    }
+    let again: Vec<(u64, &[PathBuf])> = again.iter().map(|(size, names)| (*size, names.as_slice())).collect();
+    by_result.extend(compare_sizes(fs, &again, options.threads, None, progress));
+    for (groups, skipped) in by_result.into_values() {
         result.groups.extend(groups);
         result.skipped.add(skipped);
     }
@@ -474,14 +474,56 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
     Ok(result)
 }
 
+/// Compares each set of same-size names, on a few threads. The groups and
+/// what was skipped, by size.
+fn compare_sizes<F: FileSystem>(
+    fs: &F,
+    sizes: &[(u64, &[PathBuf])],
+    threads: usize,
+    moved: Option<&Mutex<Vec<(PathBuf, u64)>>>,
+    progress: &ScanProgress,
+) -> HashMap<u64, (Vec<Group>, Skipped)> {
+    // Reading whole files from many threads at once makes a hard disk seek
+    // between them; a few keep an SSD busy.
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        let workers: Vec<_> = (0..threads.clamp(1, 4))
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    while let Some((size, names)) = sizes.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if progress.cancel.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let mut skipped = Skipped::default();
+                        let groups = same_size(fs, *size, names, moved, progress, &mut skipped);
+                        out.push((*size, (groups, skipped)));
+                    }
+                    out
+                })
+            })
+            .collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
+    })
+}
+
 /// A file to compare: its names here and what it was when first looked at.
 struct Candidate {
     names: Vec<PathBuf>,
     facts: Facts,
 }
 
-/// The groups among names that all have `size` bytes.
-fn same_size<F: FileSystem>(fs: &F, size: u64, names: &[PathBuf], progress: &ScanProgress, skipped: &mut Skipped) -> Vec<Group> {
+/// The groups among names listed with `size` bytes. A hard-linked name that
+/// turns out to have another size goes to `moved`, if given, to be compared
+/// at that size; any other is counted as changed.
+fn same_size<F: FileSystem>(
+    fs: &F,
+    size: u64,
+    names: &[PathBuf],
+    moved: Option<&Mutex<Vec<(PathBuf, u64)>>>,
+    progress: &ScanProgress,
+    skipped: &mut Skipped,
+) -> Vec<Group> {
     // Hard links are one file: one candidate with several names.
     let mut files: Vec<Candidate> = Vec::new();
     let mut by_id: HashMap<FileId, usize> = HashMap::new();
@@ -498,7 +540,10 @@ fn same_size<F: FileSystem>(fs: &F, size: u64, names: &[PathBuf], progress: &Sca
                     });
                 }
             },
-            Ok(Found::File(_)) => skipped.changed += 1,
+            Ok(Found::File(facts)) => match moved.map(|m| m.lock()) {
+                Some(Ok(mut m)) if facts.links > 1 => m.push((name.clone(), facts.size)),
+                _ => skipped.changed += 1,
+            },
             Ok(Found::NotHere) => skipped.not_on_this_pc += 1,
             Ok(Found::Special) => skipped.special += 1,
             Err(_) => skipped.unreadable += 1,
