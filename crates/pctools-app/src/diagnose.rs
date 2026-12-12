@@ -442,37 +442,32 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
             ui::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(level.icon()).size(20.0).color(level.color()));
-                    ui.vertical(|ui| {
-                        // Room for the button, as wide as its label needs.
-                        let button = s.go.map_or(0.0, |g| {
-                            let font = eframe::egui::TextStyle::Button.resolve(ui.style());
-                            let text = format!("{}  {}", icon::ARROW_RIGHT, g.label());
-                            let padding = ui.spacing().button_padding.x * 2.0;
-                            ui.painter().layout_no_wrap(text, font, pal.text).size().x + padding + 16.0
-                        });
-                        ui.set_max_width((ui.available_width() - button).max(240.0));
-                        // Wrapped, so a long title with its badge stays clear of the button.
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(&s.title).font(theme::semibold(15.0)).color(pal.text));
-                            if let Some(sure) = &s.confidence {
-                                let (label, color) = match sure {
-                                    Sure::High => ("likely", pal.bad),
-                                    Sure::Medium => ("possible", pal.caution),
-                                    Sure::Low => ("a lead", pal.text3),
-                                };
-                                ui::badge(ui, label, color);
-                            }
-                            ui::help_button(ui, s.help());
-                        });
-                        ui.label(RichText::new(&s.detail).color(pal.text2));
-                    });
-                    if let Some(target) = s.go {
-                        ui.with_layout(eframe::egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
-                            if ui::button(ui, icon::ARROW_RIGHT, target.label()).clicked() {
+                    ui::beside_controls(
+                        ui,
+                        |ui| {
+                            // Wrapped, so a long title keeps its badge beside it.
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(&s.title).font(theme::semibold(15.0)).color(pal.text));
+                                if let Some(sure) = &s.confidence {
+                                    let (label, color) = match sure {
+                                        Sure::High => ("Likely", pal.bad),
+                                        Sure::Medium => ("Possible", pal.caution),
+                                        Sure::Low => ("A lead", pal.text3),
+                                    };
+                                    ui::badge(ui, label, color);
+                                }
+                                ui::help_button(ui, s.help());
+                            });
+                            ui.label(RichText::new(&s.detail).color(pal.text2));
+                        },
+                        |ui| {
+                            if let Some(target) = s.go
+                                && ui::button(ui, icon::ARROW_RIGHT, target.label()).clicked()
+                            {
                                 go = Some(target);
                             }
-                        });
-                    }
+                        },
+                    );
                 });
             });
         });
@@ -512,13 +507,11 @@ fn measurement_card(d: &mut DiagnosePage, ui: &mut Ui) {
                     format!("Measure for {} seconds", pctools_core::latency::DEFAULT_SECS),
                 ),
             };
-            ui.vertical(|ui| {
-                ui.set_max_width((ui.available_width() - 220.0).max(240.0));
-                ui.label(RichText::new(text).color(p().text2));
-            });
-            ui.with_layout(eframe::egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
-                start = ui::button(ui, icon::PULSE, &button).clicked();
-            });
+            ui::beside_controls(
+                ui,
+                |ui| ui.label(RichText::new(text).color(p().text2)),
+                |ui| start = ui::button(ui, icon::PULSE, &button).clicked(),
+            );
         });
     });
     if start {
