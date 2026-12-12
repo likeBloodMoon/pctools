@@ -162,6 +162,100 @@ pub fn storage(r: &StorageReport) -> String {
     out
 }
 
+pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
+    use pctools_core::format::count;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Identical files under {} ({} and larger)",
+        d.root.display(),
+        format_bytes(d.minimum_size)
+    );
+    if d.root_left_out {
+        let _ = writeln!(
+            out,
+            "{} is left out because {}; --include-system looks there too.",
+            d.root.display(),
+            d.left_out.first().map_or("", |f| pctools_core::duplicates::why_left_out(f))
+        );
+        return out;
+    } else if d.files == 0 {
+        let _ = writeln!(out, "No files of {} or larger here.", format_bytes(d.minimum_size));
+    } else if d.group_count == 0 {
+        let _ = writeln!(out, "No identical files among the {} looked at.", count(d.files, "file"));
+    } else {
+        let _ = writeln!(
+            out,
+            "{}{} could be freed by keeping one of each: {} in {}.",
+            if d.estimated { "Up to " } else { "" },
+            format_bytes(d.wasted),
+            count(d.copies, "file"),
+            count(d.group_count, "group")
+        );
+    }
+    for g in &d.groups {
+        let _ = writeln!(
+            out,
+            "\n{:>10}  {} copies of {}",
+            format_bytes(g.wasted),
+            g.files.len(),
+            format_bytes(g.size)
+        );
+        for m in &g.files {
+            match m.on_disk.filter(|&n| n < g.size) {
+                Some(n) => {
+                    let _ = writeln!(out, "    {}  (takes {} on disk)", m.names[0].display(), format_bytes(n));
+                }
+                None => {
+                    let _ = writeln!(out, "    {}", m.names[0].display());
+                }
+            }
+            for other in &m.names[1..] {
+                let _ = writeln!(out, "      the same file (a hard link): {}", other.display());
+            }
+            for other in &m.elsewhere {
+                let _ = writeln!(out, "      also named outside what was searched: {}", other.display());
+            }
+            let unknown = m.links.saturating_sub((m.names.len() + m.elsewhere.len()) as u64);
+            if unknown > 0 {
+                let _ = writeln!(out, "      and {} this search didn't find", count(unknown, "other name"));
+            }
+            if m.links > m.names.len() as u64 {
+                let _ = writeln!(out, "      so removing it here frees nothing");
+            }
+        }
+    }
+    let hidden = d.group_count.saturating_sub(d.groups.len() as u64);
+    if hidden > 0 {
+        let _ = writeln!(out, "\n{} more; --top shows them.", count(hidden, "group"));
+    }
+    let _ = writeln!(
+        out,
+        "\nLooked at {} in {:.1} s.",
+        count(d.files, "file"),
+        d.duration_ms as f64 / 1000.0
+    );
+    if d.cancelled {
+        let _ = writeln!(out, "Stopped early: only part of the folder was compared.");
+    }
+    let reasons = d.skipped.reasons();
+    if !reasons.is_empty() {
+        let _ = writeln!(out, "\nSkipped");
+        for r in reasons {
+            let _ = writeln!(out, "  {r}");
+        }
+    }
+    if !d.left_out.is_empty() {
+        for (why, folders) in pctools_core::duplicates::left_out_by_reason(&d.left_out) {
+            let _ = writeln!(out, "\nLeft out, because {why} (--include-system looks there too)");
+            for p in folders {
+                let _ = writeln!(out, "  {}", p.display());
+            }
+        }
+    }
+    out
+}
+
 pub fn windows_space(s: &pctools_core::winspace::WindowsSpace) -> String {
     use pctools_core::winspace::Advice;
     let mut out = format!(

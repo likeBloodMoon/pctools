@@ -120,7 +120,7 @@ impl Tally {
 /// belongs to. Every worker takes from and adds to the same queue, so one
 /// huge folder (AppData, usually) is spread over all threads instead of
 /// keeping one busy while the rest sit idle.
-struct WorkQueue {
+pub(crate) struct WorkQueue {
     dirs: Mutex<Vec<(PathBuf, usize)>>,
     ready: Condvar,
     /// Directories queued or being read. Zero means the walk is finished.
@@ -128,7 +128,15 @@ struct WorkQueue {
 }
 
 impl WorkQueue {
-    fn next(&self, cancel: &AtomicBool) -> Option<(PathBuf, usize)> {
+    pub(crate) fn new(dirs: Vec<(PathBuf, usize)>) -> Self {
+        Self {
+            pending: AtomicUsize::new(dirs.len()),
+            dirs: Mutex::new(dirs),
+            ready: Condvar::new(),
+        }
+    }
+
+    pub(crate) fn next(&self, cancel: &AtomicBool) -> Option<(PathBuf, usize)> {
         let mut dirs = self.dirs.lock().unwrap();
         loop {
             if cancel.load(Ordering::Relaxed) {
@@ -144,7 +152,7 @@ impl WorkQueue {
         }
     }
 
-    fn push(&self, found: Vec<(PathBuf, usize)>) {
+    pub(crate) fn push(&self, found: Vec<(PathBuf, usize)>) {
         if found.is_empty() {
             return;
         }
@@ -153,7 +161,7 @@ impl WorkQueue {
         self.ready.notify_all();
     }
 
-    fn finished_one(&self) {
+    pub(crate) fn finished_one(&self) {
         if self.pending.fetch_sub(1, Ordering::AcqRel) == 1 {
             // Take the lock so a worker between its checks cannot miss this.
             let _guard = self.dirs.lock().unwrap();
@@ -190,11 +198,7 @@ pub fn scan(root: &Path, options: &ScanOptions, progress: &ScanProgress) -> std:
         }
     }
 
-    let queue = WorkQueue {
-        dirs: Mutex::new(top_dirs.iter().cloned().enumerate().map(|(i, d)| (d, i)).collect()),
-        ready: Condvar::new(),
-        pending: AtomicUsize::new(top_dirs.len()),
-    };
+    let queue = WorkQueue::new(top_dirs.iter().cloned().enumerate().map(|(i, d)| (d, i)).collect());
 
     let per_thread: Vec<HashMap<usize, Tally>> = std::thread::scope(|s| {
         let workers: Vec<_> = (0..options.threads.max(1))

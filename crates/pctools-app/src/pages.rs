@@ -434,38 +434,44 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
         _ if running => app.scan.previous.clone(),
         _ => None,
     };
-    if let Some(usage) = usage {
-        ui.add_space(8.0);
-        // The previous result stays, dimmed, while the next scan runs.
-        if running {
-            ui.disable();
+    // Dimming applies to this scope only, not to the section below.
+    ui.scope(|ui| {
+        if let Some(usage) = usage {
+            ui.add_space(8.0);
+            // The previous result stays, dimmed, while the next scan runs.
+            if running {
+                ui.disable();
+            }
+            let mut open = breadcrumbs(ui, &usage.root, running);
+            ui.add_space(4.0);
+            ui.columns(2, |cols| {
+                let folder = usage_list(
+                    &mut cols[0],
+                    "Largest folders",
+                    icon::FOLDER,
+                    &usage.largest_folders,
+                    usage.total_bytes,
+                    true,
+                );
+                open = open.take().or(folder);
+                usage_list(
+                    &mut cols[1],
+                    "Largest files",
+                    icon::FILE,
+                    &usage.largest_files,
+                    usage.total_bytes,
+                    false,
+                );
+            });
+            if let Some(folder) = open {
+                app.scan.path = folder.display().to_string();
+                start_scan(app, ui.ctx());
+            }
         }
-        let mut open = breadcrumbs(ui, &usage.root, running);
-        ui.add_space(4.0);
-        ui.columns(2, |cols| {
-            let folder = usage_list(
-                &mut cols[0],
-                "Largest folders",
-                icon::FOLDER,
-                &usage.largest_folders,
-                usage.total_bytes,
-                true,
-            );
-            open = open.take().or(folder);
-            usage_list(
-                &mut cols[1],
-                "Largest files",
-                icon::FILE,
-                &usage.largest_files,
-                usage.total_bytes,
-                false,
-            );
-        });
-        if let Some(folder) = open {
-            app.scan.path = folder.display().to_string();
-            start_scan(app, ui.ctx());
-        }
-    }
+    });
+
+    let logger = Arc::clone(&app.logger);
+    crate::duplicates_view::section(&mut app.duplicates, ui, app.is_admin, &logger);
 }
 
 /// What changed since the last scan of this folder.

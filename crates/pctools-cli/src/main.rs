@@ -184,6 +184,23 @@ enum Command {
         #[arg(long)]
         drives_only: bool,
     },
+    /// Files with identical bytes, largest waste first. Hard links count
+    /// once; files only in the cloud are never downloaded. Reports only.
+    Duplicates {
+        /// Folder to search. Defaults to your user profile.
+        #[arg(long)]
+        path: Option<PathBuf>,
+        /// Groups to list; the totals always cover all of them.
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+        /// Ignore files smaller than this many MB.
+        #[arg(long, default_value_t = 1)]
+        min_size_mb: u64,
+        /// Also look in Windows, Program Files and ProgramData, where
+        /// Windows and programs keep copies on purpose.
+        #[arg(long)]
+        include_system: bool,
+    },
     /// What Windows itself keeps on the system drive (page file, restore
     /// points, Windows.old...) and what is safe to do about each.
     WindowsSpace {
@@ -605,13 +622,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             let usage = if *drives_only {
                 None
             } else {
-                let root = match path {
-                    Some(p) => p.clone(),
-                    None => std::env::var_os("USERPROFILE")
-                        .or_else(|| std::env::var_os("HOME"))
-                        .map(PathBuf::from)
-                        .context("no user profile folder; pass --path")?,
-                };
+                let root = folder_or_profile(path.as_ref())?;
                 let options = ScanOptions {
                     top: *top,
                     minimum_size: min_size_mb * 1024 * 1024,
@@ -632,6 +643,37 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             emit(cli, &report, text::storage)?;
             let skipped = report.usage.as_ref().is_some_and(|u| u.skipped_folders > 0);
             Ok(if skipped { exit::WARNING } else { exit::SUCCESS })
+        }
+        Command::Duplicates {
+            path,
+            top,
+            min_size_mb,
+            include_system,
+        } => {
+            use pctools_core::duplicates::Options;
+            let root = folder_or_profile(path.as_ref())?;
+            let options = Options {
+                minimum_size: min_size_mb.saturating_mul(1024 * 1024),
+                leave_out: if *include_system {
+                    Vec::new()
+                } else {
+                    pctools_win::duplicates::system_folders(&root)
+                },
+                ..Default::default()
+            };
+            let mut found = pctools_win::duplicates::find(&root, &options, &ScanProgress::default())
+                .with_context(|| format!("cannot search {}", root.display()))?;
+            logger.info(format!(
+                "Duplicates under {}: {} in {}, {} ms",
+                root.display(),
+                pctools_core::format::format_bytes(found.wasted),
+                pctools_core::format::count(found.group_count, "group"),
+                found.duration_ms
+            ));
+            found.groups.truncate(*top);
+            emit(cli, &found, text::duplicates)?;
+            let unread = found.skipped.unreadable > 0 || found.skipped.folders > 0 || found.skipped.no_id > 0;
+            Ok(if unread { exit::WARNING } else { exit::SUCCESS })
         }
         Command::WindowsSpace { component_store } => {
             let admin = pctools_win::is_elevated();
@@ -1419,6 +1461,17 @@ pub struct StorageReport {
     pub usage: Option<pctools_core::usage::DiskUsage>,
     /// Where each drive's use is heading, from the recorded history.
     pub forecasts: Vec<(String, pctools_core::diskhistory::Forecast)>,
+}
+
+/// `--path`, or the user's profile folder.
+fn folder_or_profile(path: Option<&PathBuf>) -> Result<PathBuf> {
+    match path {
+        Some(p) => Ok(p.clone()),
+        None => std::env::var_os("USERPROFILE")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(PathBuf::from)
+            .context("no user profile folder; pass --path"),
+    }
 }
 
 fn emit<T: Serialize + ?Sized>(cli: &Cli, value: &T, render: impl Fn(&T) -> String) -> Result<()> {

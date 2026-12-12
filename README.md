@@ -14,7 +14,7 @@ A health score with the reasons behind it, where your disk space went, a cleanup
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Diagnose](#diagnose) · [History](#history) · [Repair](#repair) · [Software](#software) · [Cleanup](#cleanup) · [Profiles and schedules](#profiles-and-schedules) · [Reports](#reports) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
+[Download](#download) · [What it checks](#what-it-checks) · [Network](#network) · [Tweaks](#tweaks) · [Diagnose](#diagnose) · [History](#history) · [Repair](#repair) · [Software](#software) · [Cleanup](#cleanup) · [Identical files](#identical-files) · [Profiles and schedules](#profiles-and-schedules) · [Reports](#reports) · [Command line](#command-line) · [Safety](#safety) · [Roadmap](#roadmap)
 
 </div>
 
@@ -54,7 +54,7 @@ The two hashes should match. If they don't, delete the file.
 | Page | What you get |
 |---|---|
 | **Dashboard** | A score out of 100, a grade, and a list of what pulled the score down, worst first. Each finding says where to go next. |
-| **Storage** | Free space per drive with a plain grade (Comfortable, Tight, Low, Critical) and a fast scan for the largest folders and files. Click any result to show it in Explorer. |
+| **Storage** | Free space per drive with a plain grade (Comfortable, Tight, Low, Critical), a fast scan for the largest folders and files, and files with identical bytes. Click any result to show it in Explorer. |
 | **Health** | Your PC's model, Windows build, CPU, memory, firmware and Secure Boot; disk health from Windows' own verdict plus wear and temperature; battery wear; crashes and disk errors from the last 7 days; and every program that starts with Windows. |
 | **Windows and hardware** (on Health) | Whether this version of Windows still gets security updates and until when, whether the PC has Microsoft's 2023 Secure Boot certificates, activation, devices with a problem in Device Manager and what their code means, memory errors, Defender exclusions that let a lot through, backups (System Restore, File History, OneDrive folder sync, BitLocker recovery keys) and, on Windows 10, whether the PC can take Windows 11. Reported only; these don't change the score. |
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
@@ -285,6 +285,19 @@ Every location goes through the same engine, with these rules:
 
 On a test tree of 194,000 files the preview took 0.3 seconds and deleting everything took 14 seconds, against 20 seconds for `rm -rf` on the same machine.
 
+## Identical files
+
+On the Storage page, **Find identical files** looks through a folder (your user folder unless you pick another) for files with exactly the same bytes, and lists them in groups, the most wasted space first. Each group opens into its copies, each with a button to show it in Explorer and one to copy its path. PC Tools never deletes, moves or links any of them; what to remove is your call.
+
+- Files are only compared with files of the same size, then by their first and last 4 KB, and then read side by side and compared byte for byte. The verdict never rests on a hash, so two different files can't be reported as the same.
+- Several names for one file (hard links) are one file: they're listed together and counted once. A file with more names than the search found is asked for all of them, so names the folder listing missed are added and names outside the folder are shown as such. A file that lives on under another name frees nothing when removed here, and the space you could get back says so.
+- Files that are only in OneDrive or another cloud, or marked offline, are counted and never opened, so nothing is downloaded. Links and junctions aren't followed. Every file is opened as the name itself and never recalled, so a link that takes a file's name mid-search is opened as a link and passed over, and a file that goes back to the cloud mid-search isn't fetched. Windows still hands over the real bytes of files it compressed (CompactOS).
+- On a drive that gives no file IDs (some network shares), hard links can't be told from copies, so files there aren't compared, and the result says how many.
+- A file that changes while it's being read is left out rather than judged.
+- The space you could get back is what the copies take on disk, so a compressed or sparse copy counts for what removing it really frees, and the copy kept is the one that takes the least. If a copy's size on disk can't be read, its full size counts and the figure says "up to".
+- Windows, Program Files, ProgramData, the Recycle Bin and System Volume Information are left out by default: Windows and programs keep copies there on purpose, and removing one breaks them. They're compared by their real paths, so a short 8.3 name or a junction doesn't get around them, and a folder whose real path can't be found isn't searched. `--include-system` on the command line looks there too.
+- Files under 1 MB are skipped unless you choose otherwise; empty files are never compared.
+
 ## Profiles and schedules
 
 Tick some actions on the Maintenance page, type a name and press **Save ticked as a profile**. Your profile then sits next to Quick and Storage, works with `--profile` on the command line, and follows the same rule: actions that can't be undone are never part of one. Profiles are kept in `%LOCALAPPDATA%\PCTools\profiles.json`.
@@ -306,6 +319,8 @@ pctools-cli                          # health report (the default)
 pctools-cli health --days 30         # look back 30 days for crashes
 pctools-cli storage                  # drives, then scan your user folder
 pctools-cli storage --path D:\ --top 50
+pctools-cli duplicates                       # identical files in your user folder
+pctools-cli duplicates --path D:\Photos --min-size-mb 10
 pctools-cli security
 pctools-cli system
 pctools-cli startup
@@ -460,8 +475,8 @@ Riskier features come later, and each version stops for testing before the next 
 
 ### v0.10: Smooth
 
-- A duplicate file finder that never counts hard links twice and never downloads cloud-only files.
-- A latency and throttling check for audio crackle and stutter.
+- A duplicate file finder that never counts hard links twice and never downloads cloud-only files. ✅
+- A latency and throttling check for audio crackle and stutter. ✅
 - Guided checks for stutter, audio problems and Wi-Fi drops.
 
 ### v1.0: Trust release

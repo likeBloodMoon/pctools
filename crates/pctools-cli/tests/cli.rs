@@ -86,6 +86,130 @@ fn a_missing_folder_fails_with_exit_2() {
 }
 
 #[test]
+fn duplicates_as_json_and_text() {
+    let dir = std::env::temp_dir().join(format!("pctools-cli-dupes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    let bytes: Vec<u8> = (0..2 * 1024 * 1024u32).map(|i| (i % 253) as u8).collect();
+    let mut other = bytes.clone();
+    other[1024 * 1024] ^= 1;
+    std::fs::write(dir.join("a.bin"), &bytes).unwrap();
+    std::fs::write(dir.join("sub/b.bin"), &bytes).unwrap();
+    std::fs::write(dir.join("c.bin"), &bytes).unwrap();
+    std::fs::write(dir.join("different.bin"), &other).unwrap();
+    std::fs::write(dir.join("small.txt"), b"hello").unwrap();
+    std::fs::hard_link(dir.join("a.bin"), dir.join("sub/a-link.bin")).unwrap();
+
+    let out = cli().args(["duplicates", "--json", "--path"]).arg(&dir).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON on stdout");
+    for key in [
+        "root",
+        "minimum_size",
+        "groups",
+        "group_count",
+        "copies",
+        "wasted",
+        "estimated",
+        "files",
+        "skipped",
+        "left_out",
+        "root_left_out",
+        "cancelled",
+        "duration_ms",
+    ] {
+        assert!(json.get(key).is_some(), "{key} missing: {json}");
+    }
+    for key in ["not_on_this_pc", "special", "unreadable", "changed", "folders", "no_id"] {
+        assert_eq!(json["skipped"][key], 0, "{key}");
+    }
+    assert_eq!(json["minimum_size"], 1024 * 1024);
+    assert_eq!((json["group_count"].as_u64(), json["copies"].as_u64()), (Some(1), Some(3)));
+    assert_eq!(json["wasted"], 2 * bytes.len());
+    assert_eq!(
+        (json["estimated"].as_bool(), json["root_left_out"].as_bool()),
+        (Some(false), Some(false))
+    );
+    assert_eq!(json["files"], 5, "every name over 1 MB, the hard link included");
+    let group = &json["groups"][0];
+    assert_eq!(group["size"], bytes.len());
+    assert_eq!(group["wasted"], 2 * bytes.len());
+    let files = group["files"].as_array().unwrap();
+    assert_eq!(files.len(), 3);
+    let linked = files
+        .iter()
+        .find(|f| f["names"].as_array().unwrap().len() == 2)
+        .expect("hard link listed with its file");
+    assert_eq!(linked["links"], 2);
+    assert!(
+        files
+            .iter()
+            .all(|f| f["names"][0].is_string() && f["elsewhere"].as_array().is_some_and(Vec::is_empty) && f["on_disk"].as_u64().is_some())
+    );
+
+    // --top limits the list, never the totals.
+    let out = cli()
+        .args(["duplicates", "--json", "--top", "0", "--path"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["groups"].as_array().unwrap().len(), 0);
+    assert_eq!(json["group_count"], 1);
+    assert_eq!(json["wasted"], 2 * bytes.len());
+
+    let out = cli().args(["duplicates", "--path"]).arg(&dir).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("4.0 MB could be freed by keeping one of each: 3 files in 1 group."),
+        "{text}"
+    );
+    assert!(text.contains("the same file (a hard link)"), "{text}");
+
+    let out = cli()
+        .args(["duplicates", "--min-size-mb", "3", "--path"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("No files of 3.0 MB or larger here."));
+
+    // A folder Windows and programs keep copies in says so instead of
+    // claiming it holds nothing.
+    let out = cli()
+        .env("ProgramData", &dir)
+        .args(["duplicates", "--path"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains(&format!(
+            "{} is left out because Windows and programs keep copies there on purpose",
+            dir.display()
+        )),
+        "{text}"
+    );
+    let out = cli()
+        .env("ProgramData", &dir)
+        .args(["duplicates", "--include-system", "--json", "--path"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["group_count"], 1, "--include-system looks there");
+
+    let out = cli()
+        .args(["duplicates", "--path", "definitely-not-a-folder-xyz"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("cannot search"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn unknown_profiles_fail_with_exit_2() {
     let out = cli().args(["--profile", "NoSuchProfile", "--preview"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));
