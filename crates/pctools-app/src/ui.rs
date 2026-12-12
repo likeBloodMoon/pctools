@@ -754,8 +754,17 @@ pub fn meter(ui: &mut Ui, fraction: f32, width: f32, color: Color32) {
     painter.rect_filled(filled, CornerRadius::same(3), color);
 }
 
-/// A tile for the dashboard grid: icon, label, big value, detail.
-pub fn stat_tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &str, level: Level) -> Response {
+/// A tile for a grid of figures: icon, label, big value, detail.
+pub fn stat_tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &str, level: Level) {
+    tile(ui, glyph, label, value, detail, level, false);
+}
+
+/// A [`stat_tile`] that opens where its figure is acted on.
+pub fn stat_link(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &str, level: Level) -> Response {
+    tile(ui, glyph, label, value, detail, level, true)
+}
+
+fn tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &str, level: Level, link: bool) -> Response {
     let pal = p();
     let id = ui.next_auto_id();
     let hover = hover_amount(ui, id);
@@ -801,6 +810,11 @@ pub fn stat_tile(ui: &mut Ui, glyph: &str, label: &str, value: &str, detail: &st
             ui.add(egui::Label::new(RichText::new(detail).small().color(pal.text3)).truncate());
         })
         .response;
+    // A tile that goes nowhere is no stop for the keyboard and doesn't
+    // light up under the pointer.
+    if !link {
+        return response;
+    }
     let response = click_over(ui, &response);
     remember_hover(ui, id, &response);
     focus_ring(ui, &response, response.rect);

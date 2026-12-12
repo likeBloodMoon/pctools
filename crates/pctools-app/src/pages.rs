@@ -164,7 +164,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                 ),
                 None => ("–".into(), "Drives not read".into(), Level::Neutral),
             };
-            if ui::stat_tile(&mut cols[0], icon::HARD_DRIVES, "Storage", &value, &detail, level).clicked() {
+            if ui::stat_link(&mut cols[0], icon::HARD_DRIVES, "Storage", &value, &detail, level).clicked() {
                 go = Some(Page::Storage);
             }
             let (value, detail, level) = match &report.security {
@@ -179,7 +179,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                 ),
                 None => ("–".into(), "Not read".into(), Level::Neutral),
             };
-            if ui::stat_tile(&mut cols[1], icon::SHIELD_CHECK, "Security", &value, &detail, level).clicked() {
+            if ui::stat_link(&mut cols[1], icon::SHIELD_CHECK, "Security", &value, &detail, level).clicked() {
                 go = Some(Page::Health);
             }
             let (value, detail, level): (String, String, Level) = match crashes {
@@ -191,7 +191,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                 ),
                 None => ("–".into(), "Not read".into(), Level::Neutral),
             };
-            if ui::stat_tile(&mut cols[2], icon::HEARTBEAT, "Stability", &value, &detail, level).clicked() {
+            if ui::stat_link(&mut cols[2], icon::HEARTBEAT, "Stability", &value, &detail, level).clicked() {
                 go = Some(Page::Health);
             }
             let level = if report.startup_count > 15 {
@@ -199,7 +199,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
             } else {
                 Level::Neutral
             };
-            if ui::stat_tile(
+            if ui::stat_link(
                 &mut cols[3],
                 icon::ROCKET_LAUNCH,
                 "Startup",

@@ -140,41 +140,48 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
 
     let mut go = false;
     ui::card(ui, |ui| {
+        let (path, minimum, progress) = (&mut v.path, &mut v.minimum, &v.progress);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(icon::FOLDER_OPEN).size(18.0));
-            let edit = ui.add_enabled(
-                !running,
-                egui::TextEdit::singleline(&mut v.path)
-                    .desired_width((ui.available_width() - 430.0).max(160.0))
-                    .margin(egui::vec2(8.0, 6.0)),
-            );
-            edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, !running, "Folder to search"));
-            if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !running {
-                go = true;
-            }
-            ui.add_enabled_ui(!running, |ui| {
-                ui.push_id("minimum", |ui| {
-                    ui.allocate_ui(egui::vec2(196.0, 32.0), |ui| {
-                        ui::segmented(
-                            ui,
-                            &mut v.minimum,
-                            &[
-                                (1 << 20, "1 MB", "Files of 1 MB and larger"),
-                                (10 << 20, "10 MB", "Files of 10 MB and larger"),
-                                (100 << 20, "100 MB", "Files of 100 MB and larger"),
-                            ],
-                        );
+            ui.label(RichText::new(icon::FOLDER_OPEN).size(18.0).color(p().text2));
+            let entered = ui::beside_controls(
+                ui,
+                |ui| {
+                    let edit = ui.add_enabled(
+                        !running,
+                        egui::TextEdit::singleline(path)
+                            .desired_width(ui.available_width())
+                            .margin(egui::vec2(8.0, 6.0)),
+                    );
+                    edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, !running, "Folder to search"));
+                    edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !running
+                },
+                |ui| {
+                    ui::help_button(ui, HELP);
+                    if running {
+                        if ui::button(ui, icon::STOP, "Stop").clicked() {
+                            progress.cancel.store(true, Ordering::Relaxed);
+                        }
+                    } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
+                        go = true;
+                    }
+                    ui.add_enabled_ui(!running, |ui| {
+                        ui.push_id("minimum", |ui| {
+                            ui.allocate_ui(egui::vec2(196.0, 32.0), |ui| {
+                                ui::segmented(
+                                    ui,
+                                    minimum,
+                                    &[
+                                        (1 << 20, "1 MB", "Files of 1 MB and larger"),
+                                        (10 << 20, "10 MB", "Files of 10 MB and larger"),
+                                        (100 << 20, "100 MB", "Files of 100 MB and larger"),
+                                    ],
+                                );
+                            });
+                        });
                     });
-                });
-            });
-            if running {
-                if ui::button(ui, icon::STOP, "Stop").clicked() {
-                    v.progress.cancel.store(true, Ordering::Relaxed);
-                }
-            } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
-                go = true;
-            }
-            ui::help_button(ui, HELP);
+                },
+            );
+            go |= entered;
         });
         ui.add_space(6.0);
         status(v, ui, is_admin);
@@ -192,13 +199,12 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
         && !found.groups.is_empty()
     {
         ui.add_space(8.0);
-        ui.scope(|ui| {
-            // The previous result stays, dimmed, while the next search runs.
-            if running {
-                ui.disable();
-            }
-            groups(v, ui, &found);
-        });
+        // The previous result stays while the next search runs, said in
+        // words: dimmed, its text would be too faint to read.
+        if running {
+            ui::caption(ui, "The last search's result, until this one finishes:");
+        }
+        groups(v, ui, &found);
     }
 }
 
@@ -400,8 +406,9 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
         n => description.push_str(&format!(", {n} take less on disk")),
     }
     ui.style_mut().interaction.selectable_labels = false;
-    let row = ui::settings_row(ui, icon::COPY, &name, &description, |ui| {
-        ui.label(RichText::new(if open { icon::CARET_UP } else { icon::CARET_DOWN }).color(pal.text2));
+    let mut toggle = false;
+    ui::settings_row(ui, icon::COPY, &name, &description, |ui| {
+        toggle = ui::caret(ui, open, "Show every copy").clicked();
         ui::fixed(ui, 96.0, egui::Align::Min, |ui| {
             if linked {
                 ui::badge(ui, "Hard link", pal.accent_text);
@@ -416,23 +423,7 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
                 })
         });
     });
-    let row = row
-        .interact(egui::Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(if open { "Hide the copies" } else { "Show every copy" });
-    row.widget_info(|| {
-        egui::WidgetInfo::labeled(
-            egui::Role::Button,
-            true,
-            format!(
-                "{name}: {description}. {}{} could be freed.",
-                up_to(g.estimated),
-                format_bytes(g.wasted)
-            ),
-        )
-    });
-    ui::focus_ring(ui, &row, row.rect);
-    if row.clicked() {
+    if toggle {
         if open {
             v.open.remove(&key);
         } else {
@@ -490,40 +481,39 @@ fn path_line(ui: &mut Ui, glyph: &str, path: &Path, prefix: &str) {
     let pal = p();
     let full = path.display().to_string();
     ui.horizontal(|ui| {
-        let font = FontId::proportional(13.0);
         ui.label(RichText::new(glyph).color(pal.text2));
-        let color = if prefix.is_empty() {
-            pal.text
-        } else {
-            ui.label(RichText::new(prefix).font(font.clone()).color(pal.text2));
-            pal.text2
-        };
-        // Room for the two buttons on the right.
-        let room = (ui.available_width() - 76.0).max(80.0);
-        let shown = elide_middle(ui, &full, &font, room);
-        let label = ui
-            .add(egui::Label::new(RichText::new(shown).font(font).color(color)).sense(egui::Sense::click()))
-            .on_hover_text(format!("{full}\nClick to show in Explorer"))
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if label.clicked() {
-            widgets::reveal_in_explorer(path);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let copy = ui
-                .small_button(RichText::new(icon::COPY).color(pal.text2))
-                .on_hover_text("Copy the path");
-            copy.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Copy the path"));
-            if copy.clicked() {
-                ui.ctx().copy_text(full.clone());
-            }
-            let reveal = ui
-                .small_button(RichText::new(icon::ARROW_SQUARE_OUT).color(pal.text2))
-                .on_hover_text("Show in Explorer");
-            reveal.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show in Explorer"));
-            if reveal.clicked() {
-                widgets::reveal_in_explorer(path);
-            }
-        });
+        ui::beside_controls(
+            ui,
+            |ui| {
+                ui.horizontal(|ui| {
+                    let font = FontId::proportional(13.0);
+                    let color = if prefix.is_empty() {
+                        pal.text
+                    } else {
+                        ui.label(RichText::new(prefix).font(font.clone()).color(pal.text2));
+                        pal.text2
+                    };
+                    let shown = elide_middle(ui, &full, &font, ui.available_width().max(80.0));
+                    // The pointer's shortcut to the button beside it, not a
+                    // second stop for the keyboard.
+                    let label = ui
+                        .add(egui::Label::new(RichText::new(shown).font(font).color(color)).sense(egui::Sense::CLICK))
+                        .on_hover_text(format!("{full}\nClick to show in Explorer"))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if label.clicked() {
+                        widgets::reveal_in_explorer(path);
+                    }
+                });
+            },
+            |ui| {
+                if ui::icon_button(ui, icon::COPY, 16.0, "Copy the path").clicked() {
+                    ui.ctx().copy_text(full.clone());
+                }
+                if ui::icon_button(ui, icon::ARROW_SQUARE_OUT, 16.0, "Show in Explorer").clicked() {
+                    widgets::reveal_in_explorer(path);
+                }
+            },
+        );
     });
 }
 

@@ -492,12 +492,14 @@ mod tests {
     /// Every pair of text colour and the surface it is drawn on, named.
     fn pairs(pal: &Palette) -> Vec<(String, Color32, Color32)> {
         let hovered_row = pal.card.lerp_to_gamma(pal.control_hover, 0.5);
+        // Charts draw their axes, reference tags and tips on the card too.
         let surfaces = [
             ("base", pal.base),
             ("card", pal.card),
             ("hovered row", hovered_row),
+            ("hovered tile", pal.card.lerp_to_gamma(pal.control_hover, 0.6)),
             ("row details", pal.recessed()),
-            ("table stripe", over(pal.subtle, pal.card)),
+            ("table stripe or fact tile", over(pal.subtle, pal.card)),
             ("chosen item", over(pal.accent_wash(), pal.base)),
             ("chosen card", over(pal.accent_wash(), pal.card)),
         ];

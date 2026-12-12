@@ -114,17 +114,20 @@ fn measuring(v: &mut LatencyView, ui: &mut Ui) {
     let mut stop = false;
     ui::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui::working(
+            ui::beside_controls(
                 ui,
-                &format!(
-                    "Measuring… {:.0} of {DEFAULT_SECS} s, {:.0} s left",
-                    elapsed.min(total),
-                    (total - elapsed).max(0.0)
-                ),
+                |ui| {
+                    ui::working(
+                        ui,
+                        &format!(
+                            "Measuring… {:.0} of {DEFAULT_SECS} s, {:.0} s left",
+                            elapsed.min(total),
+                            (total - elapsed).max(0.0)
+                        ),
+                    )
+                },
+                |ui| stop = ui::button(ui, icon::STOP, "Stop").clicked(),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                stop = ui::button(ui, icon::STOP, "Stop").clicked();
-            });
         });
         ui.add_space(6.0);
         ui::meter(ui, (elapsed / total).clamp(0.0, 1.0) as f32, ui.available_width(), p().accent);
@@ -172,23 +175,23 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
     ui::hero_card(ui, tone.color(), |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(tone.icon()).size(26.0).color(tone.color()));
-            ui.vertical(|ui| {
-                ui.set_max_width((ui.available_width() - 190.0).max(240.0));
-                ui.label(RichText::new(r.verdict()).font(theme::semibold(16.0)).color(pal.text));
-                let when = if r.stopped {
-                    format!(
-                        "Stopped early: these results cover {:.1} of {} seconds.",
-                        r.measured_ms as f64 / 1000.0,
-                        r.planned_secs
-                    )
-                } else {
-                    format!("Measured for {} seconds.", r.planned_secs)
-                };
-                ui::caption(ui, &when);
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                again = ui::button(ui, icon::ARROWS_CLOCKWISE, "Measure again").clicked();
-            });
+            ui::beside_controls(
+                ui,
+                |ui| {
+                    ui.label(RichText::new(r.verdict()).font(theme::semibold(16.0)).color(pal.text));
+                    let when = if r.stopped {
+                        format!(
+                            "Stopped early: these results cover {:.1} of {} seconds.",
+                            r.measured_ms as f64 / 1000.0,
+                            r.planned_secs
+                        )
+                    } else {
+                        format!("Measured for {} seconds.", r.planned_secs)
+                    };
+                    ui::caption(ui, &when);
+                },
+                |ui| again = ui::button(ui, icon::ARROWS_CLOCKWISE, "Measure again").clicked(),
+            );
         });
     });
     ui.add_space(12.0);
