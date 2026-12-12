@@ -167,9 +167,13 @@ fn rank(e: &Entry, query: &str) -> Option<u8> {
     if !q.split_whitespace().all(|w| all.contains(w)) {
         return None;
     }
-    // A guided check answers its symptom words, ahead of any page about them.
+    // A guided check answers its symptom words, ahead of any page about
+    // them, but only whole words: "st" is still the start of "Startup".
     if matches!(e.target, Target::Guide(_)) {
-        return Some(0);
+        let words = format!("{title} {}", e.words.to_lowercase());
+        if q.split_whitespace().any(|w| words.split_whitespace().any(|x| x == w)) {
+            return Some(0);
+        }
     }
     let base = if title.starts_with(&q) {
         0
@@ -379,5 +383,12 @@ mod tests {
             assert_eq!(find(word)[0], guide, "{word}: {:?}", find(word));
         }
         assert_eq!(find("diagnose")[0], "Diagnose");
+        // Part of a word typed so far doesn't jump the guides ahead.
+        let st = find("st");
+        let at = |t: &str| st.iter().position(|x| x == t);
+        assert!(at("Startup apps") < at("Games or video stutter"), "{st:?}");
+        let c = find("c");
+        let guides = ["Games or video stutter", "Sound crackles or cuts out", "Wi-Fi keeps dropping"];
+        assert!(c.iter().take(3).all(|t| !guides.contains(&t.as_str())), "{c:?}");
     }
 }

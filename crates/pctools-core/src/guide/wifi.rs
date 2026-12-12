@@ -79,6 +79,9 @@ pub struct WifiReading {
     pub problem: Option<u32>,
     /// Disconnects in the last `days` days, newest first.
     pub disconnects: Option<Vec<Disconnect>>,
+    /// Set when PC Tools stopped reading at this many disconnects, so the
+    /// count is of the newest ones only.
+    pub read_limit: Option<usize>,
     /// The oldest event Windows' Wi-Fi log still holds, so a count can say
     /// how far back it reaches; `None` when the log holds none.
     pub log_oldest: Option<DateTime<Local>>,
@@ -112,9 +115,14 @@ pub fn parse_standby(xml: &str) -> Option<Wake> {
         return None;
     }
     let woke = time?;
-    let us = crate::boot::data(xml, "DurationInUs")?.trim().parse::<i64>().ok()?;
+    // A corrupt length past the calendar gives no stretch, not a panic.
+    let us = crate::boot::data(xml, "DurationInUs")?
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|&us| us >= 0)?;
     Some(Wake {
-        slept: Some(woke - Duration::microseconds(us)),
+        slept: Some(woke.checked_sub_signed(Duration::microseconds(us))?),
         woke: Some(woke),
         kind: crate::sleep::WakeKind::Unknown,
         source: String::new(),
@@ -145,31 +153,41 @@ fn drops<'a>(r: &'a WifiReading, all: &'a [Disconnect]) -> (Vec<&'a Disconnect>,
 enum Span {
     All,
     Since(DateTime<Local>),
+    /// Less than a day: too little to call a clean result.
+    Short(DateTime<Local>),
     /// The log holds no events at all.
     Empty,
+    /// Its oldest event is dated in the future, after a clock change.
+    Unknown,
 }
 
-fn span(r: &WifiReading, all: &[Disconnect]) -> Span {
-    let oldest = r.log_oldest.or_else(|| all.iter().filter_map(|d| d.time).min());
-    match oldest {
+/// From the earliest of the log's oldest event and the disconnects, so a
+/// record dated in the future can't make the log look shorter.
+fn span(r: &WifiReading, all: &[Disconnect], now: DateTime<Local>) -> Span {
+    let earliest = [r.log_oldest, all.iter().filter_map(|d| d.time).min()].into_iter().flatten().min();
+    match earliest {
         None => Span::Empty,
-        Some(t) if t <= Local::now() - Duration::days(i64::from(r.days)) => Span::All,
+        Some(t) if t > now => Span::Unknown,
+        Some(t) if t <= now - Duration::days(i64::from(r.days)) => Span::All,
+        Some(t) if now - t < Duration::days(1) => Span::Short(t),
         Some(t) => Span::Since(t),
     }
 }
 
-/// "in the last 7 days", "in the 2 days Windows' Wi-Fi log goes back".
-fn period(span: Span, days: u32) -> String {
+/// "12 minutes", "30 hours", "3 days".
+fn reach(t: DateTime<Local>, now: DateTime<Local>) -> String {
+    let minutes = (now - t).num_minutes().max(1);
+    match minutes {
+        m if m < 60 => crate::format::count(m as u64, "minute"),
+        m if m < 48 * 60 => crate::format::count((m / 60) as u64, "hour"),
+        m => crate::format::count((m / (24 * 60)) as u64, "day"),
+    }
+}
+
+/// "in the last 7 days", "in the 2 days the Wi-Fi log goes back".
+fn period(span: Span, days: u32, now: DateTime<Local>) -> String {
     match span {
-        Span::Since(t) => {
-            let hours = (Local::now() - t).num_hours().max(1);
-            let reach = if hours >= 48 {
-                crate::format::count((hours / 24) as u64, "day")
-            } else {
-                crate::format::count(hours as u64, "hour")
-            };
-            format!("in the {reach} Windows' Wi-Fi log goes back")
-        }
+        Span::Since(t) | Span::Short(t) => format!("in the {} the Wi-Fi log goes back", reach(t, now)),
         _ => format!("in the last {days} days"),
     }
 }
@@ -207,10 +225,17 @@ fn disconnect_step(r: &WifiReading, counted: &[&Disconnect], sleep: usize, when:
     if let Some(t) = counted.iter().filter_map(|d| d.time).max() {
         detail.push_str(&format!(" The last was on {}.", t.format("%-d %b at %H:%M")));
     }
+    let at_least = match r.read_limit {
+        Some(limit) => {
+            detail.push_str(&format!(" PC Tools read only the newest {limit} disconnects, so there were more."));
+            "at least "
+        }
+        None => "",
+    };
     Some(
         step(
             Severity::Info,
-            format!("Wi-Fi disconnected {} {when}", crate::format::times(n as u64)),
+            format!("Wi-Fi disconnected {at_least}{} {when}", crate::format::times(n as u64)),
             detail,
             Some(Go::Network),
         )
@@ -332,13 +357,13 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
             .about("network/wifi-channel"),
         );
     }
-    let saving = "Its \"Power Saving Mode\" for wireless adapters lets the adapter sleep briefly between transmissions. Microsoft notes that with routers that don't support this, the connection can drop.";
+    let saving = "The power plan's \"Power Saving Mode\" for wireless adapters lets the adapter sleep briefly between transmissions. Microsoft notes that with routers that don't support this, the connection can drop.";
     let path = "Power Options, Change plan settings, Change advanced power settings, Wireless Adapter Settings";
     if r.power_saving_ac.is_some_and(|v| v > 0) {
         findings.push(
             step(
                 Severity::Caution,
-                "The power plan lets Wi-Fi save power when plugged in",
+                "Plugged in, Wi-Fi is set to save power",
                 format!("{saving} Set Plugged in to Maximum Performance under {path}."),
                 Some(Go::PowerOptions),
             )
@@ -349,7 +374,7 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
         findings.push(
             step(
                 Severity::Info,
-                "On battery, the power plan lets Wi-Fi save power",
+                "On battery, Wi-Fi is set to save power",
                 format!("{saving} If the drops happen mostly on battery, set On battery to Maximum Performance under {path}."),
                 Some(Go::PowerOptions),
             )
@@ -371,8 +396,10 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
     findings.extend(r.driver.as_ref().and_then(|d| old_driver(d, "Wi-Fi drops")));
     let mut checked = String::new();
     let mut counted_all = false;
+    let mut short = false;
+    let now = Local::now();
     if let Some(all) = &r.disconnects {
-        match span(r, all) {
+        match span(r, all, now) {
             Span::Empty => notes.push(
                 step(
                     Severity::Info,
@@ -382,19 +409,33 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
                 )
                 .about("network/wifi-disconnects"),
             ),
+            Span::Unknown => notes.push(
+                step(
+                    Severity::Info,
+                    "Windows' Wi-Fi log has dates in the future",
+                    "Its oldest event is dated later than now, as after a change of the PC's clock, so how far back it goes is unknown and disconnects weren't counted.",
+                    Some(Go::Network),
+                )
+                .about("network/wifi-disconnects"),
+            ),
             span => {
-                counted_all = true;
-                let when = period(span, r.days);
+                if let Span::Short(t) = span {
+                    short = true;
+                    checked = format!("Windows' Wi-Fi log only goes back {}. ", reach(t, now));
+                } else {
+                    counted_all = true;
+                }
+                let when = period(span, r.days, now);
                 let (counted, sleep) = drops(r, all);
                 findings.extend(disconnect_step(r, &counted, sleep, &when));
                 if counted.is_empty() {
-                    checked = match sleep {
+                    checked.push_str(&match sleep {
                         0 => format!("Windows logged no Wi-Fi disconnects {when}. "),
                         n => format!(
                             "Windows logged {} {when}, all {SLEEP_APART}, which is normal. ",
                             crate::format::count(n as u64, "Wi-Fi disconnect")
                         ),
-                    };
+                    });
                 }
             }
         }
@@ -419,11 +460,15 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
     }
     checked.push_str("PC Tools can't see the router, its settings or its log, or other devices on the network.");
     // The signal and the disconnects are what a clean result rests on.
-    let missing: Vec<&str> = [(status.connection.is_none(), "the signal"), (!counted_all, "the disconnects")]
-        .iter()
-        .filter(|m| m.0)
-        .map(|m| m.1)
-        .collect();
+    let missing: Vec<&str> = [
+        (status.connection.is_none(), "the signal"),
+        (short, "a full day of disconnects"),
+        (!counted_all && !short, "the disconnects"),
+    ]
+    .iter()
+    .filter(|m| m.0)
+    .map(|m| m.1)
+    .collect();
     if !missing.is_empty() && !findings.is_empty() {
         checked = format!("{} couldn't be checked. {checked}", capital(&listing(&missing)));
     }

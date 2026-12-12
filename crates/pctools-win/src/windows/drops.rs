@@ -148,9 +148,7 @@ fn disconnects(r: &mut WifiReading) {
             let all: Vec<_> = events.iter().filter_map(|x| parse_disconnect(x)).collect();
             r.log_oldest = oldest;
             // Past the limit, the count covers only the newest ones.
-            if events.len() >= MAX_DISCONNECTS {
-                r.log_oldest = all.iter().filter_map(|d| d.time).min().max(oldest);
-            }
+            r.read_limit = (events.len() >= MAX_DISCONNECTS).then_some(MAX_DISCONNECTS);
             r.disconnects = Some(all);
         }
         Err(e) => note(&mut r.notes, format!("Windows' Wi-Fi log couldn't be read: {e:#}")),
@@ -200,7 +198,7 @@ fn power(r: &mut WifiReading) {
 /// A network adapter's driver and Windows' problem code for it, through
 /// the device instance ID its GUID leads to, and notes on what couldn't
 /// be read.
-pub fn adapter_device(guid: &str) -> (Option<Driver>, Option<u32>, Vec<String>) {
+pub(crate) fn adapter_device(guid: &str) -> (Option<Driver>, Option<u32>, Vec<String>) {
     let mut notes = Vec::new();
     let id = query_in::<NetworkAdapter>(
         "ROOT\\CIMV2",
@@ -252,5 +250,21 @@ mod tests {
             r"PCI\\VEN_8086&DEV_A0F0\\3&11583659&0&A3"
         );
         assert_eq!(wql("it's"), r"it\'s");
+    }
+
+    /// The way from an adapter's GUID to its device, on the adapter the PC
+    /// is connected through: CI runners have no Wi-Fi to try it on.
+    #[test]
+    fn an_adapter_leads_to_its_driver_and_state() {
+        let adapters = super::super::WindowsNet.adapters().expect("adapters");
+        let Some(a) = pctools_core::net::primary_adapter(&adapters) else {
+            println!("not connected, nothing to follow");
+            return;
+        };
+        let (driver, problem, notes) = adapter_device(&a.id);
+        println!("{} ({}): {driver:?}, problem {problem:?}, notes {notes:?}", a.description, a.id);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(problem, Some(0));
+        assert!(driver.is_some_and(|d| !d.device.is_empty()));
     }
 }

@@ -89,7 +89,7 @@ use wmi::WMIConnection;
 use pctools_core::model::{BatteryInfo, DiskHealth, DiskSpace, EventSummary, SecurityStatus, StartupItem, SystemInfo};
 use pctools_core::probe::SystemProbe;
 
-pub use drops::{adapter_device, wifi_reading};
+pub use drops::wifi_reading;
 pub use elevation::{is_elevated, relaunch_as_admin};
 pub use net::{WindowsNet, dns_config, wifi_status};
 pub use registry::WinRegistry;

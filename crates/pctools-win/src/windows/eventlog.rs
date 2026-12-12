@@ -18,10 +18,21 @@ struct Handle(EVT_HANDLE);
 
 impl Drop for Handle {
     fn drop(&mut self) {
-        // SAFETY: the handle came from EvtQuery or EvtNext and is closed once.
+        // SAFETY: the handle came from EvtQuery, EvtNext or
+        // EvtOpenChannelConfig and is closed once.
         unsafe {
             let _ = EvtClose(self.0);
         }
+    }
+}
+
+/// Why a channel couldn't be opened, in words.
+fn unopened(e: windows::core::Error, channel: &str) -> anyhow::Error {
+    // ERROR_EVT_CHANNEL_NOT_FOUND: Server and some trimmed editions never had it.
+    if e.code().0 as u32 == 0x8007_3A9F {
+        anyhow::anyhow!("this edition of Windows doesn't keep that log")
+    } else {
+        anyhow::Error::new(e).context(format!("could not open the {channel} log"))
     }
 }
 
@@ -42,7 +53,7 @@ pub fn enabled(channel: &str) -> Result<bool> {
     // property is a boolean, which fits the one EVT_VARIANT given, and
     // its type is checked before the value is read.
     unsafe {
-        let config = Handle(EvtOpenChannelConfig(None, &HSTRING::from(channel), 0)?);
+        let config = Handle(EvtOpenChannelConfig(None, &HSTRING::from(channel), 0).map_err(|e| unopened(e, channel))?);
         let mut value = EVT_VARIANT::default();
         let mut used = 0u32;
         EvtGetChannelConfigProperty(
@@ -68,14 +79,8 @@ fn read(channel: &str, query: &str, max: usize, direction: u32) -> Result<Vec<St
     // the first EvtRender call and the returned length is checked.
     unsafe {
         let results = Handle(
-            EvtQuery(None, &HSTRING::from(channel), &HSTRING::from(query), QUERY_CHANNEL_PATH | direction).map_err(|e| {
-                // ERROR_EVT_CHANNEL_NOT_FOUND: Server and some trimmed editions never had it.
-                if e.code().0 as u32 == 0x8007_3A9F {
-                    anyhow::anyhow!("this edition of Windows doesn't keep that log")
-                } else {
-                    anyhow::Error::new(e).context(format!("could not open the {channel} log"))
-                }
-            })?,
+            EvtQuery(None, &HSTRING::from(channel), &HSTRING::from(query), QUERY_CHANNEL_PATH | direction)
+                .map_err(|e| unopened(e, channel))?,
         );
         let mut out = Vec::new();
         let mut batch = [0isize; 32];
@@ -127,6 +132,7 @@ mod tests {
         let (_, now) = pctools_core::boot::header(&newest[0]);
         println!("System log from {then:?} to {now:?}");
         assert!(then.is_some() && then <= now);
-        assert!(enabled("No-Such-Log/Operational").is_err());
+        let missing = enabled("No-Such-Log/Operational").expect_err("no such log");
+        assert_eq!(missing.to_string(), "this edition of Windows doesn't keep that log");
     }
 }
