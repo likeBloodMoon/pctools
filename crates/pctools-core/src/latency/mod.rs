@@ -595,7 +595,7 @@ impl LatencyReport {
     pub fn verdict(&self) -> String {
         let secs = self.measured_ms as f64 / 1000.0;
         let prefix = if self.stopped {
-            format!("Stopped after {secs:.0} s. ")
+            format!("Stopped after {secs:.1} s. ")
         } else {
             String::new()
         };

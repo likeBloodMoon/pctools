@@ -301,7 +301,7 @@ fn a_stopped_measurement() {
     assert_eq!(r.lateness.as_ref().map(|l| l.per_second_us.len()), Some(1));
     assert_eq!(
         r.verdict(),
-        "Stopped after 0 s. Nothing held programs up; whether the processor was slowed down couldn't be read."
+        "Stopped after 0.4 s. Nothing held programs up; whether the processor was slowed down couldn't be read."
     );
     // Stopped before the first wake-up.
     assert_eq!(Lateness::from_samples(&[], 0), None);
@@ -310,14 +310,14 @@ fn a_stopped_measurement() {
         measured_ms: 2,
         ..Default::default()
     };
-    assert_eq!(r.verdict(), "Stopped after 0 s. Nothing was measured.");
+    assert_eq!(r.verdict(), "Stopped after 0.0 s. Nothing was measured.");
     // Stopped after six seconds of fifteen.
     let mut r = report(Lateness::from_samples(&wakes(6, |_| 3000), 6000), vec![quiet_second(); 6]);
     r.stopped = true;
     r.measured_ms = 6000;
     assert!(
         r.verdict()
-            .starts_with("Stopped after 6 s. Programs were held up for as long as 3.0 ms")
+            .starts_with("Stopped after 6.0 s. Programs were held up for as long as 3.0 ms")
     );
 }
 
