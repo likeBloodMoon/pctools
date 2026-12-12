@@ -16,7 +16,7 @@ use crate::health::HealthReport;
 use crate::model::{Pressure, RESTART_PENDING};
 use crate::sleep::{Severity, SleepReport};
 pub use timing::{Measured, sound, stutter};
-pub use wifi::{Disconnect, WifiReading, WifiState, parse_disconnect, wifi_drops};
+pub use wifi::{Disconnect, WifiReading, WifiState, parse_disconnect, parse_standby, wifi_drops};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -184,9 +184,11 @@ fn listing(items: &[impl AsRef<str>]) -> String {
 
 /// Puts a guide that names causes together: a headline, the findings worst
 /// first, then what couldn't be read. The headline only counts the
-/// findings under it, so the two can't disagree. `judged` is false when
-/// too little was read to call a clean result good.
-fn answer(mut findings: Vec<Step>, notes: Vec<Step>, checked: String, judged: bool, help: &'static str) -> Vec<Step> {
+/// findings under it, so the two can't disagree. `unchecked` is the
+/// headline for when nothing was found but too little was read to call
+/// that a clean result. Without a likely cause the headline stays at
+/// Caution, however serious a possible one would be.
+fn answer(mut findings: Vec<Step>, notes: Vec<Step>, checked: String, unchecked: Option<String>, help: &'static str) -> Vec<Step> {
     let rank = |c: &Option<Confidence>| match c {
         Some(Confidence::High) => 0,
         Some(Confidence::Medium) => 1,
@@ -204,13 +206,16 @@ fn answer(mut findings: Vec<Step>, notes: Vec<Step>, checked: String, judged: bo
         (n > 0).then(|| crate::format::count(n as u64, noun))
     })
     .collect();
-    let title = if found.is_empty() {
-        "Nothing stood out".to_string()
-    } else {
-        format!("Found {}", listing(&found))
+    let likely = findings.iter().any(|s| s.confidence == Some(Confidence::High));
+    let worst = findings.iter().map(|s| s.severity).max();
+    let (title, severity) = match (worst, unchecked) {
+        (Some(w), _) => (
+            format!("Found {}", listing(&found)),
+            if likely { w } else { w.min(Severity::Caution) },
+        ),
+        (None, Some(t)) => (t, Severity::Info),
+        (None, None) => ("Nothing stood out".to_string(), Severity::Good),
     };
-    let fallback = if judged { Severity::Good } else { Severity::Info };
-    let severity = findings.iter().map(|s| s.severity).max().unwrap_or(fallback);
     let mut steps = vec![step(severity, title, checked, None).about(help)];
     steps.extend(findings);
     steps.extend(notes);

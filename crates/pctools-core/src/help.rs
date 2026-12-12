@@ -394,7 +394,7 @@ pub const TOPICS: &[Topic] = &[
         "network/wifi-disconnects",
         "How often Wi-Fi disconnected",
         "Windows writes down each time the PC leaves a Wi-Fi network. Many in a short time confirm that the connection drops; the reason code shows whether they keep having the same reason.",
-        "From WLAN AutoConfig event 8003 in the Microsoft-Windows-WLAN-AutoConfig/Operational log, by event number and reason code, never by the message text. Leaving a network when you switch networks or turn Wi-Fi off writes the same event, so they are counted too; disconnects within a minute of the PC going to sleep or waking, by the times in Power-Troubleshooter event 1, are set apart. Microsoft doesn't document the reason codes of this event, so PC Tools shows Windows' own words for them.",
+        "From WLAN AutoConfig event 8003 in the Microsoft-Windows-WLAN-AutoConfig/Operational log, by event number and reason code, never by the message text. Leaving a network when you switch networks or turn Wi-Fi off writes the same event, so they are counted too; disconnects while the PC slept or was in Modern Standby, or within a minute of either end, are set apart, by the times in Power-Troubleshooter event 1 (sleep) and Kernel-Power event 507 (standby). When the log reaches back less than 7 days, the count covers only the days it holds. Microsoft doesn't document the reason codes of this event, so PC Tools shows Windows' own words for them.",
         "Note when the drops happen: in one room, on battery, after sleep. \"netsh wlan show wlanreport\" in a terminal run as administrator makes Windows' own report with every event.",
     ),
     t(

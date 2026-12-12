@@ -449,6 +449,7 @@ pub mod net {
         }
         Some(WifiStatus {
             interface: "Intel(R) Wi-Fi 6 AX200 160MHz".into(),
+            guid: "{5B1E7C2A-90D4-4F1B-8E36-2C7A9D4E11F0}".into(),
             connection: Some(WifiConnection {
                 ssid: "Vodafone-7F2A".into(),
                 bssid: "a4:91:b1:00:00:01".into(),
@@ -1273,6 +1274,7 @@ pub mod diagnose {
             }),
             problem: Some(0),
             disconnects: Some(disconnects),
+            log_oldest: Some(now - Duration::days(23)),
             wakes: Some(wakes),
             days: 7,
             notes: Vec::new(),

@@ -79,7 +79,10 @@ pub struct WifiReading {
     pub problem: Option<u32>,
     /// Disconnects in the last `days` days, newest first.
     pub disconnects: Option<Vec<Disconnect>>,
-    /// Returns from sleep in the same days.
+    /// The oldest event Windows' Wi-Fi log still holds, so a count can say
+    /// how far back it reaches; `None` when the log holds none.
+    pub log_oldest: Option<DateTime<Local>>,
+    /// Sleep and Modern Standby in the same days.
     pub wakes: Option<Vec<Wake>>,
     pub days: u32,
     pub notes: Vec<String>,
@@ -96,8 +99,28 @@ impl WifiReading {
 }
 
 /// Windows leaves the network when the PC goes to sleep and joins again
-/// when it wakes, so disconnects this close to either aren't drops.
+/// when it wakes, so disconnects while it slept or this close to either
+/// end aren't drops.
 const AROUND_SLEEP_SECS: i64 = 60;
+
+/// A stretch of Modern Standby, from Kernel-Power event 507, which
+/// Windows writes on leaving standby with how long it lasted. `None` for
+/// any other event. Returned as a [`Wake`] so it counts as sleep.
+pub fn parse_standby(xml: &str) -> Option<Wake> {
+    let (id, time) = crate::boot::header(xml);
+    if id != 507 || !xml.contains("Microsoft-Windows-Kernel-Power") {
+        return None;
+    }
+    let woke = time?;
+    let us = crate::boot::data(xml, "DurationInUs")?.trim().parse::<i64>().ok()?;
+    Some(Wake {
+        slept: Some(woke - Duration::microseconds(us)),
+        woke: Some(woke),
+        kind: crate::sleep::WakeKind::Unknown,
+        source: String::new(),
+        timer: None,
+    })
+}
 
 fn around_sleep(d: &Disconnect, wakes: &[Wake]) -> bool {
     let Some(t) = d.time else { return false };
@@ -117,20 +140,54 @@ fn drops<'a>(r: &'a WifiReading, all: &'a [Disconnect]) -> (Vec<&'a Disconnect>,
     (counted, sleep.len())
 }
 
+/// How much of the days asked for Windows' Wi-Fi log holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Span {
+    All,
+    Since(DateTime<Local>),
+    /// The log holds no events at all.
+    Empty,
+}
+
+fn span(r: &WifiReading, all: &[Disconnect]) -> Span {
+    let oldest = r.log_oldest.or_else(|| all.iter().filter_map(|d| d.time).min());
+    match oldest {
+        None => Span::Empty,
+        Some(t) if t <= Local::now() - Duration::days(i64::from(r.days)) => Span::All,
+        Some(t) => Span::Since(t),
+    }
+}
+
+/// "in the last 7 days", "in the 2 days Windows' Wi-Fi log goes back".
+fn period(span: Span, days: u32) -> String {
+    match span {
+        Span::Since(t) => {
+            let hours = (Local::now() - t).num_hours().max(1);
+            let reach = if hours >= 48 {
+                crate::format::count((hours / 24) as u64, "day")
+            } else {
+                crate::format::count(hours as u64, "hour")
+            };
+            format!("in the {reach} Windows' Wi-Fi log goes back")
+        }
+        _ => format!("in the last {days} days"),
+    }
+}
+
+/// What was set apart as sleep, for the finding and the headline.
+const SLEEP_APART: &str = "while the PC slept or was in standby, or within a minute of it going to sleep or waking";
+
 /// The finding for the disconnects that count, when there are any.
-fn disconnect_step(r: &WifiReading, counted: &[&Disconnect], sleep: usize) -> Option<Step> {
+fn disconnect_step(r: &WifiReading, counted: &[&Disconnect], sleep: usize, when: &str) -> Option<Step> {
     let n = counted.len();
     if n == 0 {
         return None;
     }
     let mut detail = "Counted from the WLAN AutoConfig log (event 8003), which Windows writes whenever the PC leaves a Wi-Fi network, also when you switch networks or turn Wi-Fi off yourself.".to_string();
     match &r.wakes {
-        Some(_) if sleep > 0 => detail.push_str(&format!(
-            " {} more within a minute of the PC going to sleep or waking aren't counted.",
-            sleep
-        )),
+        Some(_) if sleep > 0 => detail.push_str(&format!(" {sleep} more {SLEEP_APART}, aren't counted.")),
         Some(_) => {}
-        None => detail.push_str(" The sleep history couldn't be read, so disconnects around sleep are counted too."),
+        None => detail.push_str(" The sleep history couldn't be read, so disconnects during sleep are counted too."),
     }
     let mut codes: Vec<(u32, usize)> = Vec::new();
     for c in counted.iter().filter_map(|d| d.code) {
@@ -153,7 +210,7 @@ fn disconnect_step(r: &WifiReading, counted: &[&Disconnect], sleep: usize) -> Op
     Some(
         step(
             Severity::Info,
-            format!("Wi-Fi disconnected {} in the last {} days", crate::format::times(n as u64), r.days),
+            format!("Wi-Fi disconnected {} {when}", crate::format::times(n as u64)),
             detail,
             Some(Go::Network),
         )
@@ -164,29 +221,40 @@ fn disconnect_step(r: &WifiReading, counted: &[&Disconnect], sleep: usize) -> Op
 
 /// The only step when there is no Wi-Fi to check.
 fn unavailable(r: &WifiReading) -> Step {
+    let none = "This PC has no Wi-Fi adapter";
     let (title, detail) = match (r.state(), r.connected_by) {
         (WifiState::NotAnswering, _) => (
             "Wi-Fi couldn't be read",
             "Windows lists a Wi-Fi adapter, but WLAN AutoConfig, the service that runs Wi-Fi, reported none, so nothing about Wi-Fi could be read. The service may be stopped, or the adapter turned off.",
         ),
         (_, Some(AdapterKind::Ethernet)) => (
-            "This PC has no Wi-Fi adapter",
+            none,
             "It is connected by cable, so there is no Wi-Fi to drop. Network can test the connection it has.",
         ),
         (_, Some(AdapterKind::Cellular)) => (
-            "This PC has no Wi-Fi adapter",
+            none,
             "It is connected by mobile broadband, so there is no Wi-Fi to drop. Network can test the connection it has.",
         ),
-        (_, Some(_)) => (
-            "This PC has no Wi-Fi adapter",
+        (_, Some(AdapterKind::Virtual)) => (
+            none,
             "It is connected through a virtual network adapter, as in a virtual machine, so there is no Wi-Fi to drop. Network can test the connection it has.",
         ),
+        (_, Some(_)) => (
+            none,
+            "It is connected another way, so there is no Wi-Fi to drop. Network can test the connection it has.",
+        ),
         (_, None) => (
-            "This PC has no Wi-Fi adapter",
+            none,
             "Windows reports no Wi-Fi hardware, and the PC isn't connected right now. A USB Wi-Fi adapter shows only while it is plugged in.",
         ),
     };
     step(Severity::Info, title, detail, Some(Go::Network)).about("guide/wifi-drops")
+}
+
+/// Upper-cases the first letter.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
 pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
@@ -194,6 +262,9 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
         return vec![unavailable(r)];
     };
     let (mut findings, mut notes) = (Vec::new(), Vec::new());
+    // The connection and the networks heard are separate readings, and
+    // Windows can hide either without location access.
+    let busy_read = status.connection.is_some() && !status.networks.is_empty();
     match &status.connection {
         Some(c) => {
             let grade = SignalGrade::from_rssi(c.rssi_dbm);
@@ -218,14 +289,17 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
             }
             let loads = channel_loads(&status.networks, Some(&c.bssid));
             if let Some((ch, quiet)) = quieter_channel(c, &loads) {
+                let others = match quiet.networks {
+                    0 => "no other networks".to_string(),
+                    n => crate::format::count(n as u64, "other network"),
+                };
                 findings.push(
                     step(
                         Severity::Info,
                         format!("Channel {ch} is busy around you"),
                         format!(
-                            "Networks nearby use the same or overlapping channels, and they take turns with yours. Channel {} looks quieter ({} on it); change it in the router's wireless settings.",
-                            quiet.channel,
-                            crate::format::count(quiet.networks as u64, "other network")
+                            "Networks nearby use the same or overlapping channels, and they take turns with yours. Channel {} looks quieter ({others} on it); change it in the router's wireless settings.",
+                            quiet.channel
                         ),
                         Some(Go::Network),
                     )
@@ -237,17 +311,22 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
         None if !status.location_blocked => notes.push(step(
             Severity::Info,
             "Wi-Fi isn't connected right now",
-            "So the signal and the channel weren't read. Check again while connected.",
+            "The signal and channel weren't read. Check again while connected.",
             Some(Go::Network),
         )),
         None => {}
     }
     if status.location_blocked {
+        let missed = if status.connection.is_some() {
+            "So how busy the channel is wasn't checked."
+        } else {
+            "So whether it is connected, the signal and how busy the channel is weren't read."
+        };
         notes.push(
             step(
                 Severity::Info,
                 "Windows hides nearby networks",
-                "Windows hides nearby networks until location access is allowed for apps. Turn it on to see channels and congestion.",
+                format!("Windows hides nearby networks until location access is allowed for apps. Turn it on to see channels and congestion. {missed}"),
                 Some(Go::Network),
             )
             .about("network/wifi-channel"),
@@ -291,25 +370,41 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
     }
     findings.extend(r.driver.as_ref().and_then(|d| old_driver(d, "Wi-Fi drops")));
     let mut checked = String::new();
+    let mut counted_all = false;
     if let Some(all) = &r.disconnects {
-        let (counted, sleep) = drops(r, all);
-        findings.extend(disconnect_step(r, &counted, sleep));
-        if counted.is_empty() {
-            checked = match sleep {
-                0 => format!("Windows logged no Wi-Fi disconnects in the last {} days. ", r.days),
-                n => format!(
-                    "Windows logged {} in the last {} days, all within a minute of the PC going to sleep or waking, which is normal. ",
-                    crate::format::count(n as u64, "Wi-Fi disconnect"),
-                    r.days
-                ),
-            };
+        match span(r, all) {
+            Span::Empty => notes.push(
+                step(
+                    Severity::Info,
+                    "Windows' Wi-Fi log is empty",
+                    "It holds no events at all, so there were no disconnects to count. It may have been cleared.",
+                    Some(Go::Network),
+                )
+                .about("network/wifi-disconnects"),
+            ),
+            span => {
+                counted_all = true;
+                let when = period(span, r.days);
+                let (counted, sleep) = drops(r, all);
+                findings.extend(disconnect_step(r, &counted, sleep, &when));
+                if counted.is_empty() {
+                    checked = match sleep {
+                        0 => format!("Windows logged no Wi-Fi disconnects {when}. "),
+                        n => format!(
+                            "Windows logged {} {when}, all {SLEEP_APART}, which is normal. ",
+                            crate::format::count(n as u64, "Wi-Fi disconnect")
+                        ),
+                    };
+                }
+            }
         }
     }
     if !r.notes.is_empty() {
         notes.push(step(Severity::Info, "Not everything could be read", r.notes.join(" "), None).about("guide/wifi-drops"));
     }
     let read = [
-        (status.connection.is_some(), "the signal and channel"),
+        (status.connection.is_some(), "the signal"),
+        (busy_read, "how busy the channel is"),
         (
             r.power_saving_ac.is_some() || r.power_saving_dc.is_some(),
             "the power plan's Wi-Fi setting",
@@ -323,8 +418,14 @@ pub fn wifi_drops(r: &WifiReading) -> Vec<Step> {
         checked.push_str(&format!("Also checked: {}. ", listing(&read)));
     }
     checked.push_str("PC Tools can't see the router, its settings or its log, or other devices on the network.");
-    let judged = status.connection.is_some() || r.disconnects.is_some();
-    answer(findings, notes, checked, judged, "guide/wifi-drops")
+    // The signal and the disconnects are what a clean result rests on.
+    let missing: Vec<&str> = [(status.connection.is_none(), "the signal"), (!counted_all, "the disconnects")]
+        .iter()
+        .filter(|m| m.0)
+        .map(|m| m.1)
+        .collect();
+    let unchecked = (!missing.is_empty()).then(|| format!("{} couldn't be checked; nothing else stood out", capital(&listing(&missing))));
+    answer(findings, notes, checked, unchecked, "guide/wifi-drops")
 }
 
 #[cfg(test)]

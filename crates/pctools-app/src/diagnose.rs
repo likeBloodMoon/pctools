@@ -41,6 +41,9 @@ pub struct DiagnosePage {
     /// For the stutter and sound guides.
     drivers: Job<Result<Vec<Driver>, String>>,
     wifi: Job<Result<WifiReading, String>>,
+    /// Bring the answer into view once, after a problem was chosen. The
+    /// shared mechanism on the UI branch (`ui::reveal_focus`) replaces it.
+    reveal: bool,
 }
 
 impl DiagnosePage {
@@ -67,6 +70,12 @@ impl DiagnosePage {
     pub fn show_problem(&mut self, problem: Problem) {
         self.tab = Tab::Start;
         self.problem = Some(problem);
+        self.reveal = true;
+    }
+
+    /// Notes when a measurement ends, whichever page is open.
+    pub fn poll_measurement(&mut self) {
+        self.latency.poll();
     }
 }
 
@@ -336,6 +345,7 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
                     .on_hover_cursor(eframe::egui::CursorIcon::PointingHand)
                     .clicked()
                 {
+                    d.reveal = d.problem != Some(problem);
                     d.problem = Some(problem);
                 }
             }
@@ -343,6 +353,9 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
         ui.add_space(6.0);
     }
     let problem = d.problem?;
+    if std::mem::take(&mut d.reveal) {
+        ui.scroll_to_cursor(Some(eframe::egui::Align::TOP));
+    }
     ui::section(ui, &format!("{}: what was found", problem.title()));
     if problem.measures() {
         measurement_card(d, ui);
@@ -398,8 +411,13 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(level.icon()).size(20.0).color(level.color()));
                     ui.vertical(|ui| {
-                        // Room for the button, which "See the measurement" needs most of.
-                        let button = if s.go.is_some() { 220.0 } else { 0.0 };
+                        // Room for the button, as wide as its label needs.
+                        let button = s.go.map_or(0.0, |g| {
+                            let font = eframe::egui::TextStyle::Button.resolve(ui.style());
+                            let text = format!("{}  {}", icon::ARROW_RIGHT, g.label());
+                            let padding = ui.spacing().button_padding.x * 2.0;
+                            ui.painter().layout_no_wrap(text, font, pal.text).size().x + padding + 40.0
+                        });
                         ui.set_max_width((ui.available_width() - button).max(240.0));
                         // Wrapped, so a long title with its badge stays clear of the button.
                         ui.horizontal_wrapped(|ui| {

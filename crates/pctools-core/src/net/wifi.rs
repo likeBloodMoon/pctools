@@ -128,6 +128,8 @@ pub struct WifiConnection {
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct WifiStatus {
     pub interface: String,
+    /// The interface's GUID, "{...}", as the adapter list names it too.
+    pub guid: String,
     pub connection: Option<WifiConnection>,
     pub networks: Vec<WifiNetwork>,
     /// Windows refused the scan because location access is off for apps.
@@ -363,6 +365,7 @@ mod tests {
         let (band, channel) = channel_from_mhz(ch_mhz).unwrap();
         WifiStatus {
             interface: "Wi-Fi".into(),
+            guid: String::new(),
             connection: Some(WifiConnection {
                 ssid: "Home".into(),
                 bssid: "aa:aa".into(),

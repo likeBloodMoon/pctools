@@ -560,7 +560,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 "battery" => guide::battery(&pctools_win::sleep::report(14)),
                 "stutter" | "sound" => {
                     if !cli.quiet && !cli.json {
-                        eprintln!("Measuring for {seconds} seconds. Play the game, video or sound that stutters meanwhile…");
+                        eprintln!("Measuring for {seconds} seconds. Play the game, video or sound that stutters or crackles meanwhile…");
                     }
                     let run = pctools_win::measure_latency(*seconds, &Default::default());
                     let measured = match &run {

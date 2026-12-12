@@ -34,6 +34,10 @@ pub use crate::windows::{
     WinRegistry, WindowsNet, WindowsProbe, dns_config, is_elevated, relaunch_as_admin, set_startup_enabled, wifi_status,
 };
 
+/// A network adapter's driver and problem code, from its GUID.
+#[cfg(windows)]
+pub use crate::windows::adapter_device;
+
 #[cfg(not(windows))]
 mod stub;
 #[cfg(not(windows))]

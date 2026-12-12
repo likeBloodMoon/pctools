@@ -46,6 +46,7 @@ fn reading(connection: Option<WifiConnection>, networks: Vec<WifiNetwork>) -> Wi
     WifiReading {
         status: Some(WifiStatus {
             interface: "Intel(R) Wi-Fi 6 AX201 160MHz".into(),
+            guid: "{0B2A7E17-0C8F-4A49-9A0E-8A2F4F2D61AA}".into(),
             connection,
             networks,
             location_blocked: false,
@@ -56,6 +57,7 @@ fn reading(connection: Option<WifiConnection>, networks: Vec<WifiNetwork>) -> Wi
         battery: Some(false),
         problem: Some(0),
         disconnects: Some(vec![]),
+        log_oldest: Some(Local::now() - Duration::days(30)),
         wakes: Some(vec![]),
         days: 7,
         ..Default::default()
@@ -203,7 +205,7 @@ fn forty_disconnects_with_one_reason_and_some_around_sleep() {
     assert_eq!(titles(&steps), ["Found 1 lead", "Wi-Fi disconnected 41 times in the last 7 days"]);
     let d = &steps[1].detail;
     assert!(
-        d.contains("5 more within a minute of the PC going to sleep or waking aren't counted."),
+        d.contains("5 more while the PC slept or was in standby, or within a minute of it going to sleep or waking, aren't counted."),
         "{d}"
     );
     assert!(
@@ -242,7 +244,7 @@ fn a_clean_connection_says_what_was_checked() {
     assert!(
         steps[0]
             .detail
-            .starts_with("Windows logged 1 Wi-Fi disconnect in the last 7 days, all within a minute")
+            .starts_with("Windows logged 1 Wi-Fi disconnect in the last 7 days, all while the PC slept")
     );
     assert!(steps[0].detail.contains("can't see the router"));
 }
@@ -288,7 +290,16 @@ fn readings_that_are_missing_are_said_not_guessed() {
     let steps = wifi_drops(&r);
     assert_eq!(
         titles(&steps),
-        ["Nothing stood out", "Windows hides nearby networks", "Not everything could be read"]
+        [
+            "The signal and the disconnects couldn't be checked; nothing else stood out",
+            "Windows hides nearby networks",
+            "Not everything could be read"
+        ]
+    );
+    assert!(
+        steps[1]
+            .detail
+            .ends_with("So whether it is connected, the signal and how busy the channel is weren't read.")
     );
     assert_eq!(steps[0].severity, Severity::Info);
     assert_eq!(
@@ -304,7 +315,7 @@ fn readings_that_are_missing_are_said_not_guessed() {
 #[test]
 fn every_claim_is_backed_by_a_reading() {
     let mut g = Lcg(0x31F1);
-    let mut reached = [0usize; 7];
+    let mut reached = [0usize; 8];
     for _ in 0..3000 {
         let rssi = -40 - g.below(50) as i32;
         let mhz = [2412, 2437, 2462, 2427, 5180, 5745, 5955][g.below(7) as usize];
@@ -346,16 +357,30 @@ fn every_claim_is_backed_by_a_reading() {
                 }
             })
             .collect();
+        // Sometimes every disconnect falls in the first sleep.
+        let asleep = wakes.first().and_then(|w| w.slept).filter(|_| g.below(4) == 0);
         r.disconnects = (g.below(6) > 0).then(|| {
             (0..g.below(60))
                 .map(|_| Disconnect {
-                    time: Some(now - Duration::minutes(i64::from(g.below(7 * 24 * 60)))),
+                    time: Some(match asleep {
+                        Some(t) => t + Duration::minutes(i64::from(g.below(100))),
+                        None => now - Duration::minutes(i64::from(g.below(7 * 24 * 60))),
+                    }),
                     code: [None, Some(229_387), Some(163_851), Some(1)][g.below(4) as usize],
                     reason: String::new(),
                 })
                 .collect()
         });
         r.wakes = (g.below(6) > 0).then_some(wakes);
+        // The log reaches back past the week, two days, or holds nothing.
+        r.log_oldest = match g.below(4) {
+            0 => Some(now - Duration::days(2)),
+            1 => None,
+            _ => Some(now - Duration::days(9)),
+        };
+        if r.log_oldest.is_none() && g.below(2) == 0 {
+            r.disconnects = Some(Vec::new());
+        }
         let steps = wifi_drops(&r);
         let head = &steps[0];
         assert!(head.confidence.is_none() && head.help().starts_with("guide/"));
@@ -373,7 +398,33 @@ fn every_claim_is_backed_by_a_reading() {
         assert!(findings.windows(2).all(|w| w[0].severity >= w[1].severity));
         let n = |c: Confidence| findings.iter().filter(|s| s.confidence == Some(c.clone())).count();
         let (likely, possible, leads) = (n(Confidence::High), n(Confidence::Medium), n(Confidence::Low));
-        assert_eq!(head.title == "Nothing stood out", findings.is_empty());
+        // What the log holds: all of the week, part of it, or nothing.
+        let oldest = r.log_oldest.or_else(|| r.disconnects.iter().flatten().filter_map(|d| d.time).min());
+        let counted = r.disconnects.is_some() && oldest.is_some();
+        let when = match oldest {
+            Some(t) if t > now - Duration::days(7) => {
+                let hours = (now - t).num_hours().max(1);
+                let reach = match hours {
+                    h if h >= 48 => format!("{} days", h / 24),
+                    1 => "1 hour".to_string(),
+                    h => format!("{h} hours"),
+                };
+                format!("in the {reach} Windows' Wi-Fi log goes back")
+            }
+            _ => "in the last 7 days".to_string(),
+        };
+        let judged = status.connection.is_some() && counted;
+        assert_eq!(head.title == "Nothing stood out", findings.is_empty() && judged, "{}", head.title);
+        if findings.is_empty() && !judged {
+            assert!(
+                head.title.ends_with("couldn't be checked; nothing else stood out"),
+                "{}",
+                head.title
+            );
+            assert_eq!(head.title.contains("signal"), status.connection.is_none());
+            assert_eq!(head.title.contains("disconnects"), !counted);
+            reached[7] += 1;
+        }
         let said = |c: usize, noun: &str| c == 0 || head.title.contains(&crate::format::count(c as u64, noun));
         assert!(
             said(likely, "likely cause") && said(possible, "possible cause") && said(leads, "lead"),
@@ -381,8 +432,11 @@ fn every_claim_is_backed_by_a_reading() {
             head.title
         );
         assert_eq!(head.title.contains("possible"), possible > 0);
-        let judged = status.connection.is_some() || r.disconnects.is_some();
-        let worst = findings.iter().map(|s| s.severity).max();
+        let worst = findings
+            .iter()
+            .map(|s| s.severity)
+            .max()
+            .map(|w| if likely > 0 { w } else { w.min(Severity::Caution) });
         assert_eq!(head.severity, worst.unwrap_or(if judged { Severity::Good } else { Severity::Info }));
         // The signal: claimed exactly when weak, with the number read.
         let weak = status.connection.as_ref().filter(|c| c.rssi_dbm < -67);
@@ -416,27 +470,36 @@ fn every_claim_is_backed_by_a_reading() {
                 t >= s - Duration::seconds(60) && t <= e + Duration::seconds(60)
             })
         };
-        let drops = r.disconnects.iter().flatten().filter(|d| !d.time.is_some_and(near)).count();
+        let drops = if counted {
+            r.disconnects.iter().flatten().filter(|d| !d.time.is_some_and(near)).count()
+        } else {
+            0
+        };
         let lead = findings.iter().find(|s| s.confidence == Some(Confidence::Low));
         match lead {
             Some(s) => {
-                assert_eq!(
-                    s.title,
-                    format!("Wi-Fi disconnected {} in the last 7 days", crate::format::times(drops as u64))
-                );
+                assert_eq!(s.title, format!("Wi-Fi disconnected {} {when}", crate::format::times(drops as u64)));
                 reached[3] += 1;
             }
             None => assert_eq!(drops, 0),
         }
         assert_eq!(
-            head.detail.starts_with("Windows logged no Wi-Fi disconnects"),
-            r.disconnects.as_ref().is_some_and(|d| d.is_empty())
+            head.detail.starts_with(&format!("Windows logged no Wi-Fi disconnects {when}.")),
+            counted && r.disconnects.as_ref().is_some_and(|d| d.is_empty())
         );
-        if r.disconnects.as_ref().is_some_and(|d| !d.is_empty()) && drops == 0 {
-            assert!(head.detail.contains("all within a minute"));
+        assert_eq!(
+            steps.iter().any(|s| s.title == "Windows' Wi-Fi log is empty"),
+            r.disconnects.is_some() && !counted
+        );
+        if counted && r.disconnects.as_ref().is_some_and(|d| !d.is_empty()) && drops == 0 {
+            assert!(head.detail.contains("all while the PC slept"));
             reached[4] += 1;
         }
-        assert_eq!(head.detail.contains("the signal and channel"), status.connection.is_some());
+        assert_eq!(head.detail.contains("Also checked: the signal"), status.connection.is_some());
+        assert_eq!(
+            head.detail.contains("how busy the channel is"),
+            status.connection.is_some() && !status.networks.is_empty()
+        );
         assert_eq!(
             head.detail.contains("Wi-Fi setting"),
             r.power_saving_ac.is_some() || r.power_saving_dc.is_some()
@@ -446,4 +509,110 @@ fn every_claim_is_backed_by_a_reading() {
         reached[6] += usize::from(findings.is_empty());
     }
     assert!(reached.iter().all(|&n| n > 0), "a case was never generated: {reached:?}");
+}
+
+#[test]
+fn counts_say_how_far_back_the_log_goes() {
+    let mut r = reading(Some(connection(-50, 5180)), vec![]);
+    // A log that reaches back only two days.
+    r.log_oldest = Some(Local::now() - Duration::hours(50));
+    let steps = wifi_drops(&r);
+    assert_eq!(titles(&steps), ["Nothing stood out"]);
+    assert!(
+        steps[0]
+            .detail
+            .starts_with("Windows logged no Wi-Fi disconnects in the 2 days Windows' Wi-Fi log goes back."),
+        "{}",
+        steps[0].detail
+    );
+    r.disconnects = Some(vec![disconnect(30, Some(1), ""), disconnect(90, Some(1), "")]);
+    assert_eq!(
+        wifi_drops(&r)[1].title,
+        "Wi-Fi disconnected twice in the 2 days Windows' Wi-Fi log goes back"
+    );
+    r.log_oldest = Some(Local::now() - Duration::minutes(200));
+    assert_eq!(
+        wifi_drops(&r)[1].title,
+        "Wi-Fi disconnected twice in the 3 hours Windows' Wi-Fi log goes back"
+    );
+    // Enabled but empty: nothing to count is not a clean result.
+    r.log_oldest = None;
+    r.disconnects = Some(Vec::new());
+    let steps = wifi_drops(&r);
+    assert_eq!(
+        titles(&steps),
+        [
+            "The disconnects couldn't be checked; nothing else stood out",
+            "Windows' Wi-Fi log is empty"
+        ]
+    );
+    assert_eq!(steps[0].severity, Severity::Info);
+    // Turned off or unreadable: the reader says why in a note.
+    r.disconnects = None;
+    r.notes = vec!["Windows' Wi-Fi log is turned off, so disconnects couldn't be counted.".into()];
+    let steps = wifi_drops(&r);
+    assert_eq!(steps[0].title, "The disconnects couldn't be checked; nothing else stood out");
+    assert!(steps.last().unwrap().detail.contains("turned off"));
+    assert!(!steps[0].detail.contains("Windows logged"));
+}
+
+#[test]
+fn location_off_says_which_readings_are_missing() {
+    let mut r = reading(Some(connection(-50, 5180)), vec![]);
+    let s = r.status.as_mut().unwrap();
+    s.location_blocked = true;
+    if let Some(c) = s.connection.as_mut() {
+        c.band = None;
+    }
+    let steps = wifi_drops(&r);
+    assert_eq!(titles(&steps), ["Nothing stood out", "Windows hides nearby networks"]);
+    assert!(
+        steps[0].detail.contains("Also checked: the signal, the power plan's"),
+        "{}",
+        steps[0].detail
+    );
+    assert!(!steps[0].detail.contains("channel"), "{}", steps[0].detail);
+    assert!(steps[1].detail.ends_with("So how busy the channel is wasn't checked."));
+    // With the connection hidden too, the headline says the signal is missing.
+    r.status.as_mut().unwrap().connection = None;
+    let steps = wifi_drops(&r);
+    assert_eq!(steps[0].title, "The signal couldn't be checked; nothing else stood out");
+    assert_eq!(steps[0].severity, Severity::Info);
+}
+
+#[test]
+fn standby_counts_as_sleep() {
+    let xml = "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Microsoft-Windows-Kernel-Power' Guid='{331c3b3a-2005-44c2-ac5e-77220c37d6b4}'/><EventID>507</EventID><Version>9</Version><TimeCreated SystemTime='2026-12-11T07:00:00Z'/></System><EventData><Data Name='EnergyDrain'>1200</Data><Data Name='ActiveResidencyInUs'>1000</Data><Data Name='DurationInUs'>28800000000</Data></EventData></Event>";
+    let w = parse_standby(xml).unwrap();
+    let woke = Utc.with_ymd_and_hms(2026, 12, 11, 7, 0, 0).unwrap();
+    assert_eq!(w.woke.map(|t| t.with_timezone(&Utc)), Some(woke));
+    assert_eq!(w.slept.map(|t| t.with_timezone(&Utc)), Some(woke - Duration::hours(8)));
+    assert!(parse_standby(&xml.replace(">507<", ">506<")).is_none());
+    assert!(parse_standby(&xml.replace("<Data Name='DurationInUs'>28800000000</Data>", "")).is_none());
+    // A disconnect in the middle of standby isn't a drop.
+    let mut r = reading(Some(connection(-50, 5180)), vec![]);
+    r.disconnects = Some(vec![Disconnect {
+        time: Some((woke - Duration::hours(3)).with_timezone(&Local)),
+        code: Some(1),
+        reason: String::new(),
+    }]);
+    r.wakes = Some(vec![w]);
+    assert_eq!(titles(&wifi_drops(&r)), ["Nothing stood out"]);
+}
+
+#[test]
+fn words_for_other_links_and_empty_channels() {
+    let r = WifiReading {
+        connected_by: Some(AdapterKind::Other),
+        days: 7,
+        ..Default::default()
+    };
+    assert!(wifi_drops(&r)[0].detail.starts_with("It is connected another way"));
+    let mut nets = vec![WifiNetwork::new("Home".into(), "aa:aa:aa:00:00:01".into(), -50, 2437, true)];
+    for i in 0..6 {
+        nets.push(WifiNetwork::new(format!("N{i}"), format!("bb:{i}"), -45, 2437, true));
+    }
+    let steps = wifi_drops(&reading(Some(connection(-50, 2437)), nets));
+    let busy = steps.iter().find(|s| s.title == "Channel 6 is busy around you").unwrap();
+    assert!(busy.detail.contains("(no other networks on it)"), "{}", busy.detail);
 }

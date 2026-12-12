@@ -248,7 +248,7 @@ fn readings_that_are_missing_are_said_not_guessed() {
     assert_eq!(
         t,
         [
-            "Nothing stood out",
+            "Not measured; nothing else stood out",
             "Devices with a problem weren't checked",
             "The drivers couldn't be listed"
         ]
@@ -322,8 +322,15 @@ fn check(steps: &[Step], m: Measured, h: &HealthReport, drivers: &Result<Vec<Dri
     // The headline counts exactly the findings under it.
     let n = |c: Confidence| findings.iter().filter(|s| s.confidence == Some(c.clone())).count();
     let (likely, possible, leads) = (n(Confidence::High), n(Confidence::Medium), n(Confidence::Low));
+    let judged = matches!(m, Measured::Done(r) if r.tone().is_some());
     if findings.is_empty() {
-        assert_eq!(head.title, "Nothing stood out");
+        // Clean only when measured; otherwise the headline says what is missing.
+        let expect = match m {
+            _ if judged => "Nothing stood out",
+            Measured::NotYet | Measured::Running => "Nothing stood out yet",
+            _ => "Not measured; nothing else stood out",
+        };
+        assert_eq!(head.title, expect);
     } else {
         let said = |c: usize, noun: &str| c == 0 || head.title.contains(&crate::format::count(c as u64, noun));
         assert!(head.title.starts_with("Found "), "{}", head.title);
@@ -336,8 +343,12 @@ fn check(steps: &[Step], m: Measured, h: &HealthReport, drivers: &Result<Vec<Dri
         assert_eq!(head.title.contains("possible"), possible > 0);
         assert_eq!(head.title.contains("lead"), leads > 0);
     }
-    let worst = findings.iter().map(|s| s.severity).max();
-    let judged = matches!(m, Measured::Done(r) if r.tone().is_some());
+    // Without a likely cause the headline is never drawn as Bad.
+    let worst = findings
+        .iter()
+        .map(|s| s.severity)
+        .max()
+        .map(|w| if likely > 0 { w } else { w.min(Severity::Caution) });
     assert_eq!(head.severity, worst.unwrap_or(if judged { Severity::Good } else { Severity::Info }));
     // The headline says where the measurement stands, and only that.
     assert_eq!(head.detail.starts_with("Not measured yet"), matches!(m, Measured::NotYet));
@@ -408,12 +419,31 @@ fn check(steps: &[Step], m: Measured, h: &HealthReport, drivers: &Result<Vec<Dri
     }
     assert_eq!(notes.iter().any(|s| s.title == "The drivers couldn't be listed"), drivers.is_err());
     // It says it checked only what it read.
+    // A driver is said to be checked only when one of the class is there.
     let driver_words = if class == "Display" {
         "the graphics driver"
     } else {
         "the sound drivers"
     };
-    assert_eq!(head.detail.contains(driver_words), drivers.is_ok());
+    let of_class = |third_party: bool| {
+        drivers.as_ref().is_ok_and(|list| {
+            list.iter()
+                .any(|d| d.class.eq_ignore_ascii_case(class) && (d.third_party() || !third_party))
+        })
+    };
+    assert_eq!(head.detail.contains(driver_words), of_class(true), "{}", head.detail);
+    if class == "Media" {
+        assert_eq!(
+            notes.iter().any(|s| s.title == "No sound driver was found"),
+            drivers.is_ok() && !of_class(false)
+        );
+        assert!(
+            findings
+                .iter()
+                .filter(|s| s.title == "Memory is nearly used up")
+                .all(|s| s.detail.contains("sound drop out"))
+        );
+    }
     let memory_read = matches!(m, Measured::Done(r) if r.memory.is_some()) || matches!(h.checks.as_ref().map(|c| &c.memory), Some(Ok(_)));
     assert_eq!(head.detail.contains("Also checked: memory"), memory_read, "{}", head.detail);
 }
@@ -487,8 +517,10 @@ fn every_claim_is_backed_by_a_reading() {
                 ..h.disk_health[0].clone()
             }];
         }
-        let drivers = match g.below(4) {
+        let drivers = match g.below(6) {
             0 => Err("WMI didn't answer".to_string()),
+            4 => Ok(Vec::new()),
+            5 => Ok(vec![driver("High Definition Audio Device", "MEDIA", 3, "hdaudio.inf")]),
             1 => Ok(vec![
                 driver("Old GPU", "DISPLAY", 5 + i64::from(g.below(8)), "oem1.inf"),
                 driver("Old sound", "Media", 6, "oem2.inf"),
@@ -526,7 +558,7 @@ fn every_claim_is_backed_by_a_reading() {
             s[0].title.contains("likely"),
             s[0].title.contains("possible"),
             s[0].title.contains("lead"),
-            s[0].title == "Nothing stood out",
+            s[0].title.starts_with("Nothing stood out"),
             broken > 0,
             snd.len() > 1 && snd.last().is_some_and(|x| x.confidence.is_none()),
         ]
@@ -537,4 +569,41 @@ fn every_claim_is_backed_by_a_reading() {
         }
     }
     assert!(reached.iter().all(|&n| n > 0), "a case was never generated: {reached:?}");
+}
+
+#[test]
+fn it_claims_no_driver_check_without_a_driver() {
+    let r = measured(900, |_| 100.0);
+    let h = with_checks(health(300, 5, "SSD"), vec![], (8 << 30, 40 << 30));
+    let none: Result<Vec<Driver>, String> = Ok(Vec::new());
+    let s = sound(Measured::Done(&r), &h, &none);
+    assert!(!s[0].detail.contains("the sound drivers"), "{}", s[0].detail);
+    assert!(
+        s[0].detail.contains("Also checked: memory and sound devices with a problem."),
+        "{}",
+        s[0].detail
+    );
+    assert_eq!(titles(&s), ["Nothing stood out", "No sound driver was found"]);
+    // Only Windows' own graphics driver: nothing of the maker's was looked at.
+    let inbox = Ok(vec![driver("Microsoft Basic Display Adapter", "Display", 12, "display.inf")]);
+    let t = stutter(Measured::Done(&r), &h, &inbox);
+    assert!(!t[0].detail.contains("graphics driver"), "{}", t[0].detail);
+}
+
+#[test]
+fn a_possible_cause_is_not_drawn_as_bad() {
+    let mut h = health(300, 5, "SSD");
+    h.disk_health[0].verdict = DiskVerdict::Attention;
+    let steps = stutter(Measured::NotYet, &h, &fresh_drivers());
+    assert_eq!(steps[1].severity, Severity::Bad);
+    assert_eq!(steps[0].title, "Found 1 possible cause");
+    assert_eq!(steps[0].severity, Severity::Caution);
+    // The sound guide says what running out of memory does to sound.
+    let h = with_checks(health(300, 5, "SSD"), vec![], (29 << 30, 31 << 30));
+    let s = sound(Measured::NotYet, &h, &fresh_drivers());
+    let m = s.iter().find(|x| x.title == "Memory is nearly used up").unwrap();
+    assert!(m.detail.ends_with("which can make sound drop out."), "{}", m.detail);
+    assert_eq!(s[0].title, "Found 1 possible cause");
+    let quiet = sound(Measured::NotYet, &health(300, 5, "SSD"), &fresh_drivers());
+    assert_eq!(quiet[0].title, "Nothing stood out yet");
 }

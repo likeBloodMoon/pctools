@@ -68,39 +68,43 @@ fn measurement(measured: Measured, what: &str) -> String {
     }
 }
 
-/// Findings and notes shared by both guides: the measurement, or memory
-/// from the health check when the measurement didn't read it. Also
-/// whether memory was read at all.
-fn common(measured: Measured, limit: Confidence, health: &HealthReport) -> (Vec<Step>, Vec<Step>, bool) {
+/// Findings and notes shared by both guides: the measurement, and memory
+/// from it or, when it didn't read memory, from the health check, said
+/// with what running short does to `effect`. Also whether memory was read
+/// at all.
+fn common(measured: Measured, limit: Confidence, effect: &str, health: &HealthReport) -> (Vec<Step>, Vec<Step>, bool) {
     let (mut findings, mut notes) = (Vec::new(), Vec::new());
     if let Measured::Done(r) = measured {
         from_measurement(r, limit, &mut findings, &mut notes);
     }
-    let measured_memory = matches!(measured, Measured::Done(r) if r.memory.is_some());
+    let measured_memory = match measured {
+        Measured::Done(r) => r.memory.as_ref(),
+        _ => None,
+    };
     let checked_memory = match health.checks.as_ref().map(|c| &c.memory) {
         Some(Ok(m)) => Some(m),
         _ => None,
     };
-    if !measured_memory
-        && let Some(m) = checked_memory
-        && m.commit_fraction().is_some_and(|f| f >= COMMIT_TIGHT)
-    {
+    let memory = measured_memory.or(checked_memory);
+    // The measurement's own memory finding is said again, for this problem.
+    findings.retain(|f| f.help != "memory/commit");
+    if let Some(m) = memory.filter(|m| m.commit_fraction().is_some_and(|f| f >= COMMIT_TIGHT)) {
         findings.push(
             step(
                 Severity::Caution,
                 "Memory is nearly used up",
                 format!(
-                    "{} of {} promised to programs. Windows then moves parts of programs to the disk and reads them back when they are needed, which makes games and video pause.",
+                    "{} of {} promised to programs. Windows then moves parts of programs to the disk and reads them back when they are needed, {effect}.",
                     crate::format_bytes(m.commit_used),
                     crate::format_bytes(m.commit_limit)
                 ),
-                Some(Go::Health),
+                Some(if measured_memory.is_some() { Go::Stutter } else { Go::Health }),
             )
             .about("memory/commit")
             .sure(Confidence::Medium),
         );
     }
-    (findings, notes, measured_memory || checked_memory.is_some())
+    (findings, notes, memory.is_some())
 }
 
 /// The headline's detail: the measurement, what else was read, and what
@@ -114,9 +118,23 @@ fn checked(measured: Measured, what: &str, read: &[&str], unseen: &str) -> Strin
     format!("{}{also} {unseen}", measurement(measured, what))
 }
 
-/// Whether the result can be called good when nothing stood out.
-fn judged(measured: Measured) -> bool {
-    matches!(measured, Measured::Done(r) if r.tone().is_some())
+/// The headline when nothing was found but the measurement is missing,
+/// so nothing can be called clean; `None` when it was measured.
+fn unchecked(measured: Measured) -> Option<String> {
+    match measured {
+        Measured::Done(r) if r.tone().is_some() => None,
+        Measured::NotYet | Measured::Running => Some("Nothing stood out yet".into()),
+        _ => Some("Not measured; nothing else stood out".into()),
+    }
+}
+
+/// Whether the list holds a driver from outside Windows of this class,
+/// so that "checked" means something was looked at.
+fn has_driver(drivers: &Result<Vec<Driver>, String>, class: &str, third_party: bool) -> bool {
+    drivers.as_ref().is_ok_and(|list| {
+        list.iter()
+            .any(|d| d.class.eq_ignore_ascii_case(class) && (d.third_party() || !third_party))
+    })
 }
 
 /// Old drivers of one device class as findings, or a note when the list
@@ -134,7 +152,7 @@ fn old_drivers(drivers: &Result<Vec<Driver>, String>, class: &str, when: &str, h
 
 /// Games or video that stutter.
 pub fn stutter(measured: Measured, health: &HealthReport, drivers: &Result<Vec<Driver>, String>) -> Vec<Step> {
-    let (mut findings, mut notes, memory) = common(measured, Confidence::High, health);
+    let (mut findings, mut notes, memory) = common(measured, Confidence::High, "which makes games and video pause", health);
     if let Some(c) = system_drive(health)
         && matches!(c.pressure, Pressure::Low | Pressure::Critical)
     {
@@ -179,7 +197,7 @@ pub fn stutter(measured: Measured, health: &HealthReport, drivers: &Result<Vec<D
         (system_drive(health).is_some(), "free space"),
         (!health.disk_health.is_empty(), "disk health"),
         (!health.startup.is_empty(), "startup apps"),
-        (drivers.is_ok(), "the graphics driver"),
+        (has_driver(drivers, "Display", true), "the graphics driver"),
     ];
     let read: Vec<&str> = read.iter().filter(|r| r.0).map(|r| r.1).collect();
     let detail = checked(
@@ -188,12 +206,12 @@ pub fn stutter(measured: Measured, health: &HealthReport, drivers: &Result<Vec<D
         &read,
         "PC Tools can't see inside the game or video itself, its settings or its servers.",
     );
-    answer(findings, notes, detail, judged(measured), "guide/stutter")
+    answer(findings, notes, detail, unchecked(measured), "guide/stutter")
 }
 
 /// Sound that crackles or cuts out.
 pub fn sound(measured: Measured, health: &HealthReport, drivers: &Result<Vec<Driver>, String>) -> Vec<Step> {
-    let (mut findings, mut notes, memory) = common(measured, Confidence::Medium, health);
+    let (mut findings, mut notes, memory) = common(measured, Confidence::Medium, "which can make sound drop out", health);
     let devices_read = matches!(health.checks.as_ref().map(|c| &c.devices), Some(Ok(_)));
     match health.checks.as_ref().map(|c| &c.devices) {
         Some(Ok(list)) => {
@@ -226,7 +244,7 @@ pub fn sound(measured: Measured, health: &HealthReport, drivers: &Result<Vec<Dri
             step(
                 Severity::Info,
                 "Devices with a problem weren't checked",
-                "The health check couldn't read Windows' device list here.",
+                "Windows' device list couldn't be read.",
                 Some(Go::Health),
             )
             .about("devices/problem"),
@@ -236,10 +254,21 @@ pub fn sound(measured: Measured, health: &HealthReport, drivers: &Result<Vec<Dri
         Ok(old) => findings.extend(old),
         Err(note) => notes.push(note),
     }
+    if drivers.is_ok() && !has_driver(drivers, "Media", false) {
+        notes.push(
+            step(
+                Severity::Info,
+                "No sound driver was found",
+                "Windows lists no driver in Device Manager's sound, video and game controllers, so this PC may have no sound device, or it isn't set up.",
+                Some(Go::Drivers),
+            )
+            .about("guide/sound"),
+        );
+    }
     let read = [
         (memory, "memory"),
-        (devices_read, "the sound devices"),
-        (drivers.is_ok(), "the sound drivers"),
+        (devices_read, "sound devices with a problem"),
+        (has_driver(drivers, "Media", true), "the sound drivers"),
     ];
     let read: Vec<&str> = read.iter().filter(|r| r.0).map(|r| r.1).collect();
     let detail = checked(
@@ -248,7 +277,7 @@ pub fn sound(measured: Measured, health: &HealthReport, drivers: &Result<Vec<Dri
         &read,
         "PC Tools can't see the speakers or headphones, their cable or Bluetooth link, or the program playing the sound.",
     );
-    answer(findings, notes, detail, judged(measured), "guide/sound")
+    answer(findings, notes, detail, unchecked(measured), "guide/sound")
 }
 
 #[cfg(test)]

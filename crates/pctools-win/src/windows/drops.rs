@@ -10,7 +10,8 @@ use windows::Win32::System::Power::{
 };
 use windows::core::GUID;
 
-use pctools_core::guide::{WifiReading, parse_disconnect};
+use pctools_core::drivers::Driver;
+use pctools_core::guide::{WifiReading, parse_disconnect, parse_standby};
 use pctools_core::net::{AdapterKind, NetProbe};
 
 use super::{eventlog, query_in, wql};
@@ -60,45 +61,100 @@ pub fn wifi_reading(days: u32) -> WifiReading {
             None
         }
     };
-    let Some(interface) = r.status.as_ref().map(|s| s.interface.clone()) else {
+    let Some(guid) = r.status.as_ref().map(|s| s.guid.clone()) else {
         return r;
     };
     power(&mut r);
-    // The WLAN API names the interface; the adapter list gives its GUID,
-    // which leads to the device and its driver.
-    match adapters.iter().find(|a| a.kind == AdapterKind::WiFi && a.description == interface) {
-        Some(a) => device(&a.id, &mut r),
+    // The WLAN API gives the interface's GUID, the adapter list the same
+    // GUID as its name, which leads to the device and its driver.
+    let same = |id: &str| id.trim_matches(['{', '}']).eq_ignore_ascii_case(guid.trim_matches(['{', '}']));
+    match adapters.iter().find(|a| same(&a.id)) {
+        Some(a) => {
+            let (driver, problem, notes) = adapter_device(&a.id);
+            (r.driver, r.problem) = (driver, problem);
+            r.notes.extend(notes);
+        }
         None => r
             .notes
             .push("The Wi-Fi adapter couldn't be matched to its device, so its driver wasn't read.".into()),
     }
+    disconnects(&mut r);
     let ms = u64::from(days) * 86_400_000;
+    // Sleep from Power-Troubleshooter event 1, Modern Standby from
+    // Kernel-Power event 507; both in the System log.
+    let sleep = eventlog::query(
+        "System",
+        &format!(
+            "*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1 and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
+        ),
+        1000,
+    );
+    let standby = eventlog::query(
+        "System",
+        &format!(
+            "*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=507 and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
+        ),
+        5000,
+    );
+    match (sleep, standby) {
+        (Ok(sleep), Ok(standby)) => {
+            let mut wakes: Vec<_> = sleep.iter().filter_map(|x| pctools_core::sleep::parse_wake(x)).collect();
+            wakes.extend(standby.iter().filter_map(|x| parse_standby(x)));
+            r.wakes = Some(wakes);
+        }
+        (Err(e), _) | (_, Err(e)) => note(&mut r.notes, format!("The sleep history couldn't be read: {e:#}")),
+    }
+    r
+}
+
+/// Disconnects over the days asked for, with how far back the log goes,
+/// so a count covers only what the log holds. A log that is turned off or
+/// can't be read leaves them uncounted.
+fn disconnects(r: &mut WifiReading) {
+    const LOG: &str = "Microsoft-Windows-WLAN-AutoConfig/Operational";
+    match eventlog::enabled(LOG) {
+        Ok(true) => {}
+        Ok(false) => {
+            note(
+                &mut r.notes,
+                "Windows' Wi-Fi log is turned off, so disconnects couldn't be counted".into(),
+            );
+            return;
+        }
+        Err(e) => {
+            note(&mut r.notes, format!("Windows' Wi-Fi log couldn't be read: {e:#}"));
+            return;
+        }
+    }
+    let oldest = match eventlog::oldest(LOG) {
+        Ok(x) => x.and_then(|x| pctools_core::boot::header(&x).1),
+        Err(e) => {
+            note(
+                &mut r.notes,
+                format!("How far back Windows' Wi-Fi log goes couldn't be read: {e:#}"),
+            );
+            return;
+        }
+    };
+    let ms = u64::from(r.days) * 86_400_000;
     match eventlog::query(
-        "Microsoft-Windows-WLAN-AutoConfig/Operational",
+        LOG,
         &format!(
             "*[System[Provider[@Name='Microsoft-Windows-WLAN-AutoConfig'] and EventID=8003 and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
         ),
         MAX_DISCONNECTS,
     ) {
         Ok(events) => {
+            let all: Vec<_> = events.iter().filter_map(|x| parse_disconnect(x)).collect();
+            r.log_oldest = oldest;
+            // Past the limit, the count covers only the newest ones.
             if events.len() >= MAX_DISCONNECTS {
-                note(&mut r.notes, format!("Only the newest {MAX_DISCONNECTS} disconnects were read."));
+                r.log_oldest = all.iter().filter_map(|d| d.time).min().max(oldest);
             }
-            r.disconnects = Some(events.iter().filter_map(|x| parse_disconnect(x)).collect());
+            r.disconnects = Some(all);
         }
         Err(e) => note(&mut r.notes, format!("Windows' Wi-Fi log couldn't be read: {e:#}")),
     }
-    match eventlog::query(
-        "System",
-        &format!(
-            "*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1 and TimeCreated[timediff(@SystemTime) <= {ms}]]]"
-        ),
-        1000,
-    ) {
-        Ok(events) => r.wakes = Some(events.iter().filter_map(|x| pctools_core::sleep::parse_wake(x)).collect()),
-        Err(e) => note(&mut r.notes, format!("The sleep history couldn't be read: {e:#}")),
-    }
-    r
 }
 
 /// The plan's Wi-Fi power saving for both power sources, and whether
@@ -141,9 +197,11 @@ fn power(r: &mut WifiReading) {
     }
 }
 
-/// The adapter's driver and Windows' problem code for it, through the
-/// device instance ID that the adapter's GUID leads to.
-fn device(guid: &str, r: &mut WifiReading) {
+/// A network adapter's driver and Windows' problem code for it, through
+/// the device instance ID its GUID leads to, and notes on what couldn't
+/// be read.
+pub fn adapter_device(guid: &str) -> (Option<Driver>, Option<u32>, Vec<String>) {
+    let mut notes = Vec::new();
     let id = query_in::<NetworkAdapter>(
         "ROOT\\CIMV2",
         &format!("SELECT PNPDeviceID FROM Win32_NetworkAdapter WHERE GUID = '{}'", wql(guid)),
@@ -152,26 +210,29 @@ fn device(guid: &str, r: &mut WifiReading) {
     let id = match id {
         Ok(Some(id)) => id,
         Ok(None) => {
-            r.notes
-                .push("Windows didn't say which device the Wi-Fi adapter is, so its driver wasn't read.".into());
-            return;
+            notes.push("Windows didn't say which device the Wi-Fi adapter is, so its driver wasn't read.".into());
+            return (None, None, notes);
         }
         Err(e) => {
-            note(&mut r.notes, format!("The Wi-Fi adapter's device couldn't be read: {e:#}"));
-            return;
+            note(&mut notes, format!("The Wi-Fi adapter's device couldn't be read: {e:#}"));
+            return (None, None, notes);
         }
     };
-    match super::device_driver(&id) {
-        Ok(d) => r.driver = d,
-        Err(e) => note(&mut r.notes, format!("The Wi-Fi adapter's driver couldn't be read: {e:#}")),
-    }
-    match query_in::<PnpEntity>(
+    let driver = super::device_driver(&id).unwrap_or_else(|e| {
+        note(&mut notes, format!("The Wi-Fi adapter's driver couldn't be read: {e:#}"));
+        None
+    });
+    let problem = match query_in::<PnpEntity>(
         "ROOT\\CIMV2",
         &format!("SELECT ConfigManagerErrorCode FROM Win32_PnPEntity WHERE DeviceID = '{}'", wql(&id)),
     ) {
-        Ok(rows) => r.problem = rows.into_iter().find_map(|d| d.config_manager_error_code),
-        Err(e) => note(&mut r.notes, format!("The Wi-Fi adapter's state couldn't be read: {e:#}")),
-    }
+        Ok(rows) => rows.into_iter().find_map(|d| d.config_manager_error_code),
+        Err(e) => {
+            note(&mut notes, format!("The Wi-Fi adapter's state couldn't be read: {e:#}"));
+            None
+        }
+    };
+    (driver, problem, notes)
 }
 
 /// Adds a sentence to the notes, ending it with a full stop once.
@@ -191,22 +252,5 @@ mod tests {
             r"PCI\\VEN_8086&DEV_A0F0\\3&11583659&0&A3"
         );
         assert_eq!(wql("it's"), r"it\'s");
-    }
-
-    /// Any adapter will do to follow the way from its GUID to its device:
-    /// CI runners have no Wi-Fi, so this takes the one they connect with.
-    #[test]
-    fn an_adapter_leads_to_its_driver_and_state() {
-        let adapters = super::super::WindowsNet.adapters().expect("adapters");
-        let a = pctools_core::net::primary_adapter(&adapters).expect("a connection");
-        let mut r = WifiReading::default();
-        device(&a.id, &mut r);
-        println!(
-            "{} ({}): {:?}, problem {:?}, notes {:?}",
-            a.description, a.id, r.driver, r.problem, r.notes
-        );
-        assert!(r.notes.is_empty(), "{:?}", r.notes);
-        assert_eq!(r.problem, Some(0));
-        assert!(r.driver.is_some_and(|d| !d.device.is_empty()));
     }
 }

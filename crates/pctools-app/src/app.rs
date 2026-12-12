@@ -542,6 +542,9 @@ impl PcToolsApp {
             self.window.1 = maximized;
         });
         self.health.poll();
+        // So a measurement that ends while another page is open is dated
+        // when it ended.
+        self.diagnose.poll_measurement();
         if let Some(r) = self.health.done()
             && self.disk_history_for != Some(r.generated)
         {

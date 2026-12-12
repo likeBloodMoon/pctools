@@ -815,18 +815,25 @@ pub fn steps(steps: &[pctools_core::guide::Step]) -> String {
             Severity::Bad => "bad ",
         };
         let sure = match s.confidence {
-            Some(pctools_core::crashes::Confidence::High) => " (likely)",
-            Some(pctools_core::crashes::Confidence::Medium) => " (possible)",
-            Some(pctools_core::crashes::Confidence::Low) => " (a lead)",
+            Some(pctools_core::crashes::Confidence::High) => "likely: ",
+            Some(pctools_core::crashes::Confidence::Medium) => "possible: ",
+            Some(pctools_core::crashes::Confidence::Low) => "a lead: ",
             None => "",
         };
-        let _ = writeln!(out, "[{mark}] {}{sure}\n       {}", s.title, s.detail);
-        if let Some(go) = s.go {
-            let _ = writeln!(
-                out,
-                "       -> {}",
-                go.label().trim_start_matches("Open ").trim_start_matches("See ")
-            );
+        let _ = writeln!(out, "[{mark}] {sure}{}\n       {}", s.title, s.detail);
+        match s.go {
+            // The window's tab is the CLI's own command.
+            Some(pctools_core::guide::Go::Stutter) => {
+                let _ = writeln!(out, "       -> pctools-cli latency");
+            }
+            Some(go) => {
+                let _ = writeln!(
+                    out,
+                    "       -> {}",
+                    go.label().trim_start_matches("Open ").trim_start_matches("See ")
+                );
+            }
+            None => {}
         }
     }
     out

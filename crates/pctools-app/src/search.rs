@@ -96,22 +96,20 @@ fn entries() -> Vec<Entry> {
         icon::TRASH,
         Target::BuiltinApps,
     ));
-    // Guided checks come before the Stutter tab, so a word both share
-    // finds the guide first.
     for (problem, words, glyph) in [
         (
             pctools_core::guide::Problem::Stutter,
-            "stutter lag fps frames choppy game video diagnose",
+            "stutter lag fps frames choppy game video",
             icon::GAME_CONTROLLER,
         ),
         (
             pctools_core::guide::Problem::Sound,
-            "sound audio crackle crackling pops clicks dropouts cuts out speakers headphones diagnose",
+            "sound audio crackle crackling pops clicks dropouts cuts out speakers headphones",
             icon::SPEAKER_HIGH,
         ),
         (
             pctools_core::guide::Problem::WifiDrops,
-            "wifi wi-fi wireless disconnect disconnects drops dropping connection diagnose",
+            "wifi wi-fi wireless disconnect disconnects drops dropping connection",
             icon::WIFI_SLASH,
         ),
     ] {
@@ -160,6 +158,10 @@ fn rank(e: &Entry, query: &str) -> Option<u8> {
     }
     if !q.split_whitespace().all(|w| all.contains(w)) {
         return None;
+    }
+    // A guided check answers its symptom words, ahead of any page about them.
+    if matches!(e.target, Target::Guide(_)) {
+        return Some(0);
     }
     let base = if title.starts_with(&q) {
         0
@@ -341,21 +343,20 @@ mod tests {
         assert!(find("secure boot").iter().any(|t| t == "Secure Boot certificates from 2011"));
         assert!(find("zzzz").is_empty());
         // The words of a tab open that tab, not its page.
-        assert_eq!(find("stutter")[0], "Stutter");
         assert_eq!(find("dpc")[0], "Stutter");
-        // Each guided check is found by the words for its problem, first
-        // where no page, tab or help page has the word in its title.
-        for (word, guide, first) in [
-            ("stutter", "Games or video stutter", false),
-            ("lag", "Games or video stutter", false),
-            ("crackle", "Sound crackles or cuts out", true),
-            ("sound", "Sound crackles or cuts out", true),
-            ("wifi", "Wi-Fi keeps dropping", false),
-            ("disconnect", "Wi-Fi keeps dropping", false),
+        // Each guided check comes first for the words of its problem,
+        // ahead of help pages and of the page or tab about them.
+        for (word, guide) in [
+            ("stutter", "Games or video stutter"),
+            ("lag", "Games or video stutter"),
+            ("crackle", "Sound crackles or cuts out"),
+            ("sound", "Sound crackles or cuts out"),
+            ("wifi", "Wi-Fi keeps dropping"),
+            ("disconnect", "Wi-Fi keeps dropping"),
+            ("drops", "Wi-Fi keeps dropping"),
         ] {
-            let hits = find(word);
-            let at = hits.iter().position(|t| t == guide);
-            assert!(at.is_some_and(|i| i < 3 && (i == 0 || !first)), "{word}: {hits:?}");
+            assert_eq!(find(word)[0], guide, "{word}: {:?}", find(word));
         }
+        assert_eq!(find("diagnose")[0], "Diagnose");
     }
 }

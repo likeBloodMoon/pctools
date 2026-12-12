@@ -508,4 +508,10 @@ fn check_leads_with_what_it_established() {
     let out = cli().args(["check", "sound", "--seconds", "3"]).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.starts_with("[") && text.contains("Measured for 3 seconds"), "{text}");
+    // The runner is a virtual machine: a possible cause, leading to the
+    // CLI's own measurement command.
+    if std::env::var_os("GITHUB_ACTIONS").is_some() {
+        assert!(text.contains("[info] possible: This is a virtual machine"), "{text}");
+        assert!(text.contains("-> pctools-cli latency"), "{text}");
+    }
 }
