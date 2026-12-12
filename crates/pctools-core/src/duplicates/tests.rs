@@ -1,8 +1,100 @@
 use super::*;
+#[cfg(unix)]
 use std::collections::BTreeSet;
 use std::fs;
-use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+/// std alone, on any system: Unix's device and inode, or on Windows an ID
+/// made from the file's real path. The tests make hard links only on Unix.
+struct Plain;
+
+struct PlainFile {
+    inner: fs::File,
+    path: PathBuf,
+}
+
+impl Read for PlainFile {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.inner.read(buf)
+    }
+}
+
+impl Seek for PlainFile {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.inner.seek(to)
+    }
+}
+
+impl Plain {
+    fn found(meta: &Metadata, path: &Path) -> Found {
+        if !meta.is_file() {
+            return Found::Special;
+        }
+        #[cfg(unix)]
+        let (id, links) = {
+            use std::os::unix::fs::MetadataExt;
+            let _ = path;
+            (
+                FileId {
+                    volume: meta.dev(),
+                    file: meta.ino() as u128,
+                },
+                meta.nlink(),
+            )
+        };
+        #[cfg(not(unix))]
+        let (id, links) = {
+            let mut h = DefaultHasher::new();
+            h.write(fs::canonicalize(path).unwrap_or_default().as_os_str().as_encoded_bytes());
+            (
+                FileId {
+                    volume: 0,
+                    file: h.finish() as u128,
+                },
+                1,
+            )
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as i128);
+        Found::File(Facts {
+            id,
+            size: meta.len(),
+            modified,
+            links,
+            compressed: false,
+        })
+    }
+}
+
+impl FileSystem for Plain {
+    type File = PlainFile;
+
+    fn not_on_this_pc(&self, _listed: &Metadata) -> bool {
+        false
+    }
+
+    fn identify(&self, path: &Path) -> io::Result<Found> {
+        Ok(Self::found(&fs::symlink_metadata(path)?, path))
+    }
+
+    fn open(&self, path: &Path, _facts: &Facts) -> io::Result<PlainFile> {
+        Ok(PlainFile {
+            inner: fs::File::open(path)?,
+            path: path.to_path_buf(),
+        })
+    }
+
+    fn state(&self, file: &PlainFile) -> io::Result<Found> {
+        Ok(Self::found(&file.inner.metadata()?, &file.path))
+    }
+
+    fn all_names(&self, _path: &Path) -> io::Result<Vec<PathBuf>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
 
 fn temp(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -35,7 +127,7 @@ fn options(minimum: u64, threads: usize) -> Options {
 }
 
 fn run(root: &Path, minimum: u64) -> Duplicates {
-    find(root, &options(minimum, 2), &StdFiles, &ScanProgress::default()).unwrap()
+    find(root, &options(minimum, 2), &Plain, &ScanProgress::default()).unwrap()
 }
 
 /// Each group as its sorted file names, for comparing with what is expected.
@@ -104,6 +196,7 @@ fn one_byte_anywhere_tells_files_apart() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn hard_links_are_one_file() {
     let root = temp("links");
@@ -122,6 +215,7 @@ fn hard_links_are_one_file() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_hard_link_inside_an_n_way_group() {
     let root = temp("nway");
@@ -140,6 +234,7 @@ fn a_hard_link_inside_an_n_way_group() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn two_hard_link_sets_with_the_same_bytes() {
     let root = temp("twosets");
@@ -154,6 +249,7 @@ fn two_hard_link_sets_with_the_same_bytes() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_name_outside_the_folder_means_nothing_is_freed_by_that_copy() {
     let outside = temp("outside");
@@ -200,6 +296,7 @@ fn the_minimum_size_is_inclusive() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn links_are_not_followed() {
     let root = temp("symlinks");
@@ -219,7 +316,7 @@ fn a_missing_folder_is_an_error() {
         find(
             Path::new("/definitely/not/here"),
             &Options::default(),
-            &StdFiles,
+            &Plain,
             &ScanProgress::default()
         )
         .is_err()
@@ -235,12 +332,12 @@ fn folders_to_leave_out() {
     put(&root, "WindowsApps/c", &bytes);
     let mut o = options(1, 2);
     o.leave_out = vec![root.join("WINDOWS")];
-    let d = find(&root, &o, &StdFiles, &ScanProgress::default()).unwrap();
+    let d = find(&root, &o, &Plain, &ScanProgress::default()).unwrap();
     assert_eq!(names(&d), vec![vec![vec!["c"], vec!["a"]]], "WindowsApps is not inside Windows");
     assert_eq!(d.left_out, vec![root.join("Windows")]);
 
     // Searching inside a folder that is left out finds nothing and says why.
-    let d = find(&root.join("Windows"), &o, &StdFiles, &ScanProgress::default()).unwrap();
+    let d = find(&root.join("Windows"), &o, &Plain, &ScanProgress::default()).unwrap();
     assert!(d.groups.is_empty());
     assert_eq!(d.left_out, vec![root.join("Windows")]);
     fs::remove_dir_all(root).unwrap();
@@ -248,16 +345,176 @@ fn folders_to_leave_out() {
 
 #[test]
 fn within_compares_whole_folder_names_in_any_case() {
-    let w = |a: &str, b: &str| within(Path::new(a), Path::new(b));
-    assert!(w("/x/Windows", "/x/windows"));
-    assert!(w("/x/Windows/System32", "/x/WINDOWS/"));
-    assert!(!w("/x/WindowsApps", "/x/Windows"));
-    assert!(!w("/x", "/x/Windows"));
-    assert!(w("/anything", "/"));
-    assert!(w(r"\\?\C:/Windows/x", "c:/windows"));
-    assert_eq!(folder_key(Path::new("/a/")), b"/a");
-    assert_eq!(folder_key(Path::new("/")), b"/");
-    assert_eq!(folder_key(Path::new("C:///")), b"C:/");
+    let unix = |a: &str, b: &str| within_as(a.as_bytes(), b.as_bytes(), false);
+    assert!(unix("/x/Windows", "/x/windows"));
+    assert!(unix("/x/Windows/System32", "/x/WINDOWS/"));
+    assert!(!unix("/x/WindowsApps", "/x/Windows"));
+    assert!(!unix("/x", "/x/Windows"));
+    assert!(unix("/anything", "/"));
+    assert!(!unix(r"/x\y", "/x/y"), "a backslash is part of a Unix name");
+    assert_eq!(folder_key(b"/a/", false), b"/a");
+    assert_eq!(folder_key(b"/", false), b"/");
+}
+
+/// The forms Windows paths come in. Run everywhere: the separators and the
+/// drive root are passed in, not taken from the system running the test.
+#[test]
+fn within_knows_windows_paths() {
+    let win = |a: &str, b: &str| within_as(a.as_bytes(), b.as_bytes(), true);
+    assert!(win(r"C:\Windows", r"C:\Windows"));
+    assert!(win(r"C:\WINDOWS\System32\drivers", r"C:\Windows"));
+    assert!(win(r"c:\windows\", r"C:\Windows"));
+    assert!(win(r"C:/Windows/System32", r"C:\Windows"), "forward slashes");
+    assert!(win(r"C:\Windows", r"C:/Windows/"));
+    assert!(win(r"\\?\C:\Windows\x", r"C:\Windows"), "long-path prefix");
+    assert!(win(r"C:\Windows\x", r"\\?\c:\windows"));
+    assert!(win(r"C:\Users\me", r"C:\"), "everything is inside a drive root");
+    assert!(win(r"C:\", r"C:\"));
+    assert!(win(r"\\server\share\photos", r"\\SERVER\share"), "network share");
+    assert!(win(r"\\?\UNC\server\share\photos", r"\\server\share"));
+    assert!(!win(r"C:\Windows2", r"C:\Windows"));
+    assert!(!win(r"C:\WindowsApps\x", r"C:\Windows"));
+    assert!(!win(r"C:\Program Files (x86)", r"C:\Program Files"));
+    assert!(!win(r"D:\Windows", r"C:\Windows"));
+    assert!(!win(r"\\server\shared", r"\\server\share"));
+    assert_eq!(folder_key(br"C:\", true), br"C:\");
+    assert_eq!(folder_key(br"C:\\", true), br"C:\");
+    assert_eq!(folder_key(br"C:/Windows/", true), br"C:\Windows");
+    assert_eq!(folder_key(br"\\?\C:\Windows", true), br"C:\Windows");
+    assert_eq!(folder_key(br"\\?\UNC\srv\share\", true), br"\\srv\share");
+}
+
+/// The root as typed is made absolute before anything is compared, so a
+/// left-out folder can't be reached by spelling its path another way.
+#[test]
+fn a_left_out_folder_is_left_out_however_the_root_is_written() {
+    let root = temp("spelling");
+    let bytes = content(24, 4000);
+    put(&root, "a", &bytes);
+    put(&root, "Windows/b", &bytes);
+    let mut o = options(1, 2);
+    o.leave_out = vec![root.join("Windows")];
+    let mut spellings = vec![root.join("."), PathBuf::from(format!("{}/", root.display()))];
+    // Windows forms: forward slashes, and a parent step.
+    if cfg!(windows) {
+        spellings.push(PathBuf::from(root.to_string_lossy().replace('\\', "/")));
+        spellings.push(root.join("Windows").join(".."));
+    }
+    for spelled in spellings {
+        let d = find(&spelled, &o, &Plain, &ScanProgress::default()).unwrap();
+        assert!(d.groups.is_empty(), "{}: {:?}", spelled.display(), names(&d));
+        assert_eq!(d.left_out.len(), 1, "{}", spelled.display());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_root_that_is_left_out_says_so() {
+    let root = temp("rootout");
+    put(&root, "a", &content(25, 4000));
+    put(&root, "b", &content(25, 4000));
+    let o = Options {
+        leave_out: vec![root.clone()],
+        ..options(1, 1)
+    };
+    let d = find(&root, &o, &Plain, &ScanProgress::default()).unwrap();
+    assert!(d.root_left_out());
+    assert!(!run(&root, 1).root_left_out());
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// A name the listing showed at an old size no other file has is never
+/// opened with its file; asking the file system for every name of the file
+/// finds it, and tells the rest apart as elsewhere.
+#[test]
+fn names_the_listing_missed_are_found_by_asking() {
+    let root = temp("missed");
+    let outside = temp("missed-outside");
+    let bytes = content(26, 7000);
+    put(&root, "a", &bytes);
+    put(&root, "copy", &bytes);
+    // Real paths, so they compare as Windows' answers would (other bytes:
+    // here they are only names).
+    put(&root, "sub/b", b"b");
+    put(&outside, "c", b"c");
+    let fake = Fake {
+        // As Windows would answer for a file with three names: two here,
+        // one in another folder.
+        names_of: vec![("a", vec![root.join("a"), root.join("sub").join("b"), outside.join("c")])],
+        ..Fake::default()
+    };
+    // The fake says a has three links; the listing found one name.
+    let d = find(&root, &options(1, 1), &Linked(&fake, 3), &ScanProgress::default()).unwrap();
+    let a = &d.groups[0].files[0];
+    assert_eq!(a.names, vec![root.join("a"), root.join("sub").join("b")]);
+    assert_eq!(a.elsewhere, vec![outside.join("c")]);
+    // Its third name lives on elsewhere: keep a, remove the copy.
+    assert_eq!(d.groups[0].wasted, 7000);
+
+    // Where the names can't be listed, nothing is claimed about where they are.
+    let d = find(&root, &options(1, 1), &Linked(&Fake::default(), 3), &ScanProgress::default()).unwrap();
+    let a = &d.groups[0].files[0];
+    assert_eq!((a.names.len(), a.links), (1, 3));
+    assert!(a.elsewhere.is_empty());
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(outside).unwrap();
+}
+
+/// A file system that says the file named `a` has this many links.
+struct Linked<'a>(&'a Fake, u64);
+
+impl FileSystem for Linked<'_> {
+    type File = FakeFile;
+
+    fn not_on_this_pc(&self, listed: &Metadata) -> bool {
+        self.0.not_on_this_pc(listed)
+    }
+
+    fn identify(&self, path: &Path) -> io::Result<Found> {
+        Ok(self.links(path, self.0.identify(path)?))
+    }
+
+    fn open(&self, path: &Path, facts: &Facts) -> io::Result<FakeFile> {
+        self.0.open(path, facts)
+    }
+
+    fn state(&self, file: &FakeFile) -> io::Result<Found> {
+        Ok(self.links(&PathBuf::from(&file.name), self.0.state(file)?))
+    }
+
+    fn all_names(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        self.0.all_names(path)
+    }
+}
+
+impl Linked<'_> {
+    fn links(&self, path: &Path, found: Found) -> Found {
+        match found {
+            Found::File(mut f) if base(path) == "a" => {
+                f.links = self.1;
+                Found::File(f)
+            }
+            other => other,
+        }
+    }
+}
+
+#[test]
+fn files_with_no_file_id_are_counted_apart() {
+    let root = temp("noid");
+    let bytes = content(27, 5000);
+    for n in ["a", "b", "share"] {
+        put(&root, n, &bytes);
+    }
+    let fake = Fake {
+        no_id: vec!["share"],
+        ..Fake::default()
+    };
+    let d = run_fake(&root, &fake);
+    assert_eq!(names(&d), vec![vec![vec!["a"], vec!["b"]]]);
+    assert_eq!(d.skipped.no_id, 1);
+    assert_eq!(d.skipped.unreadable, 0, "it isn't a file a program holds");
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -267,7 +524,7 @@ fn a_cancelled_search_says_so_and_claims_nothing() {
     put(&root, "b", &content(11, 5000));
     let progress = ScanProgress::default();
     progress.cancel.store(true, Ordering::Relaxed);
-    let d = find(&root, &options(1, 2), &StdFiles, &progress).unwrap();
+    let d = find(&root, &options(1, 2), &Plain, &progress).unwrap();
     assert!(d.cancelled);
     assert!(d.groups.is_empty());
     fs::remove_dir_all(root).unwrap();
@@ -297,13 +554,36 @@ struct Fake {
     /// Folder deleted when the first folder is listed, after its listing
     /// entry was read and before it is opened.
     vanish: Mutex<Option<PathBuf>>,
-    stop: Option<&'static AtomicBool>,
+    /// Names that turn out to be on a drive with no file IDs.
+    no_id: Vec<&'static str>,
+    /// Every name of a file, by one of its names, as Windows would list them.
+    names_of: Vec<(&'static str, Vec<PathBuf>)>,
+    /// Presses Stop on a given read.
+    stop: Option<Arc<StopAt>>,
     opened: Mutex<Vec<String>>,
     read_from: Mutex<Vec<String>>,
 }
 
+/// Presses Stop on the `at`th read of any file, counting from 1.
+struct StopAt {
+    at: usize,
+    reads: AtomicUsize,
+    progress: Arc<ScanProgress>,
+}
+
+impl StopAt {
+    fn new(at: usize, progress: &Arc<ScanProgress>) -> Option<Arc<Self>> {
+        Some(Arc::new(Self {
+            at,
+            reads: AtomicUsize::new(0),
+            progress: Arc::clone(progress),
+        }))
+    }
+}
+
 struct FakeFile {
-    inner: fs::File,
+    stop: Option<Arc<StopAt>>,
+    inner: PlainFile,
     name: String,
     read: bool,
     cloud: bool,
@@ -327,6 +607,11 @@ impl Fake {
 impl Read for FakeFile {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.read = true;
+        if let Some(stop) = &self.stop
+            && stop.reads.fetch_add(1, Ordering::Relaxed) + 1 == stop.at
+        {
+            stop.progress.cancel.store(true, Ordering::Relaxed);
+        }
         self.inner.read(buf)
     }
 }
@@ -356,17 +641,21 @@ impl FileSystem for Fake {
         if self.cloud_later.contains(&base(path).as_str()) {
             return Ok(Found::NotHere);
         }
-        StdFiles.identify(path)
+        if self.no_id.contains(&base(path).as_str()) {
+            return Ok(Found::NoId);
+        }
+        Plain.identify(path)
     }
 
-    fn open(&self, path: &Path) -> io::Result<FakeFile> {
+    fn open(&self, path: &Path, facts: &Facts) -> io::Result<FakeFile> {
         let name = base(path);
         self.opened.lock().unwrap().push(name.clone());
         if self.cannot_open.contains(&name.as_str()) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
         Ok(FakeFile {
-            inner: fs::File::open(path)?,
+            stop: self.stop.clone(),
+            inner: Plain.open(path, facts)?,
             cloud: self.cloud_when_open.contains(&name.as_str()),
             touched: self.touched.contains(&name.as_str()),
             name,
@@ -378,7 +667,7 @@ impl FileSystem for Fake {
         if file.cloud {
             return Ok(Found::NotHere);
         }
-        let mut found = StdFiles.state(&file.inner)?;
+        let mut found = Plain.state(&file.inner)?;
         if let Found::File(f) = &mut found
             && file.touched
             && file.read
@@ -388,11 +677,17 @@ impl FileSystem for Fake {
         if file.read {
             self.read_from.lock().unwrap().push(file.name.clone());
             self.hook(&file.name);
-            if let Some(stop) = self.stop {
-                stop.store(true, Ordering::Relaxed);
-            }
         }
         Ok(found)
+    }
+
+    fn all_names(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        let name = base(path);
+        self.names_of
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, all)| all.clone())
+            .ok_or_else(|| io::ErrorKind::Unsupported.into())
     }
 }
 
@@ -499,6 +794,7 @@ fn a_file_changed_on_disk_mid_read_gets_no_verdict() {
 /// A file written through one of its names between the listing and the
 /// comparison: on NTFS the listing can show its other names at the old
 /// size. They are compared at the size they really have.
+#[cfg(unix)]
 #[test]
 fn hard_links_listed_at_an_old_size_are_compared_at_the_real_one() {
     let root = temp("stale");
@@ -522,6 +818,35 @@ fn hard_links_listed_at_an_old_size_are_compared_at_the_real_one() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Two files written through after the listing, the first growing to the
+/// size the second was listed at: the second round must not mistake the
+/// second's names, already moved on, for changed files.
+#[cfg(unix)]
+#[test]
+fn two_files_with_stale_sizes_that_meet() {
+    let root = temp("stale2");
+    let a = put(&root, "a", &content(28, 6000));
+    fs::hard_link(&a, root.join("a2")).unwrap();
+    let y = put(&root, "y", &content(29, 6005));
+    fs::hard_link(&y, root.join("y2")).unwrap();
+    put(&root, "copy-a", &[content(28, 6000), b"grown".to_vec()].concat());
+    put(&root, "copy-y", &[content(29, 6005), b"grown".to_vec()].concat());
+    let fake = Fake::default();
+    *fake.before_identify.lock().unwrap() = Some(Box::new(move || {
+        for f in [&a, &y] {
+            let mut f = fs::OpenOptions::new().append(true).open(f).unwrap();
+            std::io::Write::write_all(&mut f, b"grown").unwrap();
+        }
+    }));
+    let d = run_fake(&root, &fake);
+    assert_eq!(
+        names(&d),
+        vec![vec![vec!["copy-y"], vec!["y", "y2"]], vec![vec!["a", "a2"], vec!["copy-a"]]]
+    );
+    assert_eq!(d.skipped, Skipped::default());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn a_folder_that_vanishes_mid_search_is_counted() {
     let root = temp("vanish");
@@ -539,31 +864,55 @@ fn a_folder_that_vanishes_mid_search_is_counted() {
 
 #[test]
 fn stop_during_a_comparison_gives_no_verdict_for_it() {
-    static STOP: AtomicBool = AtomicBool::new(false);
     let root = temp("stopmid");
     let bytes = content(18, 5_000_000);
     put(&root, "a", &bytes);
     put(&root, "b", &bytes);
+    let progress = Arc::new(ScanProgress::default());
+    // Two reads for each sample, then Stop on the comparison's first block.
     let fake = Fake {
-        stop: Some(&STOP),
+        stop: StopAt::new(5, &progress),
         ..Fake::default()
     };
-    let progress = ScanProgress::default();
-    // The fake raises its own flag; mirror it into the search's.
-    let d = std::thread::scope(|s| {
-        s.spawn(|| {
-            while !STOP.load(Ordering::Relaxed) {
-                std::thread::yield_now();
-            }
-            progress.cancel.store(true, Ordering::Relaxed);
-        });
-        find(&root, &options(1, 1), &fake, &progress).unwrap()
-    });
+    let d = find(&root, &options(1, 1), &fake, &progress).unwrap();
     assert!(d.cancelled);
     assert!(d.groups.is_empty(), "a comparison cut short is no verdict");
     fs::remove_dir_all(root).unwrap();
 }
 
+/// More copies than are read side by side go round in rounds; Stop between
+/// rounds must not leave a group with copies missing.
+#[test]
+fn stop_between_rounds_gives_no_partial_group() {
+    let root = temp("stoprounds");
+    let same = content(23, 3 * SAMPLE as usize);
+    for i in 0..40 {
+        put(&root, &format!("{i:02}"), &same);
+    }
+    // Each file is read twice for its sample and twice for its hash (the
+    // last read finds the end), so the rounds start after read 160. They
+    // compare one file with the other 39 in three rounds of at most 16,
+    // each file read once and then to its end: 84 reads in all.
+    for after in (161..=244).step_by(3) {
+        let progress = Arc::new(ScanProgress::default());
+        let fake = Fake {
+            stop: StopAt::new(after, &progress),
+            ..Fake::default()
+        };
+        let d = find(&root, &options(1, 1), &fake, &progress).unwrap();
+        assert!(d.cancelled, "stopped after {after}");
+        assert!(
+            d.groups.iter().all(|g| g.files.len() == 40),
+            "stopped after {after}: {:?}",
+            d.groups.iter().map(|g| g.files.len()).collect::<Vec<_>>()
+        );
+    }
+    let d = run(&root, 1);
+    assert_eq!(d.groups[0].files.len(), 40);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
 #[test]
 fn unreadable_folders_are_counted() {
     use std::os::unix::fs::PermissionsExt;
@@ -587,11 +936,14 @@ fn unreadable_folders_are_counted() {
 
 #[test]
 fn odd_and_long_names() {
-    use std::os::unix::ffi::OsStrExt;
     let root = temp("names");
     let bytes = content(20, 6000);
-    let odd = std::ffi::OsStr::from_bytes(b"bad-\xff\xfe-name");
-    fs::write(root.join(odd), &bytes).unwrap();
+    // Not valid UTF-8; Windows' own odd names are in the live test.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        fs::write(root.join(std::ffi::OsStr::from_bytes(b"bad-\xff\xfe-name")), &bytes).unwrap();
+    }
     put(&root, "Árvíztűrő tükörfúrógép 文件.bin", &bytes);
     // Well past Windows' old 260-character limit.
     let mut deep = root.clone();
@@ -602,7 +954,7 @@ fn odd_and_long_names() {
     assert!(long.as_os_str().len() > 400);
     let d = run(&root, 1);
     assert_eq!(d.groups.len(), 1);
-    assert_eq!(d.groups[0].files.len(), 3);
+    assert_eq!(d.groups[0].files.len(), if cfg!(unix) { 3 } else { 2 });
     let json = serde_json::to_value(&d).unwrap();
     let listed: Vec<String> = json["groups"][0]["files"]
         .as_array()
@@ -610,13 +962,16 @@ fn odd_and_long_names() {
         .iter()
         .map(|m| m["names"][0].as_str().unwrap().to_string())
         .collect();
-    assert!(listed.iter().any(|n| n.ends_with("bad-\u{FFFD}\u{FFFD}-name")), "{listed:?}");
+    if cfg!(unix) {
+        assert!(listed.iter().any(|n| n.ends_with("bad-\u{FFFD}\u{FFFD}-name")), "{listed:?}");
+    }
     assert!(listed.iter().any(|n| n.ends_with("tükörfúrógép 文件.bin")));
     assert!(listed.iter().any(|n| n.ends_with("long.bin")));
     fs::remove_dir_all(root).unwrap();
 }
 
 /// Sparse files: their size is real, their bytes cost no disk.
+#[cfg(unix)]
 #[test]
 fn files_over_four_gigabytes() {
     let root = temp("huge");
@@ -669,14 +1024,12 @@ fn rounds_split_files_a_hash_could_not() {
     for i in 0..38u8 {
         let seed = if i < 3 { 100 + i } else { i % 2 };
         let path = put(&root, &format!("{i:02}"), &content(seed, 70_000));
-        let Ok(Found::File(facts)) = StdFiles.identify(&path) else {
-            panic!()
-        };
+        let Ok(Found::File(facts)) = Plain.identify(&path) else { panic!() };
         files.push(Candidate { names: vec![path], facts });
     }
     let mut lost = vec![None; files.len()];
     let progress = ScanProgress::default();
-    let mut classes = in_rounds(&StdFiles, &files, (0..files.len()).collect(), &mut lost, &progress);
+    let mut classes = in_rounds(&Plain, &files, (0..files.len()).collect(), &mut lost, &progress);
     for c in &mut classes {
         c.sort();
     }
@@ -696,13 +1049,11 @@ fn compare_with_an_anchor_returns_what_differs() {
     let mut files = Vec::new();
     for (i, seed) in [1u8, 1, 2, 1, 3].iter().enumerate() {
         let path = put(&root, &format!("{i}"), &content(*seed, 300_000));
-        let Ok(Found::File(facts)) = StdFiles.identify(&path) else {
-            panic!()
-        };
+        let Ok(Found::File(facts)) = Plain.identify(&path) else { panic!() };
         files.push(Candidate { names: vec![path], facts });
     }
     let mut lost = vec![None; files.len()];
-    let (same, mut differ) = compare(&StdFiles, &files, &[0, 1, 2, 3, 4], Some(0), &mut lost, &ScanProgress::default());
+    let (same, mut differ) = compare(&Plain, &files, &[0, 1, 2, 3, 4], Some(0), &mut lost, &ScanProgress::default());
     differ.sort();
     assert_eq!(same, vec![vec![0, 1, 3]]);
     assert_eq!(differ, vec![2, 4]);
@@ -713,8 +1064,10 @@ fn compare_with_an_anchor_returns_what_differs() {
 
 /// A small deterministic generator (no crate): a tree of folders with files
 /// drawn from a few contents and sizes, some hard-linked.
+#[cfg(unix)]
 struct Rng(u64);
 
+#[cfg(unix)]
 impl Rng {
     fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -726,10 +1079,12 @@ impl Rng {
 }
 
 /// One distinct file: all its names.
+#[cfg(unix)]
 type Names = BTreeSet<PathBuf>;
 
 /// Returns the tree and the sets of distinct files that should be found:
 /// those with the same size and bytes, two or more.
+#[cfg(unix)]
 fn generated_tree(seed: u64) -> (PathBuf, Vec<BTreeSet<Names>>) {
     let root = temp(&format!("gen{seed}"));
     let mut rng = Rng(seed);
@@ -766,6 +1121,7 @@ fn generated_tree(seed: u64) -> (PathBuf, Vec<BTreeSet<Names>>) {
     (root, by.into_values().filter(|s| s.len() > 1).collect())
 }
 
+#[cfg(unix)]
 #[test]
 fn properties_hold_on_generated_trees() {
     for seed in 0..40 {
@@ -773,7 +1129,7 @@ fn properties_hold_on_generated_trees() {
         want.sort();
         let mut first: Option<String> = None;
         for threads in [1, 3, 8] {
-            let d = find(&root, &options(1, threads), &StdFiles, &ScanProgress::default()).unwrap();
+            let d = find(&root, &options(1, threads), &Plain, &ScanProgress::default()).unwrap();
             // Every distinct file with the same bytes, and nothing else.
             let mut got: Vec<BTreeSet<Names>> = d
                 .groups
@@ -819,6 +1175,7 @@ fn reasons_read_as_sentences_in_both_numbers() {
         unreadable: 1,
         changed: 1,
         folders: 1,
+        no_id: 1,
     };
     assert_eq!(
         one.reasons(),
@@ -828,6 +1185,7 @@ fn reasons_read_as_sentences_in_both_numbers() {
             "1 file could not be read, often because a program has it open",
             "1 file changed while it was being read and was left out",
             "1 folder could not be opened",
+            "1 file on a drive that can't tell hard links from copies was not compared",
         ]
     );
     let many = Skipped {

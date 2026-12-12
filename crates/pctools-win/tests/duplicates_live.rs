@@ -10,7 +10,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use pctools_core::duplicates::Options;
+use pctools_core::duplicates::{Facts, FileSystem, Found, Options};
 use pctools_core::usage::ScanProgress;
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_REPARSE_POINT, SetFileAttributesW};
 use windows::core::HSTRING;
@@ -118,8 +118,12 @@ fn compressed_files_are_compared_by_their_real_bytes() {
         .output()
         .unwrap();
     println!("compact: {}", String::from_utf8_lossy(&out.stdout));
-    let compressed = std::fs::metadata(root.join("one.bin")).unwrap().file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
-    println!("compressed as a reparse point: {compressed}");
+    // The runner is an NTFS admin session, where compact always works; a
+    // test that passed on plain files would prove nothing here.
+    for name in ["one.bin", "two.bin", "three.bin"] {
+        let attributes = std::fs::metadata(root.join(name)).unwrap().file_attributes();
+        assert_ne!(attributes & FILE_ATTRIBUTE_REPARSE_POINT.0, 0, "{name} wasn't compressed");
+    }
 
     let d = pctools_win::duplicates::find(
         &root,
@@ -140,4 +144,117 @@ fn compressed_files_are_compared_by_their_real_bytes() {
     assert_eq!(names, ["one.bin", "two.bin"]);
     assert_eq!(d.skipped, Default::default());
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// WinFiles, except that right after `victim.bin` is identified its name is
+/// taken by a symbolic link to a file that doesn't exist.
+struct Swapped(PathBuf);
+
+impl FileSystem for Swapped {
+    type File = std::fs::File;
+
+    fn not_on_this_pc(&self, listed: &std::fs::Metadata) -> bool {
+        pctools_win::duplicates::WinFiles.not_on_this_pc(listed)
+    }
+
+    fn identify(&self, path: &Path) -> std::io::Result<Found> {
+        let found = pctools_win::duplicates::WinFiles.identify(path)?;
+        if path == self.0 {
+            std::fs::remove_file(path).unwrap();
+            std::os::windows::fs::symlink_file(path.with_file_name("gone.bin"), path).unwrap();
+        }
+        Ok(found)
+    }
+
+    fn open(&self, path: &Path, facts: &Facts) -> std::io::Result<std::fs::File> {
+        pctools_win::duplicates::WinFiles.open(path, facts)
+    }
+
+    fn state(&self, file: &std::fs::File) -> std::io::Result<Found> {
+        pctools_win::duplicates::WinFiles.state(file)
+    }
+
+    fn all_names(&self, path: &Path) -> std::io::Result<Vec<PathBuf>> {
+        pctools_win::duplicates::WinFiles.all_names(path)
+    }
+}
+
+/// A link that takes a file's name between the look at it and the reading
+/// is opened as the link itself and never followed: had it been followed,
+/// its missing target would make it unreadable instead of changed.
+#[test]
+fn a_link_put_in_a_files_place_is_never_followed() {
+    let root = fresh("swap");
+    let bytes: Vec<u8> = (0..100_000u32).map(|i| (i % 249) as u8).collect();
+    for name in ["a.bin", "b.bin", "victim.bin"] {
+        put(&root.join(name), &bytes);
+    }
+    if std::os::windows::fs::symlink_file(root.join("a.bin"), root.join("probe")).is_err() {
+        println!("symbolic links can't be made here; nothing to test");
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+    std::fs::remove_file(root.join("probe")).unwrap();
+    let options = Options {
+        minimum_size: 1,
+        threads: 1,
+        ..Options::default()
+    };
+    let victim = std::path::absolute(root.join("victim.bin")).unwrap();
+    let d = pctools_core::duplicates::find(&root, &options, &Swapped(victim), &ScanProgress::default()).unwrap();
+    println!("{}", serde_json::to_string_pretty(&d).unwrap());
+    let names: Vec<_> = d.groups[0]
+        .files
+        .iter()
+        .map(|m| m.names[0].file_name().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["a.bin", "b.bin"], "plain files still read with the new flags");
+    assert_eq!((d.skipped.changed, d.skipped.unreadable), (1, 0));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Every name of a hard-linked file is found, also one the listing showed
+/// at an old size, and names outside the folder are told apart.
+#[test]
+fn every_name_of_a_hard_linked_file_is_found() {
+    let root = fresh("names");
+    let outside = fresh("names-outside");
+    let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 241) as u8).collect();
+    put(&root.join("a.bin"), &bytes[..150_000]);
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::hard_link(root.join("a.bin"), root.join("sub").join("b.bin")).unwrap();
+    std::fs::hard_link(root.join("a.bin"), outside.join("c.bin")).unwrap();
+    // Written through a.bin only: NTFS may still list sub\b.bin at the old
+    // size, which no other file has.
+    let mut f = std::fs::OpenOptions::new().append(true).open(root.join("a.bin")).unwrap();
+    std::io::Write::write_all(&mut f, &bytes[150_000..]).unwrap();
+    drop(f);
+    put(&root.join("copy.bin"), &bytes);
+    let listed = std::fs::read_dir(root.join("sub"))
+        .unwrap()
+        .flatten()
+        .next()
+        .unwrap()
+        .metadata()
+        .unwrap()
+        .len();
+    println!("sub\\b.bin is listed at {listed} bytes (really {})", bytes.len());
+
+    let options = Options {
+        minimum_size: 1,
+        ..Options::default()
+    };
+    let d = pctools_win::duplicates::find(&root, &options, &ScanProgress::default()).unwrap();
+    println!("{}", serde_json::to_string_pretty(&d).unwrap());
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let linked = d.groups[0].files.iter().find(|m| m.links == 3).expect("the linked file");
+    let mut names: Vec<_> = linked.names.iter().map(|n| real(n)).collect();
+    names.sort();
+    assert_eq!(names, [real(&root.join("a.bin")), real(&root.join("sub").join("b.bin"))]);
+    let elsewhere: Vec<_> = linked.elsewhere.iter().map(|n| real(n)).collect();
+    assert_eq!(elsewhere, [real(&outside.join("c.bin"))]);
+    assert_eq!(d.groups[0].files.len(), 2);
+    assert_eq!(d.wasted, 200_000, "the linked file lives on outside: keep it, remove the copy");
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
 }

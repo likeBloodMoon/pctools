@@ -74,6 +74,10 @@ pub struct Facts {
     pub modified: i128,
     /// Names the file has on its volume, wherever they are.
     pub links: u64,
+    /// Compressed by Windows (CompactOS): its bytes only come through
+    /// Windows' filter, so its data is opened through the name normally
+    /// rather than as the name itself.
+    pub compressed: bool,
 }
 
 /// What is behind a name.
@@ -84,6 +88,9 @@ pub enum Found {
     NotHere,
     /// A link, a junction or another special entry: not followed, not read.
     Special,
+    /// The file system gives no file ID, so hard links can't be told from
+    /// copies (some network shares).
+    NoId,
 }
 
 /// What the finder needs from the file system. pctools-win has the Windows
@@ -95,9 +102,13 @@ pub trait FileSystem: Sync {
     fn not_on_this_pc(&self, listed: &Metadata) -> bool;
     /// What is behind a name, without reading data or following a link.
     fn identify(&self, path: &Path) -> io::Result<Found>;
-    fn open(&self, path: &Path) -> io::Result<Self::File>;
+    /// Opens the data of the file `identify` described with `facts`. Must
+    /// not follow a link that took the name's place, nor start a download.
+    fn open(&self, path: &Path, facts: &Facts) -> io::Result<Self::File>;
     /// What an open file is now.
     fn state(&self, file: &Self::File) -> io::Result<Found>;
+    /// Every name the file behind `path` has on its volume.
+    fn all_names(&self, path: &Path) -> io::Result<Vec<PathBuf>>;
 }
 
 /// The file system through std. Enough on Linux, where hard links are
@@ -120,6 +131,7 @@ impl StdFiles {
             size: meta.len(),
             modified: meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128,
             links: meta.nlink(),
+            compressed: false,
         })
     }
 }
@@ -136,12 +148,17 @@ impl FileSystem for StdFiles {
         Ok(Self::found(&std::fs::symlink_metadata(path)?))
     }
 
-    fn open(&self, path: &Path) -> io::Result<std::fs::File> {
+    fn open(&self, path: &Path, _facts: &Facts) -> io::Result<std::fs::File> {
         std::fs::File::open(path)
     }
 
     fn state(&self, file: &std::fs::File) -> io::Result<Found> {
         Ok(Self::found(&file.metadata()?))
+    }
+
+    /// Unix keeps no list of a file's names.
+    fn all_names(&self, _path: &Path) -> io::Result<Vec<PathBuf>> {
+        Err(io::ErrorKind::Unsupported.into())
     }
 }
 
@@ -152,9 +169,14 @@ pub struct Member {
     /// links: the same file, not copies.
     #[serde(serialize_with = "lossy_all")]
     pub names: Vec<PathBuf>,
-    /// Names it has in all. More than `names` means some are outside the
-    /// folder searched, so removing these would free nothing.
+    /// Names it has in all. More than `names` means it lives on under
+    /// other names, so removing these would free nothing.
     pub links: u64,
+    /// Its other names, outside the folder searched or in a folder left out.
+    /// Empty while `links` is more than `names` when the file system can't
+    /// list them.
+    #[serde(serialize_with = "lossy_all")]
+    pub elsewhere: Vec<PathBuf>,
 }
 
 impl Member {
@@ -178,6 +200,7 @@ impl Group {
     pub fn new(size: u64, mut files: Vec<Member>) -> Self {
         for f in &mut files {
             f.names.sort();
+            f.elsewhere.sort();
         }
         files.sort_by(|a, b| a.names.cmp(&b.names));
         // Keep a file with names elsewhere if there is one: removing its
@@ -207,6 +230,9 @@ pub struct Skipped {
     pub changed: u64,
     /// Folders that could not be opened.
     pub folders: u64,
+    /// Files on a drive that gives no file IDs, where hard links can't be
+    /// told from copies.
+    pub no_id: u64,
 }
 
 impl Skipped {
@@ -216,6 +242,7 @@ impl Skipped {
         self.unreadable += other.unreadable;
         self.changed += other.changed;
         self.folders += other.folders;
+        self.no_id += other.no_id;
     }
 
     fn count(&mut self, why: Lost) {
@@ -256,6 +283,11 @@ impl Skipped {
             "files changed while they were being read and were left out",
         );
         add(self.folders, "folder could not be opened", "folders could not be opened");
+        add(
+            self.no_id,
+            "file on a drive that can't tell hard links from copies was not compared",
+            "files on a drive that can't tell hard links from copies were not compared",
+        );
         out
     }
 }
@@ -280,6 +312,13 @@ pub struct Duplicates {
     pub left_out: Vec<PathBuf>,
     pub cancelled: bool,
     pub duration_ms: u64,
+}
+
+impl Duplicates {
+    /// The folder searched is itself one of those left out.
+    pub fn root_left_out(&self) -> bool {
+        self.left_out.first() == Some(&self.root) && self.files == 0
+    }
 }
 
 fn lossy<S: serde::Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
@@ -310,28 +349,40 @@ fn read_error(e: io::Error) -> Lost {
 }
 
 /// A path as compared with the folders to leave out: no long-path prefix,
-/// no trailing separator.
-fn folder_key(path: &Path) -> &[u8] {
-    let b = path.as_os_str().as_encoded_bytes();
-    let b = b.strip_prefix(br"\\?\").unwrap_or(b);
-    let mut end = b.iter().rposition(|&c| !std::path::is_separator(c as char)).map_or(0, |i| i + 1);
-    // A root such as / or C:\ keeps its separator.
-    if end == 0 {
-        end = b.len().min(1);
-    } else if b[..end].ends_with(b":") && end < b.len() {
-        end += 1;
+/// one kind of separator, no trailing one. `windows` takes `\` and `/`
+/// both as separators and keeps a drive root's (`C:\`); it is passed in so
+/// the Windows forms are tested everywhere.
+fn folder_key(path: &[u8], windows: bool) -> Vec<u8> {
+    let sep = if windows { b'\\' } else { b'/' };
+    let mut b: Vec<u8> = if windows {
+        let b: Vec<u8> = path.iter().map(|&c| if c == b'/' { b'\\' } else { c }).collect();
+        if let Some(unc) = b.strip_prefix(br"\\?\UNC\") {
+            [br"\\".as_slice(), unc].concat()
+        } else {
+            b.strip_prefix(br"\\?\").map_or(b.clone(), <[u8]>::to_vec)
+        }
+    } else {
+        path.to_vec()
+    };
+    while b.len() > 1 && b.last() == Some(&sep) && !(windows && b.len() == 3 && b[1] == b':') {
+        b.pop();
     }
-    &b[..end]
+    b
 }
 
 /// `path` is `folder` or inside it. Letter case is ignored, as Windows does.
+fn within_as(path: &[u8], folder: &[u8], windows: bool) -> bool {
+    let sep = if windows { b'\\' } else { b'/' };
+    let (p, f) = (folder_key(path, windows), folder_key(folder, windows));
+    p.len() >= f.len() && p[..f.len()].eq_ignore_ascii_case(&f) && (p.len() == f.len() || p[f.len()] == sep || f.last() == Some(&sep))
+}
+
 fn within(path: &Path, folder: &Path) -> bool {
-    let (p, f) = (folder_key(path), folder_key(folder));
-    p.len() >= f.len()
-        && p[..f.len()].eq_ignore_ascii_case(f)
-        && (p.len() == f.len()
-            || std::path::is_separator(p[f.len()] as char)
-            || f.last().is_some_and(|&c| std::path::is_separator(c as char)))
+    within_as(
+        path.as_os_str().as_encoded_bytes(),
+        folder.as_os_str().as_encoded_bytes(),
+        cfg!(windows),
+    )
 }
 
 #[derive(Default)]
@@ -390,6 +441,10 @@ fn list<F: FileSystem>(queue: &WorkQueue, options: &Options, fs: &F, progress: &
 /// Finds identical files under `root`. Read-only.
 pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &ScanProgress) -> io::Result<Duplicates> {
     let started = Instant::now();
+    // Every path is the root plus names, so it is made absolute once: on
+    // Windows that also turns `C:`, `.`, `..` and `/` into the form the
+    // folders to leave out are in.
+    let root = &std::path::absolute(root)?;
     let mut result = Duplicates {
         root: root.to_path_buf(),
         minimum_size: options.minimum_size.max(1),
@@ -445,13 +500,18 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
     // size. Such names are compared again at their real size afterwards.
     let moved = Mutex::new(Vec::new());
     let mut by_result: HashMap<u64, (Vec<Group>, Skipped)> = compare_sizes(fs, &sizes, options.threads, Some(&moved), progress);
+    let moved = moved.into_inner().unwrap_or_default();
     let mut again: HashMap<u64, Vec<PathBuf>> = HashMap::new();
-    for (path, size) in moved.into_inner().unwrap_or_default() {
-        if size >= result.minimum_size {
+    for (path, size) in &moved {
+        if *size >= result.minimum_size {
+            // The names listed at that size, less those that moved on.
             again
-                .entry(size)
-                .or_insert_with(|| by_size.get(&size).cloned().unwrap_or_default())
-                .push(path);
+                .entry(*size)
+                .or_insert_with(|| {
+                    let listed = by_size.get(size).map_or(&[][..], Vec::as_slice);
+                    listed.iter().filter(|n| !moved.iter().any(|(m, _)| m == *n)).cloned().collect()
+                })
+                .push(path.clone());
         }
     }
     let again: Vec<(u64, &[PathBuf])> = again.iter().map(|(size, names)| (*size, names.as_slice())).collect();
@@ -459,6 +519,39 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
     for (groups, skipped) in by_result.into_values() {
         result.groups.extend(groups);
         result.skipped.add(skipped);
+    }
+    // A file with more names than were found: the listing missed some (a
+    // folder it couldn't open, a stale size) or they are elsewhere. Asking
+    // for all of them says which.
+    let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+    for group in &mut result.groups {
+        if group.files.iter().all(|m| m.links <= m.names.len() as u64) {
+            continue;
+        }
+        for m in &mut group.files {
+            if m.links <= m.names.len() as u64 {
+                continue;
+            }
+            let Ok(all) = fs.all_names(&m.names[0]) else { continue };
+            // Compared by real path: the listing keeps the root as typed,
+            // short 8.3 names included, and the file system answers with
+            // long ones.
+            let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let have: Vec<PathBuf> = m.names.iter().map(|n| real(n)).collect();
+            for name in all {
+                let r = real(&name);
+                if have.iter().any(|h| within(h, &r) && within(&r, h)) {
+                    continue;
+                }
+                let inside = within(&r, &real_root) && !options.leave_out.iter().any(|f| within(&name, f) || within(&r, f));
+                if inside {
+                    m.names.push(name);
+                } else {
+                    m.elsewhere.push(name);
+                }
+            }
+        }
+        *group = Group::new(group.size, std::mem::take(&mut group.files));
     }
     result.groups.sort_by(|a, b| {
         b.wasted
@@ -546,6 +639,7 @@ fn same_size<F: FileSystem>(
             },
             Ok(Found::NotHere) => skipped.not_on_this_pc += 1,
             Ok(Found::Special) => skipped.special += 1,
+            Ok(Found::NoId) => skipped.no_id += 1,
             Err(_) => skipped.unreadable += 1,
         }
     }
@@ -581,6 +675,7 @@ fn same_size<F: FileSystem>(
                 .map(|i| Member {
                     names: files[i].names.clone(),
                     links: files[i].facts.links,
+                    elsewhere: Vec::new(),
                 })
                 .collect();
             Group::new(size, members)
@@ -614,7 +709,7 @@ fn unchanged<F: FileSystem>(fs: &F, file: &F::File, then: &Facts) -> Result<(), 
 /// Opens a candidate's data, but only if it is still the same file and its
 /// data is still on this PC: checked before the first byte is read.
 fn open<F: FileSystem>(fs: &F, c: &Candidate) -> Result<F::File, Lost> {
-    let file = fs.open(&c.names[0]).map_err(|_| Lost::Unreadable)?;
+    let file = fs.open(&c.names[0], &c.facts).map_err(|_| Lost::Unreadable)?;
     unchanged(fs, &file, &c.facts)?;
     Ok(file)
 }
@@ -809,6 +904,10 @@ fn in_rounds<F: FileSystem>(
                 }
             }
         }
+        // A round cut short by Stop may have missed copies: no verdict.
+        if progress.cancel.load(Ordering::Relaxed) {
+            break;
+        }
         // Matched while the anchor was unchanged, so equal to each other
         // even if the anchor changed later.
         if lost[anchor].is_none() {
@@ -822,6 +921,5 @@ fn in_rounds<F: FileSystem>(
     classes
 }
 
-// The tests build real trees with std's Unix links and permissions.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

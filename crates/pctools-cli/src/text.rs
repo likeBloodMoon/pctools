@@ -171,17 +171,23 @@ pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
         d.root.display(),
         format_bytes(d.minimum_size)
     );
-    if d.files == 0 {
+    if d.root_left_out() {
+        let _ = writeln!(
+            out,
+            "This folder is left out because Windows and programs keep copies there on purpose; --include-system looks there too."
+        );
+        return out;
+    } else if d.files == 0 {
         let _ = writeln!(out, "No files of {} or larger here.", format_bytes(d.minimum_size));
     } else if d.group_count == 0 {
         let _ = writeln!(out, "No identical files among the {} looked at.", count(d.files, "file"));
     } else {
         let _ = writeln!(
             out,
-            "{} could be freed by keeping one of each: {}, {}.",
+            "{} could be freed by keeping one of each: {} in {}.",
             format_bytes(d.wasted),
-            count(d.group_count, "group"),
-            count(d.copies, "file")
+            count(d.copies, "file"),
+            count(d.group_count, "group")
         );
     }
     for g in &d.groups {
@@ -197,13 +203,15 @@ pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
             for other in &m.names[1..] {
                 let _ = writeln!(out, "      the same file (a hard link): {}", other.display());
             }
-            let outside = m.links.saturating_sub(m.names.len() as u64);
-            if outside > 0 {
-                let _ = writeln!(
-                    out,
-                    "      and {} outside this folder, so removing it here frees nothing",
-                    count(outside, "more name")
-                );
+            for other in &m.elsewhere {
+                let _ = writeln!(out, "      also named outside what was searched: {}", other.display());
+            }
+            let unknown = m.links.saturating_sub((m.names.len() + m.elsewhere.len()) as u64);
+            if unknown > 0 {
+                let _ = writeln!(out, "      and {} this search didn't find", count(unknown, "other name"));
+            }
+            if m.links > m.names.len() as u64 {
+                let _ = writeln!(out, "      so removing it here frees nothing");
             }
         }
     }

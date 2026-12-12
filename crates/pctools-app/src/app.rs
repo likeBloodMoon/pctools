@@ -549,6 +549,7 @@ impl PcToolsApp {
             };
         }
         self.scan.job.poll();
+        self.duplicates.poll();
         self.maintenance.job.poll();
         if self.health.is_running()
             || self.scan.job.is_running()
@@ -753,6 +754,28 @@ mod tests {
         };
         let o = LaunchOptions::from_args(&args(&["--page", "health"]), &last);
         assert_eq!((o.theme, o.page), (ThemeChoice::Dark, Page::Health));
+    }
+
+    /// The sidebar's spinner stops when a search ends, whatever page is open.
+    #[test]
+    fn a_search_that_ends_on_another_page_is_picked_up() {
+        let ctx = egui::Context::default();
+        let mut app = PcToolsApp::with_context(
+            &ctx,
+            LaunchOptions {
+                theme: ThemeChoice::Dark,
+                page: Page::Dashboard,
+            },
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.duplicates.job = Job::Running {
+            rx,
+            started: std::time::Instant::now(),
+        };
+        tx.send(Err("Cannot search X".into())).unwrap();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw(ui));
+        out.textures_delta.clear();
+        assert!(!app.duplicates.busy());
     }
 
     #[test]

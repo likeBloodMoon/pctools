@@ -651,7 +651,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             ));
             found.groups.truncate(*top);
             emit(cli, &found, text::duplicates)?;
-            let unread = found.skipped.unreadable > 0 || found.skipped.folders > 0;
+            let unread = found.skipped.unreadable > 0 || found.skipped.folders > 0 || found.skipped.no_id > 0;
             Ok(if unread { exit::WARNING } else { exit::SUCCESS })
         }
         Command::WindowsSpace { component_store } => {

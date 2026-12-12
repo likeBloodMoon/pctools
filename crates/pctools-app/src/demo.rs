@@ -1607,6 +1607,7 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
             .map(|n| std::path::PathBuf::from(format!(r"C:\Users\demo\{n}")))
             .collect(),
         links,
+        elsewhere: Vec::new(),
     };
     let mb = 1024 * 1024;
     let mut groups = vec![
@@ -1628,7 +1629,10 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
         Group::new(
             3_070 * mb,
             vec![
-                file(&[r"Games\Mods\terrain_highres.pak"], 2),
+                Member {
+                    elsewhere: vec![r"C:\Program Files\Game\Data\terrain_highres.pak".into()],
+                    ..file(&[r"Games\Mods\terrain_highres.pak"], 2)
+                },
                 file(&[r"Downloads\terrain_highres.pak"], 1),
             ],
         ),
@@ -1681,6 +1685,7 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
             unreadable: 2,
             changed: 0,
             folders: 3,
+            no_id: 0,
         },
         left_out: Vec::new(),
         cancelled: false,

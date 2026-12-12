@@ -132,11 +132,7 @@ fn render() {
         Ok("light") => ThemeChoice::Light,
         _ => ThemeChoice::Dark,
     };
-    let w = std::env::var("PCTOOLS_SHOTS_WIDTH")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1600.0_f32);
-    let (h, ppp) = (1000.0_f32, 1.0_f32);
+    let (w, h, ppp) = (1600.0_f32, 1000.0_f32, 1.0_f32);
     let ctx = egui::Context::default();
     let mut app = PcToolsApp::with_context(
         &ctx,
@@ -198,7 +194,7 @@ fn render() {
 
     // Tabs and opened rows that the pages above don't show.
     type Setup = fn(&mut PcToolsApp);
-    let tabs: [(&str, Setup); 10] = [
+    let tabs: [(&str, Setup); 12] = [
         ("autostart", |a| {
             a.page = Page::Diagnose;
             a.diagnose.show_autostart();
@@ -218,7 +214,7 @@ fn render() {
         // Identical files in each state, scrolled into view.
         ("duplicates", |a| {
             a.page = Page::Storage;
-            a.duplicates.job = crate::job::Job::Done(Ok(crate::demo::duplicates()));
+            a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(crate::demo::duplicates())));
             a.duplicates.reveal = Some(std::time::Instant::now());
         }),
         ("duplicates-idle", |a| {
@@ -241,7 +237,7 @@ fn render() {
             a.duplicates.progress.set_step("Comparing files of the same size");
             a.duplicates.progress.files.store(1_204, Ordering::Relaxed);
             a.duplicates.progress.bytes.store(3_650_000_000, Ordering::Relaxed);
-            a.duplicates.previous = Some(crate::demo::duplicates());
+            a.duplicates.previous = Some(std::sync::Arc::new(crate::demo::duplicates()));
             a.duplicates.reveal = Some(std::time::Instant::now());
         }),
         ("duplicates-stopped", |a| {
@@ -252,7 +248,7 @@ fn render() {
             d.copies = d.groups.iter().map(|g| g.files.len() as u64).sum();
             d.wasted = d.groups.iter().map(|g| g.wasted).sum();
             d.cancelled = true;
-            a.duplicates.job = crate::job::Job::Done(Ok(d));
+            a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
             a.duplicates.reveal = Some(std::time::Instant::now());
         }),
         ("duplicates-none", |a| {
@@ -266,7 +262,28 @@ fn render() {
             };
             d.left_out = vec![r"C:\ProgramData".into(), r"C:\Program Files".into(), r"C:\Windows".into()];
             d.root = r"C:\".into();
-            a.duplicates.job = crate::job::Job::Done(Ok(d));
+            a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
+            a.duplicates.reveal = Some(std::time::Instant::now());
+        }),
+        ("duplicates-outside", |a| {
+            a.page = Page::Storage;
+            let d = crate::demo::duplicates();
+            a.duplicates.open.clear();
+            if let Some(g) = d.groups.iter().find(|g| g.files.iter().any(|m| !m.elsewhere.is_empty())) {
+                a.duplicates.open.insert(g.files[0].names[0].clone());
+            }
+            a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
+            a.duplicates.reveal = Some(std::time::Instant::now());
+        }),
+        ("duplicates-leftout", |a| {
+            a.page = Page::Storage;
+            let mut d = crate::demo::duplicates();
+            d.root = r"C:\Windows".into();
+            d.left_out = vec![d.root.clone()];
+            d.groups.clear();
+            (d.group_count, d.copies, d.wasted, d.files) = (0, 0, 0, 0);
+            d.skipped = Default::default();
+            a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
             a.duplicates.reveal = Some(std::time::Instant::now());
         }),
         ("duplicates-error", |a| {

@@ -5,17 +5,19 @@ use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pctools_core::duplicates::{Facts, FileId, FileSystem, Found};
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{ERROR_HANDLE_EOF, ERROR_MORE_DATA, HANDLE};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FLAG_SEQUENTIAL_SCAN, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FileAttributeTagInfo, FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_OPEN_NO_RECALL,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_SEQUENTIAL_SCAN, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FileAttributeTagInfo, FileIdInfo, FindClose, FindFirstFileNameW, FindNextFileNameW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, GetVolumePathNameW,
 };
 use windows::Win32::System::SystemServices::{IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK, IO_REPARSE_TAG_WOF};
+use windows::core::{HSTRING, PWSTR};
 
 /// The data is in the cloud or offline: reading it would download it.
 const NOT_HERE: u32 = FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_OPEN.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0;
@@ -38,6 +40,7 @@ fn found(file: &File) -> io::Result<Found> {
     if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
         return Ok(Found::Special);
     }
+    let mut compressed = false;
     if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
         let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
         // SAFETY: the buffer is the struct this class fills, with its size.
@@ -54,7 +57,8 @@ fn found(file: &File) -> io::Result<Found> {
         // files that are downloaded (the attributes above say so) and files
         // Windows compressed (CompactOS). Links and anything else are not.
         let cloud = tag.ReparseTag & !IO_REPARSE_TAG_CLOUD_MASK == IO_REPARSE_TAG_CLOUD;
-        if !cloud && tag.ReparseTag != IO_REPARSE_TAG_WOF {
+        compressed = tag.ReparseTag == IO_REPARSE_TAG_WOF;
+        if !cloud && !compressed {
             return Ok(Found::Special);
         }
     }
@@ -78,7 +82,7 @@ fn found(file: &File) -> io::Result<Found> {
             // Some network shares answer 0 for every file; then hard links
             // can't be told from copies, so the file isn't judged at all.
             if index == 0 {
-                return Err(io::Error::other("the file system gives no file ID"));
+                return Ok(Found::NoId);
             }
             FileId {
                 volume: info.dwVolumeSerialNumber as u64,
@@ -92,6 +96,7 @@ fn found(file: &File) -> io::Result<Found> {
         size: (info.nFileSizeHigh as u64) << 32 | info.nFileSizeLow as u64,
         modified: ((write.dwHighDateTime as u64) << 32 | write.dwLowDateTime as u64) as i128,
         links: info.nNumberOfLinks as u64,
+        compressed,
     }))
 }
 
@@ -113,18 +118,66 @@ impl FileSystem for WinFiles {
         found(&file)
     }
 
-    /// Opened normally, so Windows' compression and cloud filters hand over
-    /// the real bytes. If a link was put in its place since it was
-    /// identified, the file ID no longer matches and it isn't read.
-    fn open(&self, path: &Path) -> io::Result<File> {
-        OpenOptions::new()
-            .read(true)
-            .share_mode(SHARE)
-            .custom_flags(FILE_FLAG_SEQUENTIAL_SCAN.0)
-            .open(path)
+    /// Opens the name itself, so a link put in its place since it was
+    /// identified is opened as the link, fails the ID check and is never
+    /// followed; a downloaded cloud file's bytes are on the disk. Only a
+    /// compressed file goes through Windows' filter, which hands over its
+    /// real bytes. No recall either way: if the data has gone back to the
+    /// cloud, the open is refused rather than starting a download.
+    fn open(&self, path: &Path, facts: &Facts) -> io::Result<File> {
+        let mut flags = FILE_FLAG_SEQUENTIAL_SCAN.0 | FILE_FLAG_OPEN_NO_RECALL.0;
+        if !facts.compressed {
+            flags |= FILE_FLAG_OPEN_REPARSE_POINT.0;
+        }
+        OpenOptions::new().read(true).share_mode(SHARE).custom_flags(flags).open(path)
     }
 
     fn state(&self, file: &File) -> io::Result<Found> {
         found(file)
+    }
+
+    /// From NTFS's own list of the file's names, each put on the volume
+    /// `path` is on.
+    fn all_names(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
+        let mut volume = [0u16; 261];
+        let wide = HSTRING::from(path.as_os_str());
+        // SAFETY: the buffer is a valid, writable slice; Windows null-terminates.
+        unsafe { GetVolumePathNameW(&wide, &mut volume) }.map_err(io::Error::other)?;
+        let volume = PathBuf::from(String::from_utf16_lossy(
+            &volume[..volume.iter().position(|&c| c == 0).unwrap_or(0)],
+        ));
+        let mut buf = vec![0u16; 1024];
+        let mut names = Vec::new();
+        let mut len = buf.len() as u32;
+        // SAFETY: `len` holds the buffer's length in characters for each call.
+        let mut first = unsafe { FindFirstFileNameW(&wide, 0, &mut len, PWSTR(buf.as_mut_ptr())) };
+        if first.as_ref().is_err_and(|e| e.code() == ERROR_MORE_DATA.to_hresult()) {
+            buf.resize(len as usize, 0);
+            // SAFETY: as above, with the length Windows asked for.
+            first = unsafe { FindFirstFileNameW(&wide, 0, &mut len, PWSTR(buf.as_mut_ptr())) };
+        }
+        let find = first.map_err(io::Error::other)?;
+        loop {
+            let name = String::from_utf16_lossy(&buf[..buf.iter().position(|&c| c == 0).unwrap_or(buf.len())]);
+            names.push(volume.join(name.trim_start_matches('\\')));
+            len = buf.len() as u32;
+            // SAFETY: the search handle is open and `len` is the buffer's length.
+            let mut next = unsafe { FindNextFileNameW(find, &mut len, PWSTR(buf.as_mut_ptr())) };
+            if next.as_ref().is_err_and(|e| e.code() == ERROR_MORE_DATA.to_hresult()) {
+                buf.resize(len as usize, 0);
+                // SAFETY: as above, with the length Windows asked for.
+                next = unsafe { FindNextFileNameW(find, &mut len, PWSTR(buf.as_mut_ptr())) };
+            }
+            if let Err(e) = next {
+                // SAFETY: the handle came from FindFirstFileNameW and is closed once.
+                unsafe { FindClose(find) }.map_err(io::Error::other)?;
+                // The end of the list, or an error that leaves it incomplete.
+                return if e.code() == ERROR_HANDLE_EOF.to_hresult() {
+                    Ok(names)
+                } else {
+                    Err(io::Error::other(e))
+                };
+            }
+        }
     }
 }

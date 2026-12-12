@@ -118,7 +118,7 @@ fn duplicates_as_json_and_text() {
     ] {
         assert!(json.get(key).is_some(), "{key} missing: {json}");
     }
-    for key in ["not_on_this_pc", "special", "unreadable", "changed", "folders"] {
+    for key in ["not_on_this_pc", "special", "unreadable", "changed", "folders", "no_id"] {
         assert_eq!(json["skipped"][key], 0, "{key}");
     }
     assert_eq!(json["minimum_size"], 1024 * 1024);
@@ -135,7 +135,11 @@ fn duplicates_as_json_and_text() {
         .find(|f| f["names"].as_array().unwrap().len() == 2)
         .expect("hard link listed with its file");
     assert_eq!(linked["links"], 2);
-    assert!(files.iter().all(|f| f["names"][0].is_string()));
+    assert!(
+        files
+            .iter()
+            .all(|f| f["names"][0].is_string() && f["elsewhere"].as_array().is_some_and(Vec::is_empty))
+    );
 
     // --top limits the list, never the totals.
     let out = cli()
@@ -151,7 +155,7 @@ fn duplicates_as_json_and_text() {
     let out = cli().args(["duplicates", "--path"]).arg(&dir).output().unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
-        text.contains("4.0 MB could be freed by keeping one of each: 1 group, 3 files."),
+        text.contains("4.0 MB could be freed by keeping one of each: 3 files in 1 group."),
         "{text}"
     );
     assert!(text.contains("the same file (a hard link)"), "{text}");
@@ -163,6 +167,26 @@ fn duplicates_as_json_and_text() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("No files of 3.0 MB or larger here."));
+
+    // A folder Windows and programs keep copies in says so instead of
+    // claiming it holds nothing.
+    let out = cli()
+        .env("ProgramData", &dir)
+        .args(["duplicates", "--path"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("This folder is left out"), "{text}");
+    let out = cli()
+        .env("ProgramData", &dir)
+        .args(["duplicates", "--include-system", "--json", "--path"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["group_count"], 1, "--include-system looks there");
 
     let out = cli()
         .args(["duplicates", "--path", "definitely-not-a-folder-xyz"])

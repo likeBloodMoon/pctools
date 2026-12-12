@@ -27,9 +27,10 @@ pub struct DuplicatesView {
     path: String,
     minimum: u64,
     pub(crate) progress: Arc<ScanProgress>,
-    pub(crate) job: Job<Result<Duplicates, String>>,
+    /// Shared, so drawing the result each frame doesn't copy it.
+    pub(crate) job: Job<Result<Arc<Duplicates>, String>>,
     /// Kept on screen, dimmed, while the next search runs.
-    pub(crate) previous: Option<Duplicates>,
+    pub(crate) previous: Option<Arc<Duplicates>>,
     /// Open groups, by their first name, so they stay open while a new
     /// search runs over the old result.
     pub(crate) open: HashSet<PathBuf>,
@@ -63,9 +64,18 @@ impl DuplicatesView {
             if let Some(g) = found.groups.iter().find(|g| g.files.iter().any(|m| m.names.len() > 1)) {
                 v.open.insert(g.files[0].names[0].clone());
             }
-            v.job = Job::Done(Ok(found));
+            v.job = Job::Done(Ok(Arc::new(found)));
         }
         v
+    }
+
+    /// Picks up a finished search, whichever page is showing.
+    pub fn poll(&mut self) {
+        let was_running = self.job.is_running();
+        self.job.poll();
+        if was_running && !self.job.is_running() {
+            self.heights.clear();
+        }
     }
 
     pub fn busy(&self) -> bool {
@@ -86,15 +96,16 @@ fn start(v: &mut DuplicatesView, ctx: &egui::Context, logger: &Arc<Logger>) {
     v.job = Job::spawn(ctx, move || {
         if demo::enabled() {
             std::thread::sleep(std::time::Duration::from_secs(2));
-            return Ok(demo::duplicates());
+            return Ok(Arc::new(demo::duplicates()));
         }
         let options = Options {
             minimum_size: minimum,
             leave_out: pctools_win::duplicates::system_folders(&root),
             ..Options::default()
         };
-        let result =
-            pctools_win::duplicates::find(&root, &options, &progress).map_err(|e| format!("Cannot search {}: {e}", root.display()));
+        let result = pctools_win::duplicates::find(&root, &options, &progress)
+            .map(Arc::new)
+            .map_err(|e| format!("Cannot search {}: {e}", root.display()));
         match &result {
             Ok(d) => logger.info(format!(
                 "Identical files under {}: {} in {}, {} files looked at, {} ms{}",
@@ -112,11 +123,7 @@ fn start(v: &mut DuplicatesView, ctx: &egui::Context, logger: &Arc<Logger>) {
 }
 
 pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
-    let was_running = v.job.is_running();
-    v.job.poll();
-    if was_running && !v.job.is_running() {
-        v.heights.clear();
-    }
+    v.poll();
     let running = v.job.is_running();
 
     // Sections above may still be loading and growing, so it keeps the
@@ -177,7 +184,7 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
     }
 
     let shown = match v.job.done() {
-        Some(Ok(found)) => Some(found.clone()),
+        Some(Ok(found)) => Some(Arc::clone(found)),
         _ if running => v.previous.clone(),
         _ => None,
     };
@@ -239,6 +246,15 @@ fn status(v: &DuplicatesView, ui: &mut Ui, is_admin: bool) {
         );
         ui.add_space(6.0);
     }
+    if found.root_left_out() {
+        ui::info_bar(
+            ui,
+            Level::Info,
+            "Left out",
+            "This folder is left out because Windows and programs keep copies there on purpose, and removing one breaks them.",
+        );
+        return;
+    }
     if found.group_count > 0 {
         ui.horizontal_wrapped(|ui| {
             ui.label(
@@ -248,9 +264,9 @@ fn status(v: &DuplicatesView, ui: &mut Ui, is_admin: bool) {
             );
             ui.label(
                 RichText::new(format!(
-                    "· keeping one of each, in {} of {}",
-                    count(found.group_count, "group"),
-                    count(found.copies, "file")
+                    "· keeping one of each, {} in {}",
+                    count(found.copies, "file"),
+                    count(found.group_count, "group")
                 ))
                 .color(pal.text2),
             );
@@ -356,12 +372,22 @@ fn places(g: &Group) -> String {
     }
 }
 
+/// A group's title: the shortest of its file names, so "Report.pdf"
+/// rather than "Report (1).pdf". Which copy came first isn't known.
+fn title(g: &Group) -> String {
+    g.files
+        .iter()
+        .map(|m| name_and_folder(&m.names[0]).0)
+        .min_by_key(|n| n.chars().count())
+        .unwrap_or_default()
+}
+
 fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
     let pal = p();
     let key = g.files[0].names[0].clone();
     let open = v.open.contains(&key);
-    let name = name_and_folder(&key).0;
-    let linked = g.files.iter().any(|m| m.names.len() > 1);
+    let name = title(g);
+    let linked = g.files.iter().any(|m| m.links > 1);
     let description = format!("{} copies of {}, {}", g.files.len(), format_bytes(g.size), places(g));
     ui.style_mut().interaction.selectable_labels = false;
     let row = ui::settings_row(ui, icon::COPY, &name, &description, |ui| {
@@ -403,17 +429,22 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
                     for other in &m.names[1..] {
                         path_line(ui, icon::LINK, other, "Same file, another name:");
                     }
-                    let outside = m.links.saturating_sub(m.names.len() as u64);
-                    if outside > 0 {
+                    for other in &m.elsewhere {
+                        path_line(ui, icon::LINK, other, "Same file, outside what was searched:");
+                    }
+                    let unknown = m.links.saturating_sub((m.names.len() + m.elsewhere.len()) as u64);
+                    if m.links > m.names.len() as u64 {
+                        let note = if unknown > 0 {
+                            format!(
+                                "This file has {} this search didn't find, so removing it here frees nothing.",
+                                count(unknown, "other name")
+                            )
+                        } else {
+                            "Removing this copy here frees nothing: the file lives on under its other names.".to_string()
+                        };
                         ui.horizontal(|ui| {
                             ui.add_space(22.0);
-                            ui::caption(
-                                ui,
-                                &format!(
-                                    "This file also has {} outside this folder, so removing it here frees nothing.",
-                                    count(outside, "name")
-                                ),
-                            );
+                            ui::caption(ui, &note);
                         });
                     }
                 });
@@ -511,6 +542,7 @@ mod tests {
         let member = |p: &str| pctools_core::duplicates::Member {
             names: vec![PathBuf::from(p)],
             links: 1,
+            elsewhere: Vec::new(),
         };
         let g = Group::new(5, vec![member("/u/Downloads/a"), member("/u/Downloads/b")]);
         assert_eq!(places(&g), "all in Downloads");
@@ -521,6 +553,18 @@ mod tests {
         let g = Group::new(5, vec![member(r"C:\Users\demo\Downloads\a.iso"), member(r"D:\a.iso")]);
         assert_eq!(places(&g), "in Downloads and D:");
         assert_eq!(name_and_folder(Path::new(r"C:\Users\x\a b.txt")), ("a b.txt".into(), "x".into()));
+        let g = Group::new(
+            5,
+            vec![
+                member(r"C:\d\Setup (1).exe"),
+                member(r"C:\d\Setup (2).exe"),
+                member(r"C:\d\Setup.exe"),
+            ],
+        );
+        assert_eq!(title(&g), "Setup.exe");
+        // Equal lengths keep the first in path order.
+        let g = Group::new(5, vec![member("/b/xy"), member("/a/zz")]);
+        assert_eq!(title(&g), "zz");
     }
 
     #[test]
