@@ -849,11 +849,8 @@ fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
             action.title()
         };
         ui::settings_row(ui, glyph, title, action.description(), |ui| {
-            let busy = n.setting_job.is_running();
-            if ui::button_enabled(ui, !busy, icon::EYE, "Preview").clicked() {
-                preview = Some(id);
-            }
             if id.starts_with(CLOUDFLARE[0].0) {
+                ui.label(RichText::new("1.1.1.1 for Families").small().color(p().text2));
                 let before = n.cloudflare_filter;
                 egui::ComboBox::from_id_salt("cloudflare-filter")
                     .icon(ui::combo_caret)
@@ -870,7 +867,10 @@ fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
                     // A preview of the old choice no longer applies.
                     n.setting = None;
                 }
-                ui.label(RichText::new("1.1.1.1 for Families").small().color(p().text2));
+            }
+            let busy = n.setting_job.is_running();
+            if ui::button_enabled(ui, !busy, icon::EYE, "Preview").clicked() {
+                preview = Some(id);
             }
         });
         ui.add_space(4.0);

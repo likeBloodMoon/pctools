@@ -226,12 +226,6 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
                     }
                 },
                 |ui| {
-                    if ui::button(ui, icon::GEAR, "System Protection")
-                        .on_hover_text("Opens Windows' own System Protection settings.")
-                        .clicked()
-                    {
-                        open_system_protection();
-                    }
                     if ui::button_enabled(
                         ui,
                         is_admin && crate::work::free(ui.ctx()) && !point_failed,
@@ -241,6 +235,12 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
                     .clicked()
                     {
                         create = true;
+                    }
+                    if ui::button(ui, icon::GEAR, "System Protection")
+                        .on_hover_text("Opens Windows' own System Protection settings.")
+                        .clicked()
+                    {
+                        open_system_protection();
                     }
                 },
             );

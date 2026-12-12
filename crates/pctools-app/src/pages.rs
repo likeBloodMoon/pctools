@@ -225,11 +225,11 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
             let mut open = false;
             ui.push_id(i, |ui| {
                 ui::settings_row_tinted(ui, level.icon(), level.color(), &finding.message, &finding.next_step, |ui| {
+                    ui::badge(ui, finding.area.as_str(), level.color());
+                    ui::help_button(ui, finding.help());
                     if ui::button(ui, icon::ARROW_RIGHT, "Open").clicked() {
                         open = true;
                     }
-                    ui::help_button(ui, finding.help());
-                    ui::badge(ui, finding.area.as_str(), level.color());
                 });
             });
             if open {
@@ -255,9 +255,9 @@ fn drive_rows(ui: &mut Ui, report: &HealthReport, history: &[pctools_core::diskh
         ui.push_id(&disk.drive, |ui| {
             ui::settings_row(ui, icon::HARD_DRIVE, &title, &desc, |ui| {
                 let level = widgets::pressure_level(disk.pressure);
-                ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, disk.pressure.label(), level.color()));
                 let used = if disk.size > 0 { disk.used as f32 / disk.size as f32 } else { 0.0 };
                 ui::meter(ui, used, 180.0, widgets::pressure_color(disk.pressure));
+                ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, disk.pressure.label(), level.color()));
             });
         });
     }

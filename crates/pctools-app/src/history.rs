@@ -158,6 +158,9 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                     ui::badge(ui, "Undone", pal.text3);
                 } else if let Some(u) = &e.undo {
                     if h.confirm == Some(e.seq) {
+                        if ui::button(ui, icon::X, "Cancel").clicked() {
+                            h.confirm = None;
+                        }
                         if ui::primary_enabled(ui, crate::work::free(ui.ctx()), icon::ARROW_COUNTER_CLOCKWISE, "Undo it")
                             .on_hover_text(u.describe())
                             .clicked()
@@ -173,9 +176,6 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                                 };
                                 (entry.seq, undoer.undo(&entry, &logger))
                             });
-                        }
-                        if ui::button(ui, icon::X, "Cancel").clicked() {
-                            h.confirm = None;
                         }
                     } else if ui::button_enabled(ui, !h.job.is_running(), icon::ARROW_COUNTER_CLOCKWISE, "Undo")
                         .on_hover_text(u.describe())

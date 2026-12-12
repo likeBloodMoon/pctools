@@ -137,9 +137,9 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
 fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str, level: Level, topic: &'static str) {
     ui.push_id((title, text), |ui| {
         ui::settings_row_tinted(ui, glyph, level.color(), title, text, |ui| {
-            ui::icon_space(ui);
-            ui::help_button(ui, topic);
             ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, badge, level.color()));
+            ui::help_button(ui, topic);
+            ui::icon_space(ui);
         });
     });
 }
@@ -147,9 +147,9 @@ fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str, level: Le
 fn unreadable(ui: &mut Ui, glyph: &str, title: &str, why: &str) {
     ui.push_id(title, |ui| {
         ui::settings_row(ui, glyph, title, &format!("Couldn't check: {why}"), |ui| {
-            ui::icon_space(ui);
-            ui::icon_space(ui);
             ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, "Not read", p().text3));
+            ui::icon_space(ui);
+            ui::icon_space(ui);
         });
     });
 }
@@ -162,11 +162,11 @@ fn opening_row(ui: &mut Ui, glyph: &str, level: Level, title: &str, text: &str, 
     let mut open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
     ui.push_id(id, |ui| {
         ui::settings_row_tinted(ui, glyph, level.color(), title, text, |ui| {
+            ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, badge, level.color()));
+            ui::help_button(ui, topic);
             if ui::caret(ui, open, "Show the list").clicked() {
                 open = !open;
             }
-            ui::help_button(ui, topic);
-            ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, badge, level.color()));
         });
     });
     ui.data_mut(|d| d.insert_temp(key, open));

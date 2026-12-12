@@ -376,20 +376,8 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             ui.push_id(id, |ui| {
                 let open = m.open.contains(id);
                 ui::settings_row(ui, action_icon(id), action.title(), &description, |ui| {
-                    if ui::caret(ui, open, "What it cleans, what the last preview found, and what it freed before").clicked() {
-                        if open {
-                            m.open.remove(id);
-                        } else {
-                            m.open.insert(id);
-                            m.journal = None;
-                        }
-                    }
-                    if ui::checkbox(ui, &mut on, !running).changed() {
-                        if on {
-                            m.selected.insert(id);
-                        } else {
-                            m.selected.remove(id);
-                        }
+                    if action.needs_admin() && !is_admin {
+                        ui::badge(ui, "Needs admin", pal.caution);
                     }
                     if let Some(r) = &result {
                         let level = status_level(r.status);
@@ -406,8 +394,20 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                             }
                         }
                     }
-                    if action.needs_admin() && !is_admin {
-                        ui::badge(ui, "Needs admin", pal.caution);
+                    if ui::checkbox(ui, &mut on, !running).changed() {
+                        if on {
+                            m.selected.insert(id);
+                        } else {
+                            m.selected.remove(id);
+                        }
+                    }
+                    if ui::caret(ui, open, "What it cleans, what the last preview found, and what it freed before").clicked() {
+                        if open {
+                            m.open.remove(id);
+                        } else {
+                            m.open.insert(id);
+                            m.journal = None;
+                        }
                     }
                 });
                 if open {

@@ -185,10 +185,10 @@ pub fn view(v: &mut DriversView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         ui.push_id(i, |ui| {
             let glyph = if d.third_party() { icon::CPU } else { icon::WINDOWS_LOGO };
             ui::settings_row_tinted(ui, glyph, if old { pal.caution } else { pal.text2 }, &d.device, &text, |ui| {
+                ui::badge(ui, &d.class, pal.text3);
                 if old {
                     ui::badge(ui, &format!("{} years old", d.age_years().unwrap_or(0)), pal.caution);
                 }
-                ui::badge(ui, &d.class, pal.text3);
             });
         });
     }

@@ -327,12 +327,11 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
             }
             let open = t.open.contains(tw.id);
             let row = ui::settings_row(ui, "", tw.title, &description, |ui| {
-                if ui::caret(ui, open, "What it writes, how it switches back, and when PC Tools changed it").clicked() {
-                    if open {
-                        t.open.remove(tw.id);
-                    } else {
-                        t.open.insert(tw.id);
-                    }
+                if tw.pro_only {
+                    ui::badge(ui, "Pro and up", if blocked { pal.caution } else { pal.text3 });
+                }
+                if tw.needs_admin() {
+                    ui::badge(ui, "Admin", pal.text3);
                 }
                 match &state {
                     Ok(s) => {
@@ -341,20 +340,21 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                             State::Off => "Off",
                             State::Partly => "Partly",
                         };
+                        ui::fixed(ui, 48.0, egui::Align::Max, |ui| ui.label(RichText::new(label).color(pal.text2)));
                         clicked = ui::switch(ui, *s == State::On, *s == State::Partly, !blocked && !t.job.is_running())
                             .on_disabled_hover_text("Windows Home ignores this policy.")
                             .clicked();
-                        ui::fixed(ui, 48.0, egui::Align::Max, |ui| ui.label(RichText::new(label).color(pal.text2)));
                     }
                     Err(e) => {
                         ui.label(RichText::new(format!("Could not read: {e}")).small().color(pal.caution));
                     }
                 }
-                if tw.needs_admin() {
-                    ui::badge(ui, "Admin", pal.text3);
-                }
-                if tw.pro_only {
-                    ui::badge(ui, "Pro and up", if blocked { pal.caution } else { pal.text3 });
+                if ui::caret(ui, open, "What it writes, how it switches back, and when PC Tools changed it").clicked() {
+                    if open {
+                        t.open.remove(tw.id);
+                    } else {
+                        t.open.insert(tw.id);
+                    }
                 }
             });
             if t.reveal == Some(tw.id) {
@@ -498,12 +498,12 @@ fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Logger)
                 let can = item.toggle.is_some() && (is_admin || !needs_admin);
                 let desc = format!("{} · {}", item.origin(), item.command);
                 ui::settings_row(ui, icon::ROCKET_LAUNCH, &item.name, &desc, |ui| {
+                    ui.label(RichText::new(if item.enabled { "On" } else { "Off" }).color(pal.text2));
                     let r = ui::switch(ui, item.enabled, false, can).on_disabled_hover_text(if item.toggle.is_none() {
                         "A RunOnce entry runs once and removes itself; it cannot be switched off."
                     } else {
                         "Starts for every user, so switching it needs administrator rights."
                     });
-                    ui.label(RichText::new(if item.enabled { "On" } else { "Off" }).color(pal.text2));
                     if r.clicked() {
                         toggle = Some((i, !item.enabled));
                     }
@@ -562,15 +562,15 @@ fn services_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Lo
             }
             // Two buttons at most, so the text beside them keeps its room.
             let all = |st: StartType| installed.iter().all(|(_, s)| s.0 == st);
-            if !all(StartType::Disabled) && ui::button(ui, icon::PROHIBIT, "Disable").clicked() {
-                action = Some(Target::Disabled);
-            }
             if svc.names.iter().any(|n| saved.0.contains_key(*n)) {
                 if ui::button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Restore").clicked() {
                     action = Some(Target::Restore);
                 }
             } else if !all(StartType::Manual) && !all(StartType::Disabled) && ui::button(ui, icon::HAND_TAP, "Manual").clicked() {
                 action = Some(Target::Manual);
+            }
+            if !all(StartType::Disabled) && ui::button(ui, icon::PROHIBIT, "Disable").clicked() {
+                action = Some(Target::Disabled);
             }
         });
         ui.add_space(4.0);

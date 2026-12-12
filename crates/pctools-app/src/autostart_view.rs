@@ -138,7 +138,7 @@ fn row(ui: &mut Ui, e: &Entry) {
     text.push_str(&command);
     ui.push_id((e.kind, &e.name), |ui| {
         ui::settings_row_tinted(ui, glyph(e.kind), color, &e.name, &text, |ui| {
-            for f in e.flags.iter().rev() {
+            for f in &e.flags {
                 let c = if *f == Flag::New { pal.accent_text } else { pal.caution };
                 // Sentence case, as every badge is; the label itself is
                 // lower case for the command line's lists.

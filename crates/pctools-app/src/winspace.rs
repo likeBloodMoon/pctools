@@ -80,9 +80,6 @@ pub fn section(w: &mut WinSpace, ui: &mut Ui, is_admin: bool) -> Option<Wish> {
         }
         let help: &'static str = pctools_core::help::topic(&i.kind.help_id()).map_or("", |t| t.id);
         ui::settings_row(ui, glyph, i.kind.title(), &text, |ui| {
-            ui::help_button(ui, help);
-            ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, badge, color));
-            ui.add_space(4.0);
             match i.bytes {
                 Some(b) => {
                     ui.label(RichText::new(format_bytes(b)).strong());
@@ -101,6 +98,9 @@ pub fn section(w: &mut WinSpace, ui: &mut Ui, is_admin: bool) -> Option<Wish> {
                     ui.label(RichText::new("—").color(pal.text3));
                 }
             }
+            ui.add_space(4.0);
+            ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, badge, color));
+            ui::help_button(ui, help);
         });
         ui.add_space(4.0);
     }

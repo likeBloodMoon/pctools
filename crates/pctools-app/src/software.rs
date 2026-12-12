@@ -480,22 +480,6 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
             ui.push_id(&u.id, |ui| {
                 let glyph = if u.driver { icon::CPU } else { icon::SHIELD_CHECK };
                 ui::settings_row(ui, glyph, &u.title, &tags, |ui| {
-                    let caret = ui::caret(ui, open, "What it is, its Microsoft article, and how it went on this PC before");
-                    if caret.clicked() {
-                        if open {
-                            s.open_updates.remove(&u.id);
-                        } else {
-                            s.open_updates.insert(u.id.clone());
-                        }
-                    }
-                    if ui::checkbox(ui, &mut on, !busy).changed() {
-                        if on {
-                            s.pick_updates.insert(u.id.clone());
-                        } else {
-                            s.pick_updates.remove(&u.id);
-                        }
-                        s.windows.plan = None;
-                    }
                     let earlier = status.history_of(u);
                     let failures = earlier.iter().filter(|e| e.failed()).count();
                     let failed_last = earlier.iter().find(|e| !e.uninstall).is_some_and(|e| e.failed());
@@ -506,6 +490,22 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
                             ui::badge(ui, "May restart", pal.text3);
                         }
                     });
+                    if ui::checkbox(ui, &mut on, !busy).changed() {
+                        if on {
+                            s.pick_updates.insert(u.id.clone());
+                        } else {
+                            s.pick_updates.remove(&u.id);
+                        }
+                        s.windows.plan = None;
+                    }
+                    let caret = ui::caret(ui, open, "What it is, its Microsoft article, and how it went on this PC before");
+                    if caret.clicked() {
+                        if open {
+                            s.open_updates.remove(&u.id);
+                        } else {
+                            s.open_updates.insert(u.id.clone());
+                        }
+                    }
                 });
                 if open {
                     update_details(ui, u, &status, &mut s.go);
@@ -753,15 +753,6 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                 &a.name,
                 &format!("{} to {} · {}", a.version, a.available, a.id),
                 |ui| {
-                    if !a.id_complete() {
-                        ui::icon_space(ui);
-                    } else if ui::caret(ui, open, "What's new in this version, who makes it, and its history here").clicked() {
-                        if open {
-                            s.open_apps.remove(&a.id);
-                        } else {
-                            s.open_apps.insert(a.id.clone());
-                        }
-                    }
                     if a.id_complete() {
                         if ui::checkbox(ui, &mut on, !busy).changed() {
                             if on {
@@ -773,6 +764,15 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                         }
                     } else {
                         ui::badge(ui, "Update it in the app", pal.text3);
+                    }
+                    if !a.id_complete() {
+                        ui::icon_space(ui);
+                    } else if ui::caret(ui, open, "What's new in this version, who makes it, and its history here").clicked() {
+                        if open {
+                            s.open_apps.remove(&a.id);
+                        } else {
+                            s.open_apps.insert(a.id.clone());
+                        }
                     }
                 },
             );
@@ -943,8 +943,6 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
         let mut on = s.pick_apps.contains(a.id);
         ui.push_id(a.id, |ui| {
             ui::settings_row(ui, icon::APP_WINDOW, a.title, a.what, |ui| {
-                // Where the caret sits on the other tabs, so the boxes line up.
-                ui::icon_space(ui);
                 if ui::checkbox(ui, &mut on, !busy).changed() {
                     if on {
                         s.pick_apps.insert(a.id);
@@ -953,6 +951,8 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                     }
                     s.builtin.plan = None;
                 }
+                // Where the caret sits on the other tabs, so the boxes line up.
+                ui::icon_space(ui);
             });
         });
     }

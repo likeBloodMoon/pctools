@@ -156,14 +156,6 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
                     edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !running
                 },
                 |ui| {
-                    ui::help_button(ui, HELP);
-                    if running {
-                        if ui::button(ui, icon::STOP, "Stop").clicked() {
-                            progress.cancel.store(true, Ordering::Relaxed);
-                        }
-                    } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
-                        go = true;
-                    }
                     ui.add_enabled_ui(!running, |ui| {
                         ui.push_id("minimum", |ui| {
                             ui.allocate_ui(egui::vec2(196.0, 32.0), |ui| {
@@ -179,6 +171,14 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
                             });
                         });
                     });
+                    if running {
+                        if ui::button(ui, icon::STOP, "Stop").clicked() {
+                            progress.cancel.store(true, Ordering::Relaxed);
+                        }
+                    } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
+                        go = true;
+                    }
+                    ui::help_button(ui, HELP);
                 },
             );
             go |= entered;
@@ -408,12 +408,6 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
     ui.style_mut().interaction.selectable_labels = false;
     let mut toggle = false;
     ui::settings_row(ui, icon::COPY, &name, &description, |ui| {
-        toggle = ui::caret(ui, open, "Show every copy").clicked();
-        ui::fixed(ui, 96.0, egui::Align::Min, |ui| {
-            if linked {
-                ui::badge(ui, "Hard link", pal.accent_text);
-            }
-        });
         ui::fixed(ui, 80.0, egui::Align::Max, |ui| {
             ui.label(RichText::new(format_bytes(g.wasted)).strong())
                 .on_hover_text(if g.estimated {
@@ -422,6 +416,12 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
                     "Disk space you would get back by keeping one copy"
                 })
         });
+        ui::fixed(ui, 96.0, egui::Align::Min, |ui| {
+            if linked {
+                ui::badge(ui, "Hard link", pal.accent_text);
+            }
+        });
+        toggle = ui::caret(ui, open, "Show every copy").clicked();
     });
     if toggle {
         if open {
@@ -506,11 +506,11 @@ fn path_line(ui: &mut Ui, glyph: &str, path: &Path, prefix: &str) {
                 });
             },
             |ui| {
-                if ui::icon_button(ui, icon::COPY, 16.0, "Copy the path").clicked() {
-                    ui.ctx().copy_text(full.clone());
-                }
                 if ui::icon_button(ui, icon::ARROW_SQUARE_OUT, 16.0, "Show in Explorer").clicked() {
                     widgets::reveal_in_explorer(path);
+                }
+                if ui::icon_button(ui, icon::COPY, 16.0, "Copy the path").clicked() {
+                    ui.ctx().copy_text(full.clone());
                 }
             },
         );

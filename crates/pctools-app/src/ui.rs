@@ -167,7 +167,7 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// A row in the style of Windows 11 Settings: icon, title and description
-/// on the left, controls on the right.
+/// on the left, controls on the right (added left to right).
 pub fn settings_row(ui: &mut Ui, glyph: &str, title: &str, description: &str, right: impl FnOnce(&mut Ui)) -> Response {
     settings_row_tinted(ui, glyph, p().text, title, description, right)
 }
@@ -209,8 +209,9 @@ pub fn settings_row_tinted(
     .0
 }
 
-/// Text on the left of a horizontal row and controls on its right: the text
-/// gets the width the controls leave and wraps in it.
+/// Text on the left of a horizontal row and controls on its right, added in
+/// the order they are seen: the text gets the width the controls leave and
+/// wraps in it.
 pub fn beside_controls<R>(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> R, controls: impl FnOnce(&mut Ui)) -> R {
     // The controls' width is known only once they are drawn, so it is kept
     // from the frame before (by position, as egui keeps a widget's hover and
@@ -220,16 +221,22 @@ pub fn beside_controls<R>(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> R, controls
     let width = ui.available_width() - reserved - 16.0;
     // Controls too wide to leave the text a readable width go under it.
     let below = width < 200.0;
-    let place_controls = |ui: &mut Ui| {
+    // On the right, in the room they took the frame before, but laid out
+    // left to right: Tab visits them in the order they are seen.
+    let place_controls = |ui: &mut Ui, height: Option<f32>| {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            // Text among the controls keeps its width rather than filling
-            // what is left, or the measure would never settle.
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            controls(ui)
+            let height = height.unwrap_or_else(|| ui.available_height());
+            ui.allocate_ui_with_layout(Vec2::new(reserved, height), Layout::left_to_right(Align::Center), |ui| {
+                // Text among the controls keeps its width rather than filling
+                // what is left, or the measure would never settle.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                controls(ui)
+            })
+            .response
+            .rect
+            .width()
         })
-        .response
-        .rect
-        .width()
+        .inner
     };
     let (inner, used) = if below {
         ui.vertical(|ui| {
@@ -237,7 +244,7 @@ pub fn beside_controls<R>(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> R, controls
             let text_rect = ui.min_rect();
             ui.ctx().data_mut(|d| d.insert_temp(row_text_slot(), text_rect));
             ui.add_space(2.0);
-            (inner, place_controls(ui))
+            (inner, place_controls(ui, Some(ui.spacing().interact_size.y)))
         })
         .inner
     } else {
@@ -250,7 +257,7 @@ pub fn beside_controls<R>(ui: &mut Ui, text: impl FnOnce(&mut Ui) -> R, controls
         // A caret among the controls also opens the row from its text.
         let text_rect = ui.min_rect();
         ui.ctx().data_mut(|d| d.insert_temp(row_text_slot(), text_rect));
-        (inner, place_controls(ui))
+        (inner, place_controls(ui, None))
     };
     ui.ctx().data_mut(|d| d.remove::<Rect>(row_text_slot()));
     if (used - reserved).abs() > 0.5 {
