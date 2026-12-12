@@ -80,10 +80,10 @@ pub struct Facts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
     File(Facts),
-    /// A file Windows compressed (CompactOS). Seen only when the name itself
-    /// is opened: its real bytes come only through Windows' filter, and a
-    /// handle that shows this reads the raw, compressed stream.
-    Compressed(Facts),
+    /// A file whose bytes Windows keeps elsewhere and hands over through its
+    /// own filter (compressed with CompactOS, or backed by a system image).
+    /// Only `identify` says so; its data is opened through the filter.
+    Backed(Facts),
     /// The data is somewhere else, such as a cloud placeholder.
     NotHere,
     /// A link, a junction or another special entry: not followed, not read.
@@ -103,9 +103,9 @@ pub trait FileSystem: Sync {
     /// What is behind a name, without reading data or following a link.
     fn identify(&self, path: &Path) -> io::Result<Found>;
     /// Opens a file's data: through Windows' filter if `identify` said it
-    /// is compressed, otherwise as the name itself. Must never start a
-    /// download.
-    fn open(&self, path: &Path, compressed: bool) -> io::Result<Self::File>;
+    /// is backed elsewhere, otherwise as the name itself. Must never start
+    /// a download.
+    fn open(&self, path: &Path, backed: bool) -> io::Result<Self::File>;
     /// What an open file is now.
     fn state(&self, file: &Self::File) -> io::Result<Found>;
     /// Every name the file behind `path` has on its volume.
@@ -148,7 +148,7 @@ impl FileSystem for StdFiles {
         Ok(Self::found(&std::fs::symlink_metadata(path)?))
     }
 
-    fn open(&self, path: &Path, _compressed: bool) -> io::Result<std::fs::File> {
+    fn open(&self, path: &Path, _backed: bool) -> io::Result<std::fs::File> {
         std::fs::File::open(path)
     }
 
@@ -684,7 +684,7 @@ struct Candidate {
     names: Vec<PathBuf>,
     facts: Facts,
     /// How its data is opened; decided once, not compared.
-    compressed: bool,
+    backed: bool,
 }
 
 /// The groups among names listed with `size` bytes. A hard-linked name that
@@ -704,18 +704,18 @@ fn same_size<F: FileSystem>(
     for name in names {
         progress.files.fetch_add(1, Ordering::Relaxed);
         match fs.identify(name) {
-            Ok(found @ (Found::File(facts) | Found::Compressed(facts))) if facts.size == size => match by_id.entry(facts.id) {
+            Ok(found @ (Found::File(facts) | Found::Backed(facts))) if facts.size == size => match by_id.entry(facts.id) {
                 Entry::Occupied(e) => files[*e.get()].names.push(name.clone()),
                 Entry::Vacant(e) => {
                     e.insert(files.len());
                     files.push(Candidate {
                         names: vec![name.clone()],
                         facts,
-                        compressed: matches!(found, Found::Compressed(_)),
+                        backed: matches!(found, Found::Backed(_)),
                     });
                 }
             },
-            Ok(Found::File(facts) | Found::Compressed(facts)) => match moved.map(|m| m.lock()) {
+            Ok(Found::File(facts) | Found::Backed(facts)) => match moved.map(|m| m.lock()) {
                 Some(Ok(mut m)) if facts.links > 1 => m.push((name.clone(), facts.size)),
                 _ => skipped.changed += 1,
             },
@@ -783,8 +783,7 @@ fn unchanged<F: FileSystem>(fs: &F, file: &F::File, then: &Facts) -> Result<(), 
     match fs.state(file) {
         Ok(Found::File(now)) if now == *then => Ok(()),
         Ok(Found::NotHere) => Err(Lost::NotHere),
-        // A data handle that shows the compression reads the raw stream,
-        // not the file's bytes: refused like any other change.
+        // Anything else isn't the plain file that was looked at.
         Ok(_) => Err(Lost::Changed),
         Err(_) => Err(Lost::Unreadable),
     }
@@ -793,7 +792,7 @@ fn unchanged<F: FileSystem>(fs: &F, file: &F::File, then: &Facts) -> Result<(), 
 /// Opens a candidate's data, but only if it is still the same file and its
 /// data is still on this PC: checked before the first byte is read.
 fn open<F: FileSystem>(fs: &F, c: &Candidate) -> Result<F::File, Lost> {
-    let file = fs.open(&c.names[0], c.compressed).map_err(|_| Lost::Unreadable)?;
+    let file = fs.open(&c.names[0], c.backed).map_err(|_| Lost::Unreadable)?;
     unchanged(fs, &file, &c.facts)?;
     Ok(file)
 }

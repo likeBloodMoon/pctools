@@ -1,5 +1,6 @@
-//! The duplicate finder's view of Windows files: hard links by file ID, and
-//! cloud placeholders by the attributes Windows marks them with.
+//! The duplicate finder's view of Windows files: hard links by file ID,
+//! cloud placeholders by the attributes Windows marks them with, and files
+//! Windows keeps elsewhere (CompactOS) by asking its overlay filter.
 
 use std::ffi::OsString;
 use std::fs::{File, Metadata, OpenOptions};
@@ -10,7 +11,10 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 
 use pctools_core::duplicates::{Facts, FileId, FileSystem, Found};
-use windows::Win32::Foundation::{ERROR_HANDLE_EOF, ERROR_MORE_DATA, HANDLE};
+use windows::Win32::Foundation::{
+    ERROR_HANDLE_EOF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_MORE_DATA, ERROR_NOT_SUPPORTED,
+    ERROR_OBJECT_NOT_EXTERNALLY_BACKED, HANDLE, WIN32_ERROR,
+};
 use windows::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
     FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_OPEN_NO_RECALL,
@@ -18,7 +22,9 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, FileAttributeTagInfo, FileIdInfo, FindClose, FindFirstFileNameW, FindNextFileNameW, GetFileInformationByHandle,
     GetFileInformationByHandleEx, GetVolumePathNameW,
 };
-use windows::Win32::System::SystemServices::{IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK, IO_REPARSE_TAG_WOF};
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::FSCTL_GET_EXTERNAL_BACKING;
+use windows::Win32::System::SystemServices::{IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK};
 use windows::core::{HSTRING, PWSTR};
 
 /// The data is in the cloud or offline: reading it would download it.
@@ -42,9 +48,6 @@ fn found(file: &File) -> io::Result<Found> {
     if info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
         return Ok(Found::Special);
     }
-    let mut compressed = false;
-    // A handle opened through the compression filter doesn't show the
-    // reparse point at all; only the name opened as itself does.
     if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
         let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
         // SAFETY: the buffer is the struct this class fills, with its size.
@@ -57,12 +60,10 @@ fn found(file: &File) -> io::Result<Found> {
             )
         }
         .map_err(io::Error::other)?;
-        // Only reparse points whose data is on this disk are read: cloud
-        // files that are downloaded (the attributes above say so) and files
-        // Windows compressed (CompactOS). Links and anything else are not.
-        let cloud = tag.ReparseTag & !IO_REPARSE_TAG_CLOUD_MASK == IO_REPARSE_TAG_CLOUD;
-        compressed = tag.ReparseTag == IO_REPARSE_TAG_WOF;
-        if !cloud && !compressed {
+        // Only cloud files whose data is downloaded (the attributes above
+        // say so) are read; links and anything else are not. Files Windows
+        // compressed don't show as reparse points at all.
+        if tag.ReparseTag & !IO_REPARSE_TAG_CLOUD_MASK != IO_REPARSE_TAG_CLOUD {
             return Ok(Found::Special);
         }
     }
@@ -101,7 +102,46 @@ fn found(file: &File) -> io::Result<Found> {
         modified: ((write.dwHighDateTime as u64) << 32 | write.dwLowDateTime as u64) as i128,
         links: info.nNumberOfLinks as u64,
     };
-    Ok(if compressed { Found::Compressed(facts) } else { Found::File(facts) })
+    Ok(Found::File(facts))
+}
+
+/// Whether Windows keeps the file's bytes elsewhere and hands them over
+/// through its overlay filter: compressed with CompactOS, or backed by a
+/// system image. Such a file shows no reparse point; only this asks.
+fn backed(file: &File) -> io::Result<bool> {
+    // Room for the header and what each provider adds after it.
+    let mut out = [0u8; 256];
+    let mut returned = 0u32;
+    // SAFETY: the output buffer is valid and writable for its stated length.
+    let asked = unsafe {
+        DeviceIoControl(
+            HANDLE(file.as_raw_handle()),
+            FSCTL_GET_EXTERNAL_BACKING,
+            None,
+            0,
+            Some(out.as_mut_ptr().cast()),
+            out.len() as u32,
+            Some(&mut returned),
+            None,
+        )
+    };
+    let is = |e: &windows::core::Error, codes: &[WIN32_ERROR]| codes.iter().any(|c| e.code() == c.to_hresult());
+    match asked {
+        Ok(()) => Ok(true),
+        Err(e) if is(&e, &[ERROR_MORE_DATA, ERROR_INSUFFICIENT_BUFFER]) => Ok(true),
+        // Not backed, or a file system or share without the filter (its
+        // "invalid device request" arrives as an invalid function).
+        Err(e)
+            if is(
+                &e,
+                &[ERROR_OBJECT_NOT_EXTERNALLY_BACKED, ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED],
+            ) =>
+        {
+            Ok(false)
+        }
+        // Anything else leaves it unknown, so the file isn't judged.
+        Err(e) => Err(io::Error::other(e)),
+    }
 }
 
 impl FileSystem for WinFiles {
@@ -119,21 +159,24 @@ impl FileSystem for WinFiles {
             .share_mode(SHARE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
             .open(path)?;
-        found(&file)
+        match found(&file)? {
+            Found::File(facts) if backed(&file)? => Ok(Found::Backed(facts)),
+            other => Ok(other),
+        }
     }
 
     /// Opens the name itself, so a link put in its place since it was
     /// identified is opened as the link, fails the ID check and is never
-    /// followed; a downloaded cloud file's bytes are on the disk. A
-    /// compressed file can't be read that way (it would give the raw,
-    /// compressed stream), so it goes through Windows' filter, which would
-    /// follow such a link on the open; its volume and file ID are then
-    /// checked before the first byte is read, so the link's target is never
-    /// read. No recall either way: if the data has gone back to the cloud,
-    /// the open is refused rather than starting a download.
-    fn open(&self, path: &Path, compressed: bool) -> io::Result<File> {
+    /// followed; a downloaded cloud file's bytes are on the disk. A file
+    /// Windows keeps elsewhere is opened normally instead, through the
+    /// filter that hands over its bytes (which would follow such a link on
+    /// the open); its volume and file ID are checked before the first byte
+    /// is read, so a link's target is never read. No recall either way: if
+    /// the data has gone back to the cloud, the open is refused rather than
+    /// starting a download.
+    fn open(&self, path: &Path, backed: bool) -> io::Result<File> {
         let mut flags = FILE_FLAG_SEQUENTIAL_SCAN.0 | FILE_FLAG_OPEN_NO_RECALL.0;
-        if !compressed {
+        if !backed {
             flags |= FILE_FLAG_OPEN_REPARSE_POINT.0;
         }
         OpenOptions::new().read(true).share_mode(SHARE).custom_flags(flags).open(path)

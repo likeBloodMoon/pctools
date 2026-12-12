@@ -79,7 +79,7 @@ impl FileSystem for Plain {
         Ok(Self::found(&fs::symlink_metadata(path)?, path))
     }
 
-    fn open(&self, path: &Path, _compressed: bool) -> io::Result<PlainFile> {
+    fn open(&self, path: &Path, _backed: bool) -> io::Result<PlainFile> {
         Ok(PlainFile {
             inner: fs::File::open(path)?,
             path: path.to_path_buf(),
@@ -540,8 +540,8 @@ impl FileSystem for Linked<'_> {
         Ok(self.links(path, self.0.identify(path)?))
     }
 
-    fn open(&self, path: &Path, compressed: bool) -> io::Result<FakeFile> {
-        self.0.open(path, compressed)
+    fn open(&self, path: &Path, backed: bool) -> io::Result<FakeFile> {
+        self.0.open(path, backed)
     }
 
     fn state(&self, file: &FakeFile) -> io::Result<Found> {
@@ -565,19 +565,19 @@ impl Linked<'_> {
     }
 }
 
-/// The name opened as itself shows the compression, the data handle opened
-/// through the filter doesn't: that is the same file, and it is compared.
-/// A data handle that still shows it would read the raw stream: refused.
+/// Only `identify` says a file is backed elsewhere; its data handle, opened
+/// through the filter, is the same plain file, and it is compared. A data
+/// handle that still claims to be backed isn't what was looked at: refused.
 #[test]
-fn compressed_files_are_opened_through_the_filter_and_compared() {
-    let root = temp("compressed");
+fn backed_files_are_opened_through_the_filter_and_compared() {
+    let root = temp("backed");
     let bytes = content(30, 9000);
-    for n in ["packed", "packed-too", "plain", "raw"] {
+    for n in ["packed", "packed-too", "plain", "odd"] {
         put(&root, n, &bytes);
     }
     let fake = Fake {
-        compressed: vec!["packed", "packed-too", "raw"],
-        raw: vec!["raw"],
+        backed: vec!["packed", "packed-too", "odd"],
+        stays_backed: vec!["odd"],
         ..Fake::default()
     };
     let d = run_fake(&root, &fake);
@@ -588,7 +588,7 @@ fn compressed_files_are_opened_through_the_filter_and_compared() {
             changed: 1,
             ..Skipped::default()
         },
-        "the raw view isn't read as the file"
+        "a data handle that claims to be backed is refused"
     );
     let opened = fake.opened_as.lock().unwrap();
     for (name, through_filter) in opened.iter() {
@@ -658,12 +658,11 @@ struct Fake {
     names_of: Vec<(&'static str, Vec<PathBuf>)>,
     /// Presses Stop on a given read.
     stop: Option<Arc<StopAt>>,
-    /// Names Windows compressed: the name opened as itself says so, a
+    /// Names whose bytes Windows keeps elsewhere: `identify` says so, a data
     /// handle through the filter doesn't.
-    compressed: Vec<&'static str>,
-    /// Names whose data handle still shows the compression, as a handle on
-    /// the raw stream would.
-    raw: Vec<&'static str>,
+    backed: Vec<&'static str>,
+    /// Names whose data handle still claims to be backed.
+    stays_backed: Vec<&'static str>,
     /// Names opened, and whether through the filter.
     opened_as: Mutex<Vec<(String, bool)>>,
     opened: Mutex<Vec<String>>,
@@ -694,7 +693,7 @@ struct FakeFile {
     read: bool,
     cloud: bool,
     touched: bool,
-    raw: bool,
+    stays_backed: bool,
 }
 
 fn base(path: &Path) -> String {
@@ -752,24 +751,24 @@ impl FileSystem for Fake {
             return Ok(Found::NoId);
         }
         match Plain.identify(path)? {
-            Found::File(f) if self.compressed.contains(&base(path).as_str()) => Ok(Found::Compressed(f)),
+            Found::File(f) if self.backed.contains(&base(path).as_str()) => Ok(Found::Backed(f)),
             other => Ok(other),
         }
     }
 
-    fn open(&self, path: &Path, compressed: bool) -> io::Result<FakeFile> {
+    fn open(&self, path: &Path, backed: bool) -> io::Result<FakeFile> {
         let name = base(path);
         self.opened.lock().unwrap().push(name.clone());
-        self.opened_as.lock().unwrap().push((name.clone(), compressed));
+        self.opened_as.lock().unwrap().push((name.clone(), backed));
         if self.cannot_open.contains(&name.as_str()) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
         Ok(FakeFile {
             stop: self.stop.clone(),
-            inner: Plain.open(path, compressed)?,
+            inner: Plain.open(path, backed)?,
             cloud: self.cloud_when_open.contains(&name.as_str()),
             touched: self.touched.contains(&name.as_str()),
-            raw: self.raw.contains(&name.as_str()),
+            stays_backed: self.stays_backed.contains(&name.as_str()),
             name,
             read: false,
         })
@@ -791,7 +790,7 @@ impl FileSystem for Fake {
             self.hook(&file.name);
         }
         match found {
-            Found::File(f) if file.raw => Ok(Found::Compressed(f)),
+            Found::File(f) if file.stays_backed => Ok(Found::Backed(f)),
             other => Ok(other),
         }
     }
@@ -1143,7 +1142,7 @@ fn rounds_split_files_a_hash_could_not() {
         files.push(Candidate {
             names: vec![path],
             facts,
-            compressed: false,
+            backed: false,
         });
     }
     let mut lost = vec![None; files.len()];
@@ -1172,7 +1171,7 @@ fn compare_with_an_anchor_returns_what_differs() {
         files.push(Candidate {
             names: vec![path],
             facts,
-            compressed: false,
+            backed: false,
         });
     }
     let mut lost = vec![None; files.len()];

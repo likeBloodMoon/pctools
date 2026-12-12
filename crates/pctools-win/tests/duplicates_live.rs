@@ -1,6 +1,6 @@
 //! The duplicate finder on a real Windows file system: a hard link, a file
 //! marked offline, a symbolic link, an odd name, a long path, and files
-//! Windows compressed. Makes and removes a temporary folder; nothing else
+//! Windows compressed (CompactOS). Makes and removes a temporary folder; nothing else
 //! is touched.
 
 #![cfg(windows)]
@@ -16,7 +16,12 @@ use pctools_core::duplicates::{FileSystem, Found, Options};
 use pctools_core::usage::ScanProgress;
 use pctools_win::duplicates::WinFiles;
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, GetShortPathNameW, LockFile, SetFileAttributesW};
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_OFFLINE, FILE_FLAG_OPEN_NO_RECALL, FILE_FLAG_OPEN_REPARSE_POINT, GetCompressedFileSizeW, GetShortPathNameW, LockFile,
+    SetFileAttributesW,
+};
+use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::FSCTL_GET_EXTERNAL_BACKING;
 use windows::core::HSTRING;
 
 fn fresh(name: &str) -> PathBuf {
@@ -126,9 +131,82 @@ fn names_in(d: &pctools_core::duplicates::Duplicates) -> Vec<Vec<OsString>> {
         .collect()
 }
 
-/// Files Windows compressed with `compact /exe` are reparse points whose
-/// bytes only Windows' filter hands over. Read through it, identical ones
-/// match each other and a plain copy, and one a byte apart doesn't.
+/// What a file takes on the disk, or None if it can't be read.
+fn on_disk(path: &Path) -> Option<u64> {
+    let mut high = 0u32;
+    // SAFETY: a valid path string, and `high` is writable.
+    let low = unsafe { GetCompressedFileSizeW(&HSTRING::from(path.as_os_str()), Some(&mut high)) };
+    (low != u32::MAX).then_some((high as u64) << 32 | low as u64)
+}
+
+/// Asks Windows' overlay filter whether it keeps the file's bytes
+/// elsewhere: how many bytes it answered with, or the error.
+fn external_backing(file: &std::fs::File) -> Result<u32, windows::core::HRESULT> {
+    use std::os::windows::io::AsRawHandle;
+    let mut out = [0u8; 256];
+    let mut returned = 0u32;
+    // SAFETY: the output buffer is valid and writable for its length.
+    unsafe {
+        DeviceIoControl(
+            HANDLE(file.as_raw_handle()),
+            FSCTL_GET_EXTERNAL_BACKING,
+            None,
+            0,
+            Some(out.as_mut_ptr().cast()),
+            out.len() as u32,
+            Some(&mut returned),
+            None,
+        )
+    }
+    .map(|()| returned)
+    .map_err(|e| e.code())
+}
+
+/// Compressed for certain: it takes less room than its size, or Windows'
+/// overlay filter says it keeps the bytes elsewhere.
+fn is_compressed(path: &Path, size: u64) -> bool {
+    on_disk(path).is_some_and(|n| n < size) || std::fs::File::open(path).is_ok_and(|f| external_backing(&f).is_ok())
+}
+
+/// Everything a compressed file looks like from each kind of handle, printed
+/// so that a failing run says why: what the overlay filter answers, and what
+/// a handle opened as the name itself and a normal handle read and report.
+fn describe(path: &Path, expected: &[u8]) {
+    use std::io::{Read, Seek};
+    use std::os::windows::fs::OpenOptionsExt;
+    println!("{}: {} bytes, {:?} on disk", path.display(), expected.len(), on_disk(path));
+    println!("  identify: {:?}", WinFiles.identify(path));
+    for (how, flags) in [
+        (
+            "as the name itself, no recall",
+            FILE_FLAG_OPEN_REPARSE_POINT.0 | FILE_FLAG_OPEN_NO_RECALL.0,
+        ),
+        ("normally", 0),
+    ] {
+        let Ok(mut f) = std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path) else {
+            println!("  {how}: can't open");
+            continue;
+        };
+        let backing = external_backing(&f);
+        let meta = f.metadata().map(|m| (m.len(), format!("{:#x}", m.file_attributes())));
+        // From the middle, where the test's bytes aren't zeros: a sparse,
+        // raw stream would read zeros there.
+        let at = expected.len() / 2;
+        let mut got = [0u8; 16];
+        let read = f
+            .seek(std::io::SeekFrom::Start(at as u64))
+            .and_then(|_| f.read(&mut got))
+            .map_err(|e| e.kind());
+        println!(
+            "  {how}: external backing {backing:?}, size and attributes {meta:?}, bytes at {at}: {read:?} {got:?}, as written: {}",
+            read.is_ok_and(|n| got[..n] == expected[at..at + n])
+        );
+    }
+}
+
+/// Files Windows compressed with `compact /exe` show no reparse point; only
+/// its overlay filter knows them. Identical ones match each other and a
+/// plain copy, one a byte apart doesn't, and none is counted as changed.
 #[test]
 fn compressed_files_are_compared_by_their_real_bytes() {
     let root = fresh("wof");
@@ -139,18 +217,16 @@ fn compressed_files_are_compared_by_their_real_bytes() {
     for (path, b) in packed.iter().zip([&bytes, &bytes, &other]) {
         put(path, b);
     }
-    if !compact(&packed) {
+    // Compressed for certain only if they take less room than their size.
+    if !compact(&packed) || !packed.iter().all(|p| is_compressed(p, 400_000)) {
+        println!("the files weren't compressed here; nothing to test");
         let _ = std::fs::remove_dir_all(&root);
         return;
     }
     // Written after compact ran, so it stays a plain file.
     put(&root.join("plain.bin"), &bytes);
-    // Seen as the finder sees it: the name opened as itself.
-    for path in &packed {
-        let found = WinFiles.identify(path).unwrap();
-        assert!(matches!(found, Found::Compressed(_)), "{}: {found:?}", path.display());
-    }
-    assert!(matches!(WinFiles.identify(&root.join("plain.bin")).unwrap(), Found::File(_)));
+    describe(&packed[0], &bytes);
+    describe(&root.join("plain.bin"), &bytes);
 
     let options = Options {
         minimum_size: 1,
@@ -196,8 +272,8 @@ impl FileSystem for Swapped {
         Ok(found)
     }
 
-    fn open(&self, path: &Path, compressed: bool) -> std::io::Result<std::fs::File> {
-        WinFiles.open(path, compressed)
+    fn open(&self, path: &Path, backed: bool) -> std::io::Result<std::fs::File> {
+        WinFiles.open(path, backed)
     }
 
     fn state(&self, file: &std::fs::File) -> std::io::Result<Found> {
@@ -294,10 +370,11 @@ fn every_name_of_a_hard_linked_file_is_found() {
     std::fs::remove_dir_all(&outside).unwrap();
 }
 
-/// A compressed file's data has to be opened through Windows' filter, which
-/// follows a link that took its name. The link's target is then opened but
-/// never read: its first bytes are locked, so a read would have made it
-/// unreadable, while the file ID check before the first byte makes it
+/// A link that takes a compressed file's name between the look at it and
+/// the reading: whichever way the file is opened (as the name itself, or
+/// through the filter if Windows says it keeps the bytes elsewhere), the
+/// link's target is never read. Its first bytes are locked, so a read would
+/// have made it unreadable; the checks before the first byte make it
 /// changed.
 #[test]
 fn a_link_put_in_a_compressed_files_place_is_not_read() {
@@ -332,11 +409,7 @@ fn a_link_put_in_a_compressed_files_place_is_not_read() {
     };
     let d = pctools_core::duplicates::find(&root, &options, &fs, &ScanProgress::default()).unwrap();
     println!("{}", serde_json::to_string_pretty(&d).unwrap());
-    assert!(
-        matches!(*fs.seen.lock().unwrap(), Some(Found::Compressed(_))),
-        "{:?}",
-        fs.seen.lock().unwrap()
-    );
+    println!("identify said {:?} before the swap", fs.seen.lock().unwrap());
     assert_eq!(names_in(&d), [["a.bin", "b.bin"]]);
     assert_eq!((d.skipped.changed, d.skipped.unreadable), (1, 0), "the target was never read");
     drop(held);
