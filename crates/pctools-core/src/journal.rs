@@ -53,10 +53,36 @@ impl Undo {
 // How each kind of change is named and undone, for every place that makes one.
 
 pub fn tweak(t: &crate::tweaks::Tweak, on: bool) -> (String, Option<Undo>) {
+    // A tweak's title names the change, so its state is whether that
+    // change is applied: "Turned off: Turn off the advertising ID" read as
+    // a double negative.
     (
-        format!("Turned {}: {}", if on { "on" } else { "off" }, t.title),
+        format!("{}: {}", if on { "Applied" } else { "Reverted" }, t.title),
         Some(Undo::Tweak { id: t.id.into(), on: !on }),
     )
+}
+
+/// An entry's title as it is shown. Earlier versions wrote "Turned on:"
+/// and "Turned off:" before a tweak and "Undid:" before what was undone;
+/// those read the same as the titles written now.
+pub fn shown_title(title: &str) -> String {
+    if let Some(inner) = title.strip_prefix("Undid: ").or_else(|| title.strip_prefix("Undone: ")) {
+        let inner = shown_title(inner);
+        return if let Some(t) = inner.strip_prefix("Applied: ") {
+            format!("Undone: {t}")
+        } else if let Some(t) = inner.strip_prefix("Reverted: ") {
+            format!("Applied again: {t}")
+        } else {
+            format!("Undone: {inner}")
+        };
+    }
+    if let Some(t) = title.strip_prefix("Turned on: ") {
+        format!("Applied: {t}")
+    } else if let Some(t) = title.strip_prefix("Turned off: ") {
+        format!("Reverted: {t}")
+    } else {
+        title.to_string()
+    }
 }
 
 /// `set` is the start type chosen, or None for putting it back.
@@ -192,7 +218,7 @@ impl Journal {
             time: Local::now(),
             version: crate::VERSION.to_string(),
             action: of.action.clone(),
-            title: format!("Undid: {}", of.title),
+            title: shown_title(&format!("Undid: {}", of.title)),
             detail: result.detail.clone(),
             changes: Vec::new(),
             undo: None,
@@ -263,10 +289,70 @@ mod tests {
             .record_undo(&a, &ActionResult::simple("x", Mode::Apply, Status::Success, "Restored."))
             .unwrap();
         assert_eq!(u.undoes, Some(a.seq));
-        assert!(u.title.starts_with("Undid: "));
+        assert_eq!(u.title, "Undone: t");
         let r = j.read();
         assert!(r.is_undone(a.seq));
         assert!(r.undoable().is_empty());
+        let _ = std::fs::remove_dir_all(j.path().parent().unwrap());
+    }
+
+    #[test]
+    fn tweaks_read_as_applied_or_not_in_old_and_new_journals() {
+        // Lines as versions before 0.10 wrote them: a tweak turned on, the
+        // same one undone, and one turned off.
+        let j = temp();
+        let line = |seq: u64, title: &str, undoes: Option<u64>| {
+            serde_json::to_string(&Entry {
+                seq,
+                time: Local::now(),
+                version: "0.9.0".into(),
+                action: "advertising-id".into(),
+                title: title.into(),
+                detail: "Changed 1 value.".into(),
+                changes: Vec::new(),
+                undo: undoes.is_none().then(|| Undo::Tweak {
+                    id: "advertising-id".into(),
+                    on: false,
+                }),
+                undoes,
+            })
+            .unwrap()
+        };
+        let old = [
+            line(1, "Turned on: Turn off the advertising ID", None),
+            line(2, "Undid: Turned on: Turn off the advertising ID", Some(1)),
+            line(3, "Turned off: No web results in Windows search", None),
+            line(4, "Undid: Cleaned up: Temporary files", Some(9)),
+        ];
+        std::fs::create_dir_all(j.path().parent().unwrap()).unwrap();
+        std::fs::write(j.path(), old.join("\n") + "\n").unwrap();
+        let shown: Vec<String> = j.read().entries.iter().map(|e| shown_title(&e.title)).collect();
+        assert_eq!(
+            shown,
+            [
+                "Applied: Turn off the advertising ID",
+                "Undone: Turn off the advertising ID",
+                "Reverted: No web results in Windows search",
+                "Undone: Cleaned up: Temporary files",
+            ]
+        );
+        assert!(j.read().is_undone(1), "the old undo line still undoes its change");
+
+        // What is written now reads the same, and is left as it is.
+        let t = crate::tweaks::catalogue::find("advertising-id").unwrap();
+        let (title, undo) = tweak(t, true);
+        assert_eq!(title, "Applied: Turn off the advertising ID");
+        let a = j.record(&result(Mode::Apply, Status::Success), &title, undo).unwrap();
+        let u = j
+            .record_undo(&a, &ActionResult::simple("x", Mode::Apply, Status::Success, "Put back."))
+            .unwrap();
+        assert_eq!(u.title, "Undone: Turn off the advertising ID");
+        assert_eq!(shown_title(&u.title), u.title);
+        assert_eq!(tweak(t, false).0, "Reverted: Turn off the advertising ID");
+        assert_eq!(
+            shown_title(&format!("Undid: {}", tweak(t, false).0)),
+            "Applied again: Turn off the advertising ID"
+        );
         let _ = std::fs::remove_dir_all(j.path().parent().unwrap());
     }
 

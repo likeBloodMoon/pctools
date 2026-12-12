@@ -435,7 +435,7 @@ pub fn updates(failures: &[UpdateFailure], health: &HealthReport) -> Vec<Step> {
     }
     for (title, code, n, last) in seen.into_iter().take(6) {
         let (meaning, go) = update_error(code);
-        let when = last.map(|t| format!(" Last on {}.", t.format("%-d %b"))).unwrap_or_default();
+        let when = last.map(|t| format!(" Last on {}.", crate::format::date(&t))).unwrap_or_default();
         steps.push(
             step(
                 if n >= 2 { Severity::Bad } else { Severity::Caution },

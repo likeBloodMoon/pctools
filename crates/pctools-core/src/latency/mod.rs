@@ -927,7 +927,7 @@ impl LatencyReport {
                     "Windows logged it {}{processors}{longest}, the last on {}. The PC's firmware (BIOS or UEFI) usually does this because of heat, a power limit set in it or a weak power supply, or after a change of power settings.{now}",
                     crate::format::times(fl.reports as u64),
                     fl.last
-                        .map(|t| t.format("%-d %b %H:%M").to_string())
+                        .map(|t| crate::format::date_time(&t))
                         .unwrap_or_else(|| "an unknown date".into())
                 ),
                 help: "latency/firmware-limit",

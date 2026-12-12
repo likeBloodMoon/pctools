@@ -70,7 +70,8 @@ pub fn section(w: &mut WinSpace, ui: &mut Ui, is_admin: bool) -> Option<Wish> {
     ui.add_space(6.0);
     for i in &report.items {
         let (glyph, badge, color, how) = match i.kind.advice() {
-            Advice::Clean(_) => (icon::BROOM, "Safe to clean", pal.good, "Maintenance removes it safely."),
+            Advice::Clean(_) if i.cleanable_now() => (icon::BROOM, "Safe to clean", pal.good, "Maintenance removes it safely."),
+            Advice::Clean(_) => (icon::BROOM, "Not yet", pal.text3, ""),
             Advice::Choice(how) => (icon::SLIDERS_HORIZONTAL, "Your choice", pal.accent_text, how),
             Advice::LeaveAlone(why) => (icon::LOCK_SIMPLE, "Leave alone", pal.text2, why),
         };

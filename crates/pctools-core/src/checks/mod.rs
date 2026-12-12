@@ -107,7 +107,7 @@ impl Memory {
             Some(t) if t.errors => s.push_str(" The Windows Memory Diagnostic found errors."),
             Some(t) => s.push_str(&format!(
                 " The Windows Memory Diagnostic found no errors{}.",
-                t.when.map(|w| format!(" on {}", w.format("%-d %B %Y"))).unwrap_or_default()
+                t.when.map(|w| format!(" on {}", crate::format::date(&w))).unwrap_or_default()
             )),
             None => {}
         }
@@ -169,14 +169,14 @@ impl PcChecks {
                 support::Verdict::Ended { since } => add(
                     Severity::Critical,
                     "Windows",
-                    format!("{} gets no more security updates (since {}).", s.name(), since.format("%-d %B %Y")),
-                    "Health: see how to move to a supported version",
+                    format!("{} gets no more security updates (since {}).", s.name(), crate::format::date(since)),
+                    "See how to move to a supported version",
                 ),
                 support::Verdict::Supported { until: Some(d) } if (*d - Local::now().date_naive()).num_days() <= 60 => add(
                     Severity::Warning,
                     "Windows",
-                    format!("{} stops getting security updates on {}.", s.name(), d.format("%-d %B %Y")),
-                    "Windows Update: install the newer version it offers",
+                    format!("{} stops getting security updates on {}.", s.name(), crate::format::date(d)),
+                    "Install the newer version Windows Update offers",
                 ),
                 _ => {}
             }
@@ -188,13 +188,13 @@ impl PcChecks {
                     Severity::Warning,
                     "Secure Boot",
                     "This PC still has the 2011 Secure Boot certificates, which expired in 2026.".into(),
-                    "Health: install Windows updates, then a firmware update if it stays",
+                    "Install Windows updates, then a firmware update if it stays",
                 ),
                 State::Failed(code) => add(
                     Severity::Warning,
                     "Secure Boot",
                     format!("Windows couldn't add the 2023 Secure Boot certificates (0x{code:08X})."),
-                    "Health: a firmware (BIOS) update from the maker usually fixes this",
+                    "A firmware (BIOS) update from the maker usually fixes this",
                 ),
                 _ => {}
             }
@@ -217,7 +217,7 @@ impl PcChecks {
                     Severity::Warning,
                     "Devices",
                     format!("{} has a problem (code {}).", one.name, one.code),
-                    "Health: what the code means",
+                    "See what the code means",
                 ),
                 many => add(
                     Severity::Warning,
@@ -226,7 +226,7 @@ impl PcChecks {
                         "{} have a problem in Device Manager.",
                         crate::format::count(many.len() as u64, "device")
                     ),
-                    "Health: what each code means",
+                    "See what each code means",
                 ),
             }
         }
@@ -236,7 +236,7 @@ impl PcChecks {
                     Severity::Critical,
                     "Memory",
                     "The Windows Memory Diagnostic found errors in this PC's RAM.".into(),
-                    "Health: test each memory stick on its own",
+                    "Test each memory stick on its own",
                 );
             } else if m.corrected > 0 {
                 add(
@@ -246,7 +246,7 @@ impl PcChecks {
                         "The hardware corrected {} in the last 30 days.",
                         crate::format::count(m.corrected as u64, "memory error")
                     ),
-                    "Health: run the Windows Memory Diagnostic",
+                    "Run the Windows Memory Diagnostic",
                 );
             }
             if m.commit_fraction().is_some_and(|f| f >= COMMIT_TIGHT) {
@@ -276,7 +276,7 @@ impl PcChecks {
                             crate::format::count(risky.len() as u64, "exclusion")
                         )
                     },
-                    "Windows Security: remove exclusions you didn't add",
+                    "Remove exclusions you didn't add in Windows Security",
                 );
             }
         }
@@ -286,7 +286,7 @@ impl PcChecks {
                     Severity::Warning,
                     "Backup",
                     "System Restore is off, so there is nothing to go back to after a bad update or driver.".into(),
-                    "Health: turn it on in System Protection",
+                    "Turn it on in System Protection",
                 );
             }
             if b.recovery_keys.iter().any(|(_, k)| *k == Some(false)) {
@@ -294,7 +294,7 @@ impl PcChecks {
                     Severity::Warning,
                     "Backup",
                     "A BitLocker drive has no recovery key; if Windows ever asks for one, its files are lost.".into(),
-                    "Health: add a recovery key and save it",
+                    "Add a recovery key and save it",
                 );
             }
             if b.files_unprotected() {
@@ -302,7 +302,7 @@ impl PcChecks {
                     Severity::Info,
                     "Backup",
                     "Your files are only on this PC: no File History and no folder sync.".into(),
-                    "Health: set up File History or OneDrive folder backup",
+                    "Set up File History or OneDrive folder backup",
                 );
             }
         }
@@ -313,7 +313,7 @@ impl PcChecks {
                     Severity::Info,
                     "Windows 11",
                     format!("This PC can't take Windows 11: {}.", b.join(", ")),
-                    "Health: what that means for updates",
+                    "See what that means for updates",
                 );
             }
         }

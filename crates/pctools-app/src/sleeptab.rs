@@ -91,11 +91,11 @@ pub fn tab(ui: &mut Ui, r: &SleepReport) {
                 .iter()
                 .map(|d| charts::BarGroup {
                     label: d.from.format("%-d %b").to_string(),
-                    segments: vec![(d.per_hour, if d.per_hour > 1.5 { charts::color(3) } else { charts::color(2) })],
+                    segments: vec![(d.per_hour, if d.per_hour > 1.5 { pal.caution } else { pal.good })],
                     highlight: false,
                     tip: format!(
                         "{}\n{:.1} h asleep{}\n{:.1}% used, {:.1}% an hour",
-                        d.from.format("%-d %b, %H:%M"),
+                        pctools_core::format::date_time(&d.from),
                         d.hours,
                         if d.standby { " (Modern Standby)" } else { "" },
                         d.percent,
@@ -122,7 +122,7 @@ pub fn tab(ui: &mut Ui, r: &SleepReport) {
         ui::section(ui, "What woke the PC");
         let mut day = String::new();
         for w in r.wakes.iter().take(30) {
-            let this = w.woke.map(|t| t.format("%A, %-d %B").to_string()).unwrap_or_default();
+            let this = w.woke.map(|t| pctools_core::format::day_heading(&t)).unwrap_or_default();
             if this != day {
                 ui.add_space(4.0);
                 ui::caption(ui, &this);

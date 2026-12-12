@@ -4,7 +4,7 @@
 use eframe::egui::Color32;
 
 use pctools_core::health::Severity;
-use pctools_core::model::Pressure;
+use pctools_core::model::{DiskSpace, Pressure};
 
 use crate::theme::p;
 use crate::ui::Level;
@@ -35,12 +35,18 @@ pub fn pressure_level(pressure: Pressure) -> Level {
     }
 }
 
-/// The meter colour for a drive: the accent unless it is running out.
-pub fn pressure_color(pressure: Pressure) -> Color32 {
+/// A drive's colour, the same in its meter and in the space chart: the
+/// status colour once it runs out, otherwise its own series colour, by
+/// its letter among `drives`.
+pub fn drive_color(drive: &str, pressure: Pressure, drives: &[DiskSpace]) -> Color32 {
     match pressure {
         Pressure::Low => p().caution,
         Pressure::Critical => p().bad,
-        _ => p().accent_fill,
+        _ => {
+            let mut letters: Vec<&str> = drives.iter().map(|d| d.drive.as_str()).collect();
+            letters.sort_unstable();
+            crate::charts::color(letters.iter().position(|d| *d == drive).unwrap_or(letters.len()))
+        }
     }
 }
 
@@ -80,4 +86,66 @@ pub fn open_settings(uri: &str) {
     }
     #[cfg(not(windows))]
     let _ = uri;
+}
+
+/// What the buttons under a change's details asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    None,
+    Apply,
+    Cancel,
+}
+
+/// What a preview or a run of a change said, inside its row's details: an
+/// InfoBar (information for a preview, as nothing has changed yet), each
+/// change on a line, and Apply and Cancel under a preview. `blocked` is why
+/// Apply can't be pressed, said beside it; `before` adds a control in front
+/// of the buttons, such as a box to tick.
+pub fn change_details(
+    ui: &mut eframe::egui::Ui,
+    left: i8,
+    r: &pctools_core::action::ActionResult,
+    blocked: Option<&str>,
+    before: impl FnOnce(&mut eframe::egui::Ui),
+) -> Answer {
+    use crate::ui;
+    use pctools_core::action::{Mode, Status};
+    let preview = r.mode == Mode::Preview && r.status == Status::Success;
+    let level = match r.status {
+        _ if preview => Level::Info,
+        Status::Success => Level::Good,
+        Status::Skipped => Level::Info,
+        Status::Warning => Level::Caution,
+        Status::Failed => Level::Bad,
+    };
+    let mut answer = Answer::None;
+    ui::row_details_from(ui, left, |ui| {
+        ui::info_bar(ui, level, "", &r.detail);
+        for c in &r.changes {
+            ui.label(
+                eframe::egui::RichText::new(format!("{}  {}: {}", egui_phosphor::regular::ARROW_RIGHT, c.target, c.what))
+                    .small()
+                    .color(p().text2),
+            );
+        }
+        if preview {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                before(ui);
+                if ui::primary_enabled(ui, blocked.is_none(), egui_phosphor::regular::CHECK, "Apply").clicked() {
+                    answer = Answer::Apply;
+                }
+                if ui::button(ui, egui_phosphor::regular::X, "Cancel").clicked() {
+                    answer = Answer::Cancel;
+                }
+                if let Some(why) = blocked {
+                    ui::caption(ui, why);
+                }
+            });
+        }
+        if r.restart_required && r.mode == Mode::Apply {
+            ui::caption(ui, "Restart the PC to finish.");
+        }
+    });
+    answer
 }

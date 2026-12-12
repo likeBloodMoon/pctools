@@ -786,7 +786,7 @@ pub fn history(entries: &[pctools_core::journal::Entry]) -> String {
             "#{:<4} {}  {}\n      {}",
             e.seq,
             e.time.format("%Y-%m-%d %H:%M"),
-            e.title,
+            pctools_core::journal::shown_title(&e.title),
             what
         );
     }

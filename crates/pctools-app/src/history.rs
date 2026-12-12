@@ -8,15 +8,16 @@ use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 
 use pctools_core::action::{ActionResult, Status};
-use pctools_core::journal::{Entry, Read};
+use pctools_core::journal::{self, Entry, Read};
 use pctools_core::log::Logger;
 
+use crate::app::Page;
 use crate::job::Job;
 use crate::theme::{self, p};
 use crate::ui::{self, Level};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub enum Tab {
     #[default]
     Ours,
     Pc,
@@ -36,9 +37,9 @@ pub struct HistoryPage {
 }
 
 impl HistoryPage {
-    #[cfg(test)]
-    pub fn show_receipts(&mut self) {
-        self.tab = Tab::Receipts;
+    /// Opens a tab, for Ctrl+K and links from other pages.
+    pub fn show_tab(&mut self, tab: Tab) {
+        self.tab = tab;
     }
 
     pub fn busy(&self) -> bool {
@@ -50,7 +51,29 @@ impl HistoryPage {
     }
 }
 
-pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
+/// The page a change was made on, for its icon.
+fn made_on(e: &Entry) -> Page {
+    use pctools_core::journal::Undo;
+    static CLEANUPS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    static REPAIRS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    let ids = |list: Vec<Box<dyn pctools_core::action::Action>>| list.iter().map(|a| a.id()).collect::<Vec<_>>();
+    let id = e.action.as_str();
+    match &e.undo {
+        Some(Undo::Tweak { .. } | Undo::Service { .. } | Undo::Startup { .. }) => Page::Tweaks,
+        Some(Undo::Dns) => Page::Network,
+        Some(Undo::App { .. }) => Page::Software,
+        Some(Undo::Schedule { .. }) => Page::Maintenance,
+        None if id == "optimise-drive" => Page::Storage,
+        None if id == "network-reset" || id.starts_with("dns-") => Page::Network,
+        None if CLEANUPS.get_or_init(|| ids(pctools_win::actions::registry())).contains(&id) => Page::Maintenance,
+        None if REPAIRS.get_or_init(|| ids(pctools_win::repair::registry())).contains(&id) => Page::Repair,
+        // Windows and app updates.
+        None => Page::Software,
+    }
+}
+
+/// The page; returns where a button on it asked to go.
+pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) -> Option<crate::search::Target> {
     let pal = p();
     let was = h.job.is_running();
     h.job.poll();
@@ -72,14 +95,13 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         ],
     );
     if h.tab == Tab::Receipts {
-        crate::receipts_view::view(&mut h.receipts, ui);
-        return;
+        return crate::receipts_view::view(&mut h.receipts, ui);
     }
     if h.tab == Tab::Pc {
         crate::changes::view(&mut h.changes, ui, logger);
-        return;
+        return None;
     }
-    let Some(read) = h.read.take() else { return };
+    let read = h.read.take()?;
 
     if let Some((seq, r)) = h.job.done() {
         let l = match r.status {
@@ -116,7 +138,7 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             });
         });
         h.read = Some(read);
-        return;
+        return None;
     }
 
     ui.horizontal(|ui| {
@@ -135,7 +157,7 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         if undone && !h.show_undone {
             continue;
         }
-        let this_day = e.time.format("%A, %-d %B %Y").to_string();
+        let this_day = pctools_core::format::day_heading(&e.time);
         if this_day != day {
             ui::section(ui, &this_day);
             day = this_day;
@@ -146,14 +168,12 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             } else {
                 format!("{} · {}", e.time.format("%H:%M"), e.detail)
             };
-            let glyph = if undone {
+            let glyph = if e.undoes.is_some() {
                 icon::ARROW_COUNTER_CLOCKWISE
-            } else if e.undo.is_some() {
-                icon::SLIDERS_HORIZONTAL
             } else {
-                icon::CHECK
+                made_on(e).icon()
             };
-            ui::settings_row(ui, glyph, &e.title, &sub, |ui| {
+            ui::settings_row(ui, glyph, &journal::shown_title(&e.title), &sub, |ui| {
                 if undone {
                     ui::badge(ui, "Undone", pal.text3);
                 } else if let Some(u) = &e.undo {
@@ -199,6 +219,7 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         ui::caption(ui, &format!("Kept in {}", j.path().display()));
     }
     h.read = Some(read);
+    None
 }
 
 /// The line over the list, counting what the list shows: undone changes

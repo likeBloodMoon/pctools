@@ -168,16 +168,18 @@ pub fn line_chart(ui: &mut Ui, chart: LineChart) -> Response {
     let all = chart.series.iter().flat_map(|s| s.points.iter());
     let x_max = all.clone().map(|p| p.0).fold(chart.x_min_span, f64::max);
     let y_data = all.clone().filter_map(|p| p.1).fold(0.0, f64::max);
+    // About one label every 30 px: a short chart gets fewer.
+    let ticks = ((chart.height - 24.0) / 30.0).clamp(2.0, 4.0) as usize;
     let (y_lo, y_max, y_step) = if chart.zoom {
         let low = all.filter_map(|p| p.1).fold(f64::MAX, f64::min).min(y_data);
-        let (span, step) = nice_scale(((y_data - low) * 1.4).max(1.0), 4);
+        let (span, step) = nice_scale(((y_data - low) * 1.4).max(1.0), ticks);
         let mut lo = ((low - (span - (y_data - low)) / 2.0) / step).floor().max(0.0) * step;
         if chart.unit == "%" && lo + span > 100.0 {
             lo = (100.0 - span).max(0.0);
         }
         (lo, lo + span, step)
     } else {
-        let (max, step) = nice_scale(y_data * 1.08, 4);
+        let (max, step) = nice_scale(y_data * 1.08, ticks);
         (0.0, if chart.unit == "%" { max.min(100.0) } else { max }, step)
     };
     let label_w = painter.layout_no_wrap(number(y_max), font.clone(), pal.text3).size().x + 10.0;

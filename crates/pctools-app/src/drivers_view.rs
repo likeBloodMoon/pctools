@@ -172,10 +172,7 @@ pub fn view(v: &mut DriversView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     ui.add_space(6.0);
     for (i, d) in list.iter().filter(|d| v.show_windows || d.third_party()).enumerate() {
         let old = d.third_party() && d.age_years().is_some_and(|y| y >= OLD_YEARS);
-        let date = d
-            .date
-            .map(|x| x.format("%-d %b %Y").to_string())
-            .unwrap_or_else(|| "no date".into());
+        let date = d.date.map(|x| pctools_core::format::date(&x)).unwrap_or_else(|| "no date".into());
         let text = format!(
             "{} · {} · {date} · {}",
             d.provider,

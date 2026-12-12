@@ -128,6 +128,15 @@ pub struct Item {
     pub note: Option<String>,
 }
 
+impl Item {
+    /// A Maintenance cleanup can remove it now. Windows.old that was
+    /// measured but has a note is still in its first 10 days, when going
+    /// back is possible and Maintenance won't remove it.
+    pub fn cleanable_now(&self) -> bool {
+        matches!(self.kind.advice(), Advice::Clean(_)) && !(self.kind == Kind::OldWindows && self.note.is_some() && self.bytes.is_some())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct WindowsSpace {
     pub items: Vec<Item>,
@@ -140,15 +149,9 @@ impl WindowsSpace {
     }
 
     /// What the safe cleanups would free now. A cleanup that needs admin
-    /// isn't measured, and Windows.old with a note is still in its first 10
-    /// days, when Maintenance won't remove it.
+    /// isn't measured.
     pub fn cleanable(&self) -> u64 {
-        self.items
-            .iter()
-            .filter(|i| matches!(i.kind.advice(), Advice::Clean(_)))
-            .filter(|i| !(i.kind == Kind::OldWindows && i.note.is_some()))
-            .filter_map(|i| i.bytes)
-            .sum()
+        self.items.iter().filter(|i| i.cleanable_now()).filter_map(|i| i.bytes).sum()
     }
 
     /// Largest first, unmeasured last.
@@ -269,5 +272,21 @@ mod tests {
             note: Some("4 locations need administrator rights.".into()),
         });
         assert_eq!(s.cleanable(), 3 << 30);
+        assert!(!s.items.iter().find(|i| i.kind == Kind::OldWindows).unwrap().cleanable_now());
+        assert!(s.items.iter().find(|i| i.kind == Kind::CrashDumps).unwrap().cleanable_now());
+        // Old enough to remove: no note.
+        let ready = Item {
+            kind: Kind::OldWindows,
+            bytes: Some(20 << 30),
+            note: None,
+        };
+        assert!(ready.cleanable_now());
+        // Not measurable without admin: it may well be removable.
+        let unread = Item {
+            note: Some("Needs administrator rights to measure.".into()),
+            bytes: None,
+            ..ready
+        };
+        assert!(unread.cleanable_now());
     }
 }

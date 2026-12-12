@@ -24,9 +24,24 @@ pub struct Backup {
 /// Restore points older than this are little use after a bad driver.
 pub const STALE_DAYS: i64 = 30;
 
+/// How far a part of the backups is set up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ready {
+    Yes,
+    /// Some of it: some folders sync and others don't.
+    Partly,
+    No,
+}
+
+impl From<bool> for Ready {
+    fn from(good: bool) -> Self {
+        if good { Ready::Yes } else { Ready::No }
+    }
+}
+
 impl Backup {
-    /// One line per part: (part, good, sentence).
-    pub fn lines(&self) -> Vec<(&'static str, bool, String)> {
+    /// One line per part: (part, how ready, sentence).
+    pub fn lines(&self) -> Vec<(&'static str, Ready, String)> {
         let mut out = Vec::new();
         let restore = match (self.system_restore, self.restore_points, self.newest_point) {
             (Some(false), ..) => (
@@ -43,7 +58,7 @@ impl Backup {
                         "{} {}, the newest from {}{}.",
                         n,
                         if n == 1 { "restore point" } else { "restore points" },
-                        t.format("%-d %B %Y"),
+                        crate::format::date(&t),
                         if fresh { "" } else { ", which is old" }
                     ),
                 )
@@ -54,10 +69,10 @@ impl Backup {
                 "Couldn't tell; restore points are only readable as administrator.".to_string(),
             ),
         };
-        out.push(("System Restore", restore.0, restore.1));
+        out.push(("System Restore", restore.0.into(), restore.1));
         out.push((
             "File History",
-            self.file_history,
+            self.file_history.into(),
             if self.file_history {
                 "Set up: copies of your files go to another drive.".to_string()
             } else {
@@ -67,12 +82,15 @@ impl Backup {
         if !self.synced.is_empty() {
             let on: Vec<_> = self.synced.iter().filter(|(_, s)| *s).map(|(n, _)| n.as_str()).collect();
             let off: Vec<_> = self.synced.iter().filter(|(_, s)| !*s).map(|(n, _)| n.as_str()).collect();
-            let text = match (on.is_empty(), off.is_empty()) {
-                (_, true) => format!("{} sync to OneDrive.", on.join(", ")),
-                (true, _) => format!("{} are only on this PC.", off.join(", ")),
-                _ => format!("{} sync to OneDrive; {} only on this PC.", on.join(", "), off.join(", ")),
+            let (ready, text) = match (on.is_empty(), off.is_empty()) {
+                (_, true) => (Ready::Yes, format!("{} sync to OneDrive.", on.join(", "))),
+                (true, _) => (Ready::No, format!("{} are only on this PC.", off.join(", "))),
+                _ => (
+                    Ready::Partly,
+                    format!("{} sync to OneDrive; {} only on this PC.", on.join(", "), off.join(", ")),
+                ),
             };
-            out.push(("Folder sync", off.is_empty(), text));
+            out.push(("Folder sync", ready, text));
         }
         for (drive, key) in &self.recovery_keys {
             let (good, text) = match key {
@@ -91,7 +109,7 @@ impl Backup {
                     format!("{drive} is encrypted; whether it has a recovery key needs administrator rights to read."),
                 ),
             };
-            out.push(("BitLocker recovery key", good, text));
+            out.push(("BitLocker recovery key", good.into(), text));
         }
         out
     }
@@ -117,10 +135,17 @@ mod tests {
             recovery_keys: vec![("C:".into(), Some(false))],
         };
         let lines = b.lines();
-        assert!(lines[0].1 && lines[0].2.starts_with("2 restore points"));
-        assert!(!lines[1].1);
+        assert!(lines[0].1 == Ready::Yes && lines[0].2.starts_with("2 restore points"));
+        assert_eq!(lines[1].1, Ready::No);
+        // Some folders sync and some don't: partly, not missing.
+        assert_eq!(lines[2].1, Ready::Partly);
         assert_eq!(lines[2].2, "Desktop sync to OneDrive; Documents only on this PC.");
-        assert!(!lines[3].1 && lines[3].2.contains("without a recovery key"));
+        assert!(lines[3].1 == Ready::No && lines[3].2.contains("without a recovery key"));
+        let all = Backup {
+            synced: vec![("Desktop".into(), true), ("Documents".into(), true)],
+            ..Default::default()
+        };
+        assert_eq!(all.lines()[2].1, Ready::Yes);
         assert!(!b.files_unprotected());
         let none = Backup {
             synced: vec![("Desktop".into(), false)],

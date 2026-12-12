@@ -229,7 +229,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
                 .enumerate()
                 .map(|(i, &us)| {
                     let shade = match latency::delay_severity(us) {
-                        Severity::Good => charts::color(0),
+                        Severity::Good => pal.good,
                         s => level(s).color(),
                     };
                     let mut tip = format!("Second {}\nLongest delay {}", i + 1, latency::ms(us));

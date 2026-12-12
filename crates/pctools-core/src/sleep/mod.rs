@@ -314,8 +314,7 @@ const DRAIN_LIMIT_STANDBY: f64 = 1.5;
 const DRAIN_LIMIT_SLEEP: f64 = 0.8;
 
 fn when(t: Option<DateTime<Local>>) -> String {
-    t.map(|t| t.format("%-d %b %H:%M").to_string())
-        .unwrap_or_else(|| "unknown time".into())
+    t.map(|t| crate::format::date_time(&t)).unwrap_or_else(|| "unknown time".into())
 }
 
 impl SleepReport {

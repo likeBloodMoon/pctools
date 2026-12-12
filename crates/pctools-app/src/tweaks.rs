@@ -20,6 +20,7 @@ use crate::demo;
 use crate::job::Job;
 use crate::theme::p;
 use crate::ui::{self, Level};
+use crate::widgets::{self, Answer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -251,7 +252,6 @@ fn result_panel(t: &mut TweaksPage, ui: &mut Ui, this: Pending, is_admin: bool, 
     if t.pending != Some(this) {
         return;
     }
-    let pal = p();
     // Tweak rows have no icon; service rows do.
     let left = if matches!(this, Pending::Tweak(..)) { 18 } else { 54 };
     if t.job.is_running() {
@@ -259,35 +259,14 @@ fn result_panel(t: &mut TweaksPage, ui: &mut Ui, this: Pending, is_admin: bool, 
         return;
     }
     let Some(r) = t.job.done() else { return };
-    let level = match r.status {
-        Status::Success => Level::Good,
-        Status::Skipped => Level::Info,
-        Status::Warning => Level::Caution,
-        Status::Failed => Level::Bad,
+    let waiting = crate::work::running(ui.ctx()).map(|what| format!("Waits for {what} to finish."));
+    let blocked = if needs_admin && !is_admin {
+        Some(ui::NEEDS_ADMIN)
+    } else {
+        waiting.as_deref()
     };
-    let preview = r.mode == Mode::Preview && r.status == Status::Success;
-    let mut apply = false;
-    let mut cancel = false;
-    ui::row_details_from(ui, left, |ui| {
-        ui::info_bar(ui, if preview { Level::Info } else { level }, "", &r.detail);
-        for c in &r.changes {
-            ui.label(
-                RichText::new(format!("{}  {}: {}", icon::ARROW_RIGHT, c.target, c.what))
-                    .small()
-                    .color(pal.text2),
-            );
-        }
-        if preview {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let ok = (is_admin || !needs_admin) && crate::work::free(ui.ctx());
-                apply = ui::primary_enabled(ui, ok, icon::CHECK, "Apply")
-                    .on_disabled_hover_text("Needs administrator rights: use Restart as admin in the sidebar.")
-                    .clicked();
-                cancel = ui::button(ui, icon::X, "Cancel").clicked();
-            });
-        }
-    });
+    let answer = widgets::change_details(ui, left, r, blocked, |_| {});
+    let (apply, cancel) = (answer == Answer::Apply, answer == Answer::Cancel);
     if apply {
         t.start(ui.ctx(), this, Mode::Apply, is_admin, logger);
     }
@@ -311,6 +290,10 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
         ui::loading_card(ui, "Reading the current settings…");
         return;
     };
+    let applied = states.iter().filter(|(_, s)| matches!(s, Ok(State::On))).count();
+    ui::secondary(ui, &format!("{applied} of {} applied", TWEAKS.len()));
+    // On a wide window a switch far from its title is hard to pair with it.
+    ui.set_max_width(ui.available_width().min(1000.0));
     for category in Category::ALL {
         ui::section(ui, category.label());
         for tw in TWEAKS.iter().filter(|tw| tw.category == category) {
@@ -330,20 +313,34 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                 if tw.pro_only {
                     ui::badge(ui, "Pro and up", if blocked { pal.caution } else { pal.text3 });
                 }
-                if tw.needs_admin() {
-                    ui::badge(ui, "Admin", pal.text3);
+                let no_admin = tw.needs_admin() && !is_admin;
+                if no_admin {
+                    ui::admin_badge(ui);
                 }
                 match &state {
                     Ok(s) => {
+                        // The title is the change; this says whether it is made.
                         let label = match s {
-                            State::On => "On",
-                            State::Off => "Off",
-                            State::Partly => "Partly",
+                            State::On => "Applied",
+                            State::Off => "Not applied",
+                            State::Partly => "Partly applied",
                         };
-                        ui::fixed(ui, 48.0, egui::Align::Max, |ui| ui.label(RichText::new(label).color(pal.text2)));
-                        clicked = ui::switch(ui, *s == State::On, *s == State::Partly, !blocked && !t.job.is_running())
-                            .on_disabled_hover_text("Windows Home ignores this policy.")
-                            .clicked();
+                        ui::fixed(ui, 104.0, egui::Align::Max, |ui| ui.label(RichText::new(label).color(pal.text2)));
+                        let why = if blocked {
+                            "Windows Home ignores this policy."
+                        } else if no_admin {
+                            ui::NEEDS_ADMIN
+                        } else {
+                            "Waits for the change that is running to finish."
+                        };
+                        clicked = ui::switch(
+                            ui,
+                            *s == State::On,
+                            *s == State::Partly,
+                            !blocked && !no_admin && !t.job.is_running(),
+                        )
+                        .on_disabled_hover_text(why)
+                        .clicked();
                     }
                     Err(e) => {
                         ui.label(RichText::new(format!("Could not read: {e}")).small().color(pal.caution));
@@ -403,7 +400,7 @@ fn tweak_details(t: &mut TweaksPage, ui: &mut Ui, tw: &tweaks::Tweak, logger: &L
                 ),
                 (
                     icon::ARROW_COUNTER_CLOCKWISE,
-                    "Switching off",
+                    "Switching back",
                     if has_backup {
                         "Puts back what was there"
                     } else {
@@ -422,7 +419,7 @@ fn tweak_details(t: &mut TweaksPage, ui: &mut Ui, tw: &tweaks::Tweak, logger: &L
             .spacing([24.0, 6.0])
             .show(ui, |ui| {
                 ui.label(RichText::new("Registry value").small().color(pal.text3));
-                ui.label(RichText::new("On").small().color(pal.text3));
+                ui.label(RichText::new("Applied").small().color(pal.text3));
                 ui.label(RichText::new("Windows' default").small().color(pal.text3));
                 ui.end_row();
                 for s in tw.settings {
@@ -446,17 +443,18 @@ fn tweak_details(t: &mut TweaksPage, ui: &mut Ui, tw: &tweaks::Tweak, logger: &L
             return;
         }
         let undone: Vec<u64> = entries.iter().filter_map(|e| e.undoes).collect();
+        let titles: Vec<String> = mine.iter().take(6).map(|e| journal::shown_title(&e.title)).collect();
         let events: Vec<_> = mine
             .iter()
-            .take(6)
-            .map(|e| ui::Event {
+            .zip(&titles)
+            .map(|(e, title)| ui::Event {
                 color: if e.undoes.is_some() || undone.contains(&e.seq) {
                     pal.text3
                 } else {
                     pal.accent_text
                 },
-                when: e.time.format("%-d %b %Y, %H:%M").to_string(),
-                title: &e.title,
+                when: pctools_core::format::date_time(&e.time),
+                title,
                 detail: if undone.contains(&e.seq) {
                     "Undone later".into()
                 } else {
@@ -552,7 +550,13 @@ fn services_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Lo
             "Not installed".to_string()
         } else {
             let (start, running) = installed[0].1;
-            format!("{}{}", start.label(), if running { " · running" } else { "" })
+            // The same words as the button; Windows says Manual.
+            let label = if start == StartType::Manual {
+                "Starts when needed"
+            } else {
+                start.label()
+            };
+            format!("{label}{}", if running { " · running" } else { "" })
         };
         let mut action: Option<Target> = None;
         let description = format!("{} Without it: {}\nNow: {summary}.", svc.what, svc.cost);
@@ -566,7 +570,12 @@ fn services_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Lo
                 if ui::button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Restore").clicked() {
                     action = Some(Target::Restore);
                 }
-            } else if !all(StartType::Manual) && !all(StartType::Disabled) && ui::button(ui, icon::HAND_TAP, "Manual").clicked() {
+            } else if !all(StartType::Manual)
+                && !all(StartType::Disabled)
+                && ui::button(ui, icon::HAND_TAP, "Start when needed")
+                    .on_hover_text("Windows calls this Manual: it starts when something asks for it.")
+                    .clicked()
+            {
                 action = Some(Target::Manual);
             }
             if !all(StartType::Disabled) && ui::button(ui, icon::PROHIBIT, "Disable").clicked() {

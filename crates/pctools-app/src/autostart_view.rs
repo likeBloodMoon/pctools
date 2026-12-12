@@ -40,15 +40,19 @@ fn glyph(kind: Kind) -> &'static str {
     }
 }
 
-pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) {
+/// The audit; true when "Open startup apps" was pressed.
+pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) -> bool {
     v.job.poll();
     if v.job.is_idle() {
         v.start(ui.ctx());
     }
     ui::secondary(
         ui,
-        "Everything that starts by itself: startup apps, services from other makers, scheduled tasks outside Microsoft's own, and hooks into Windows. Each program's signature is checked. PC Tools only reports; switch things off on Tweaks, or uninstall what you don't know.",
+        "Everything that starts by itself: startup apps, services from other makers, scheduled tasks outside Microsoft's own, and hooks into Windows. Each program's signature is checked. PC Tools only reports: switch startup apps off on Tweaks, or uninstall what you don't know.",
     );
+    ui.add_space(4.0);
+    let open = ui::button(ui, icon::ARROW_RIGHT, "Open startup apps").clicked();
+    ui.add_space(4.0);
     if !is_admin && !demo::enabled() {
         ui::info_bar(
             ui,
@@ -60,11 +64,11 @@ pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) {
     let audit = match v.job.done() {
         None => {
             ui::loading_card(ui, "Reading what starts with Windows and checking signatures…");
-            return;
+            return open;
         }
         Some(Err(e)) => {
             ui::info_bar(ui, Level::Bad, "", e);
-            return;
+            return open;
         }
         Some(Ok(a)) => a.clone(),
     };
@@ -89,7 +93,7 @@ pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) {
         &match audit.compared_with {
             Some(t) => format!(
                 "\"New\" means not there at the snapshot of {} ({new} new).",
-                t.format("%-d %B %Y, %H:%M")
+                pctools_core::format::date_time(&t)
             ),
             None => "Take a snapshot on History to see what is new next time.".to_string(),
         },
@@ -116,6 +120,7 @@ pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) {
             }
         }
     }
+    open
 }
 
 fn row(ui: &mut Ui, e: &Entry) {

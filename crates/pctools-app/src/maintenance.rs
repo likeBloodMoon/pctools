@@ -236,7 +236,7 @@ fn cleanup_details(ui: &mut Ui, action: &dyn Action, preview: Option<&ActionResu
             .iter()
             .map(|e| ui::Event {
                 color: pal.accent_text,
-                when: e.time.format("%-d %b %Y, %H:%M").to_string(),
+                when: pctools_core::format::date_time(&e.time),
                 title: &e.title,
                 detail: e.detail.clone(),
             })
@@ -297,6 +297,12 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         "Pick what to clean, preview exactly what would go, then clean. Nothing is deleted without a preview.",
     );
     let running = m.job.is_running();
+    // Without administrator rights those can't be picked: a profile that
+    // names them picks the rest.
+    if !is_admin {
+        let registry = Arc::clone(&m.registry);
+        m.selected.retain(|id| registry.iter().any(|a| a.id() == *id && !a.needs_admin()));
+    }
 
     ui.horizontal(|ui| {
         ui.label(RichText::new("Start from a profile").color(pal.text2));
@@ -334,14 +340,11 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                 m.save_error = Some(e.to_string());
             }
         }
-        if ui::button_enabled(ui, !running, icon::X, "Clear").clicked() {
-            m.selected.clear();
-        }
     });
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut m.new_name).hint_text("Name").desired_width(160.0));
         let ok = !m.new_name.trim().is_empty() && !m.selected.is_empty();
-        if ui::button_enabled(ui, ok && !running, icon::FLOPPY_DISK, "Save ticked as a profile").clicked() {
+        if ui::button_enabled(ui, ok && !running, icon::FLOPPY_DISK, "Save selection as a profile").clicked() {
             m.save_profile();
         }
         if let Some(e) = &m.save_error {
@@ -354,7 +357,7 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         ("Everyday", ""),
         ("Deeper cleaning", ""),
         (
-            "Chosen by name only",
+            "Can't be undone",
             "These give up something that cannot be got back, so they are never part of a profile.",
         ),
     ];
@@ -368,47 +371,56 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         for action in registry.iter().filter(|a| group_of(a.as_ref()) == index) {
             let id = action.id();
             let result = preview.as_ref().and_then(|p| p.iter().find(|r| r.action == id)).cloned();
+            // What it is stays; what the preview found goes under it.
             let description = match &result {
-                Some(r) => r.detail.clone(),
+                Some(r) => format!("{}\nPreview: {}", action.description(), r.detail),
                 None => action.description().to_string(),
             };
+            let blocked = action.needs_admin() && !is_admin;
             let mut on = m.selected.contains(id);
             ui.push_id(id, |ui| {
                 let open = m.open.contains(id);
-                ui::settings_row(ui, action_icon(id), action.title(), &description, |ui| {
-                    if action.needs_admin() && !is_admin {
-                        ui::badge(ui, "Needs admin", pal.caution);
-                    }
-                    if let Some(r) = &result {
-                        let level = status_level(r.status);
-                        match r.freed_bytes.filter(|b| *b > 0) {
-                            Some(bytes) => {
-                                ui.label(
-                                    RichText::new(format_bytes(bytes))
-                                        .font(crate::theme::semibold(14.0))
-                                        .color(pal.text),
-                                );
+                ui::revealed(ui, &[id], |ui| {
+                    ui::settings_row(ui, action_icon(id), action.title(), &description, |ui| {
+                        if blocked {
+                            ui::admin_badge(ui);
+                        }
+                        if let Some(r) = &result {
+                            let level = status_level(r.status);
+                            match r.freed_bytes.filter(|b| *b > 0) {
+                                Some(bytes) => {
+                                    ui.label(
+                                        RichText::new(format_bytes(bytes))
+                                            .font(crate::theme::semibold(14.0))
+                                            .color(pal.text),
+                                    );
+                                }
+                                None => {
+                                    ui.label(RichText::new(level.icon()).size(16.0).color(level.color()));
+                                }
                             }
-                            None => {
-                                ui.label(RichText::new(level.icon()).size(16.0).color(level.color()));
+                        }
+                        let box_ = ui::checkbox(ui, &mut on, !running && !blocked);
+                        if blocked {
+                            box_.on_hover_text(ui::NEEDS_ADMIN);
+                        } else if box_.changed() {
+                            // The bar pinned under the page, drawn first, shows the count.
+                            ui.ctx().request_repaint();
+                            if on {
+                                m.selected.insert(id);
+                            } else {
+                                m.selected.remove(id);
                             }
                         }
-                    }
-                    if ui::checkbox(ui, &mut on, !running).changed() {
-                        if on {
-                            m.selected.insert(id);
-                        } else {
-                            m.selected.remove(id);
+                        if ui::caret(ui, open, "What it cleans, what the last preview found, and what it freed before").clicked() {
+                            if open {
+                                m.open.remove(id);
+                            } else {
+                                m.open.insert(id);
+                                m.journal = None;
+                            }
                         }
-                    }
-                    if ui::caret(ui, open, "What it cleans, what the last preview found, and what it freed before").clicked() {
-                        if open {
-                            m.open.remove(id);
-                        } else {
-                            m.open.insert(id);
-                            m.journal = None;
-                        }
-                    }
+                    });
                 });
                 if open {
                     let entries = m
@@ -421,81 +433,12 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     }
     ui.add_space(16.0);
 
-    // ------------------------------------------------- the action bar
+    // What a run is doing or did; the bar pinned under the page starts it.
     let mut finished_cleanup = false;
-    ui::card(ui, |ui| {
-        if let Some(secs) = m.job.elapsed_secs() {
-            let current = m.current.lock().map(|c| c.clone()).unwrap_or_default();
-            ui.horizontal(|ui| {
-                ui::working(
-                    ui,
-                    &format!(
-                        "{current} · {} files, {} · {secs:.0} s",
-                        m.ctx.progress.files.load(Ordering::Relaxed),
-                        format_bytes(m.ctx.progress.bytes.load(Ordering::Relaxed))
-                    ),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui::button(ui, icon::STOP, "Stop")
-                        .on_hover_text("Stops after the file being deleted now.")
-                        .clicked()
-                    {
-                        m.ctx.progress.cancel.store(true, Ordering::Relaxed);
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            crate::steps_view::show(ui, "maintenance", &m.ctx.steps);
-            return;
-        }
-
-        let by_name: Vec<&str> = m
-            .selected
-            .iter()
-            .filter_map(|id| m.action(id))
-            .filter(|a| a.risk() == Risk::ByNameOnly)
-            .map(|a| a.title())
-            .collect();
-        let needs_admin = m.selected.iter().filter_map(|id| m.action(id)).any(|a| a.needs_admin()) && !is_admin;
-
-        if let Some(preview) = m.valid_preview() {
-            let total = runner::total_freed(&preview.results);
-            ui.label(
-                RichText::new(format!("Ready to free about {}", format_bytes(total)))
-                    .font(crate::theme::semibold(20.0))
-                    .color(pal.text),
-            );
-            ui::caption(
-                ui,
-                "Files in use are left alone and anything too recent is kept, so the real number can be a little lower.",
-            );
-            if !by_name.is_empty() {
-                ui.add_space(6.0);
-                ui.checkbox(
-                    &mut m.accept_irreversible,
-                    RichText::new(format!(
-                        "I understand that cleaning {} cannot be undone",
-                        match by_name.as_slice() {
-                            [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-                            _ => by_name.join(""),
-                        }
-                    ))
-                    .color(pal.caution),
-                );
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let allowed = (by_name.is_empty() || m.accept_irreversible) && crate::work::free(ui.ctx());
-                if ui::primary_enabled(ui, allowed, icon::BROOM, "Clean now").clicked() {
-                    m.start(Mode::Apply, is_admin, logger, ui.ctx());
-                }
-                if ui::button(ui, icon::ARROWS_CLOCKWISE, "Preview again").clicked() {
-                    m.start(Mode::Preview, is_admin, logger, ui.ctx());
-                }
-            });
-            crate::work::note(ui);
-        } else {
-            if let Some(done) = m.job.done().filter(|o| o.mode == Mode::Apply) {
+    let done = m.job.done().filter(|o| o.mode == Mode::Apply);
+    if m.job.is_running() || done.is_some() {
+        ui::card(ui, |ui| {
+            if let Some(done) = done {
                 let freed = runner::total_freed(&done.results);
                 ui.label(
                     RichText::new(format!("{}  Done: {} freed", icon::CHECK_CIRCLE, format_bytes(freed)))
@@ -515,27 +458,10 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                     }
                 }
                 ui.add_space(6.0);
-                crate::steps_view::show(ui, "maintenance", &m.ctx.steps);
-                ui.add_space(8.0);
             }
-            if needs_admin {
-                ui::info_bar(
-                    ui,
-                    Level::Caution,
-                    "",
-                    "Some of these need administrator rights; without them those locations are skipped.",
-                );
-                ui.add_space(6.0);
-            }
-            ui.horizontal(|ui| {
-                if ui::primary_enabled(ui, !m.selected.is_empty(), icon::MAGNIFYING_GLASS, "Preview").clicked() {
-                    m.accept_irreversible = false;
-                    m.start(Mode::Preview, is_admin, logger, ui.ctx());
-                }
-                ui::caption(ui, &format!("{} selected", m.selected.len()));
-            });
-        }
-    });
+            crate::steps_view::show(ui, "maintenance", &m.ctx.steps);
+        });
+    }
 
     ui.add_space(16.0);
     crate::schedules::section(&mut m.schedules, ui, is_admin, logger, &m.own);
@@ -547,6 +473,125 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         finished_cleanup = true;
     }
     finished_cleanup
+}
+
+/// The bar pinned under the page, so it stays in sight while the list
+/// scrolls: how many are picked and Preview; what the preview found and
+/// Clean now; or the run and Stop.
+pub fn footer(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
+    let pal = p();
+    ui::card(ui, |ui| {
+        if let Some(secs) = m.job.elapsed_secs() {
+            let current = m.current.lock().map(|c| c.clone()).unwrap_or_default();
+            let cancel = &m.ctx.progress.cancel;
+            ui::beside_controls(
+                ui,
+                |ui| {
+                    ui::working(
+                        ui,
+                        &format!(
+                            "{current} · {} files, {} · {secs:.0} s",
+                            m.ctx.progress.files.load(Ordering::Relaxed),
+                            format_bytes(m.ctx.progress.bytes.load(Ordering::Relaxed))
+                        ),
+                    )
+                },
+                |ui| {
+                    if ui::button(ui, icon::STOP, "Stop")
+                        .on_hover_text("Stops after the file being deleted now.")
+                        .clicked()
+                    {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                },
+            );
+            return;
+        }
+        let Some(preview) = m.valid_preview() else {
+            ui.horizontal(|ui| {
+                if ui::primary_enabled(ui, !m.selected.is_empty(), icon::MAGNIFYING_GLASS, "Preview").clicked() {
+                    m.accept_irreversible = false;
+                    m.start(Mode::Preview, is_admin, logger, ui.ctx());
+                }
+                ui::caption(ui, &format!("{} selected", m.selected.len()));
+                if !m.selected.is_empty() && ui::link(ui, "Clear selection").clicked() {
+                    m.selected.clear();
+                }
+            });
+            return;
+        };
+        let total = runner::total_freed(&preview.results);
+        // What runs without freeing space, such as clearing the DNS cache.
+        let still: Vec<&str> = preview
+            .results
+            .iter()
+            .filter(|r| r.status == Status::Success && r.freed_bytes.is_none())
+            .filter_map(|r| m.action(&r.action).map(|a| a.title()))
+            .collect();
+        let by_name: Vec<&str> = m
+            .selected
+            .iter()
+            .filter_map(|id| m.action(id))
+            .filter(|a| a.risk() == Risk::ByNameOnly)
+            .map(|a| a.title())
+            .collect();
+        if total > 0 {
+            ui.label(
+                RichText::new(format!("Ready to free about {}", format_bytes(total)))
+                    .font(crate::theme::semibold(18.0))
+                    .color(pal.text),
+            );
+            ui::caption(
+                ui,
+                "Files in use are left alone and anything too recent is kept, so the real number can be a little lower.",
+            );
+        } else {
+            ui.label(RichText::new("Nothing to free").font(crate::theme::semibold(18.0)).color(pal.text));
+            ui::caption(
+                ui,
+                &if still.is_empty() {
+                    "None of what you picked holds anything to clean right now.".to_string()
+                } else {
+                    format!("Clean now will still run: {}.", still.join(", "))
+                },
+            );
+        }
+        let mut accept = m.accept_irreversible;
+        if !by_name.is_empty() {
+            ui.add_space(4.0);
+            ui::check_label(
+                ui,
+                &mut accept,
+                &format!(
+                    "I understand that cleaning {} cannot be undone",
+                    match by_name.as_slice() {
+                        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+                        _ => by_name.join(""),
+                    }
+                ),
+            );
+        }
+        ui.add_space(6.0);
+        let mut clean = false;
+        let mut again = false;
+        ui.horizontal(|ui| {
+            let allowed = (by_name.is_empty() || accept) && crate::work::free(ui.ctx());
+            // Clean now is the main action only when it would do something.
+            clean = if total > 0 || !still.is_empty() {
+                ui::primary_enabled(ui, allowed, icon::BROOM, "Clean now").clicked()
+            } else {
+                ui::button_enabled(ui, false, icon::BROOM, "Clean now").clicked()
+            };
+            again = ui::button(ui, icon::ARROWS_CLOCKWISE, "Preview again").clicked();
+        });
+        crate::work::note(ui);
+        m.accept_irreversible = accept;
+        if clean {
+            m.start(Mode::Apply, is_admin, logger, ui.ctx());
+        } else if again {
+            m.start(Mode::Preview, is_admin, logger, ui.ctx());
+        }
+    });
 }
 
 #[cfg(test)]

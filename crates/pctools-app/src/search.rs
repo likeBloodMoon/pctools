@@ -1,5 +1,6 @@
-//! Ctrl+K: one box that finds any page, tab, tweak or help page by name and
-//! goes there. Typing narrows the list, the arrows pick, Enter opens.
+//! Ctrl+K: one box that finds any page, tab, section, tweak or help page by
+//! name and goes there. Typing narrows the list, the arrows pick, Enter
+//! opens. Links between pages go to the same places.
 
 use eframe::egui::{self, Key, Modifiers, RichText, Stroke};
 use egui_phosphor::regular as icon;
@@ -9,7 +10,7 @@ use pctools_core::tweaks::catalogue::TWEAKS;
 use crate::app::Page;
 use crate::theme::{self, CARD_RADIUS, p};
 
-/// Where an entry leads.
+/// Where an entry or a link leads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
     Page(Page),
@@ -18,10 +19,59 @@ pub enum Target {
     WindowsUpdate,
     AppUpdates,
     BuiltinApps,
+    Drivers,
+    Crashes,
+    Boot,
+    Sleep,
     Latency,
+    Autostart,
+    Changes,
+    Receipts,
+    PcChanges,
+    /// "Where did the space go?", with a drive's letter filled in.
+    Scan(Option<char>),
     Duplicates,
+    DnsSettings,
+    DnsCache,
+    /// A row or section on Health, by the help topic it explains.
+    HealthRow(&'static str),
     Tweak(&'static str),
     Help(&'static str),
+}
+
+impl From<pctools_core::guide::Go> for Target {
+    fn from(go: pctools_core::guide::Go) -> Self {
+        use pctools_core::guide::Go;
+        match go {
+            Go::Health => Target::Page(Page::Health),
+            Go::Storage => Target::Page(Page::Storage),
+            Go::Maintenance => Target::Page(Page::Maintenance),
+            Go::Repair => Target::Page(Page::Repair),
+            Go::Software => Target::WindowsUpdate,
+            Go::StartupApps => Target::StartupApps,
+            Go::Crashes => Target::Crashes,
+            Go::Boot => Target::Boot,
+            Go::Sleep => Target::Sleep,
+        }
+    }
+}
+
+/// Where a help page's "What to do" sends you, with the button's words.
+pub fn help_target(topic: &str) -> Option<(Target, &'static str)> {
+    Some(match topic {
+        "health/low-space" => (Target::Scan(None), "Open Storage"),
+        "health/startup" | "boot/startup-app" => (Target::StartupApps, "Open startup apps"),
+        "health/crashes" | "windows-space/crash-dumps" => (Target::Crashes, "Open Crashes"),
+        "health/disk-errors" | "updates/failed" | "repair/system-files" => (Target::Page(Page::Repair), "Open Repair"),
+        "network/dns-typos" => (Target::DnsSettings, "Open DNS settings"),
+        "windows/support" | "windows/win11" => (Target::WindowsUpdate, "Open Windows Update"),
+        "windows-space/component-store"
+        | "windows-space/old-windows"
+        | "windows-space/upgrade-leftovers"
+        | "windows-space/update-downloads"
+        | "windows-space/delivery-optimization" => (Target::Page(Page::Maintenance), "Open Maintenance"),
+        _ => return None,
+    })
 }
 
 struct Entry {
@@ -64,51 +114,118 @@ fn entries() -> Vec<Entry> {
             target: Target::Page(*p),
         })
         .collect();
-    let tab = |title: &str, words: &str, glyph, target| Entry {
+    // Tabs and sections, with the page they are on.
+    let place = |title: &str, page: &str, words: &str, glyph, target| Entry {
         title: title.into(),
-        kind: "Tab".into(),
+        kind: page.into(),
         words: words.into(),
         glyph,
         target,
     };
-    out.push(tab(
-        "Startup apps",
-        "autostart run tweaks",
-        icon::ROCKET_LAUNCH,
-        Target::StartupApps,
-    ));
-    out.push(tab(
-        "Services",
-        "optional telemetry sysmain spooler tweaks",
-        icon::GEAR_SIX,
-        Target::Services,
-    ));
-    out.push(tab(
-        "Windows Update",
-        "updates kb install software",
-        icon::ARROW_CIRCLE_DOWN,
-        Target::WindowsUpdate,
-    ));
-    out.push(tab("App updates", "winget upgrade software", icon::PACKAGE, Target::AppUpdates));
-    out.push(tab(
-        "Built-in apps",
-        "bloatware remove copilot software",
-        icon::TRASH,
-        Target::BuiltinApps,
-    ));
-    out.push(tab(
-        "Stutter",
-        "crackle latency dpc drivers audio sound lag throttling slow processor speed diagnose",
-        icon::WAVEFORM,
-        Target::Latency,
-    ));
-    out.push(Entry {
-        title: "Identical files".into(),
-        kind: "Storage".into(),
-        words: "duplicate duplicates copies same files space hard links".into(),
-        glyph: icon::COPY,
-        target: Target::Duplicates,
-    });
+    out.extend([
+        place("Startup apps", "Tweaks", "autostart run", icon::ROCKET_LAUNCH, Target::StartupApps),
+        place(
+            "Services",
+            "Tweaks",
+            "optional telemetry sysmain spooler",
+            icon::GEAR_SIX,
+            Target::Services,
+        ),
+        place(
+            "Windows Update",
+            "Software",
+            "updates kb install",
+            icon::ARROW_CIRCLE_DOWN,
+            Target::WindowsUpdate,
+        ),
+        place("App updates", "Software", "winget upgrade", icon::PACKAGE, Target::AppUpdates),
+        place(
+            "Built-in apps",
+            "Software",
+            "bloatware remove copilot",
+            icon::TRASH,
+            Target::BuiltinApps,
+        ),
+        place(
+            "Drivers",
+            "Software",
+            "driver backup restore device old",
+            icon::CPU,
+            Target::Drivers,
+        ),
+        place(
+            "Crashes",
+            "Diagnose",
+            "blue screen bsod freeze hang crash dumps stop code",
+            icon::WARNING_OCTAGON,
+            Target::Crashes,
+        ),
+        place("Startup", "Diagnose", "boot slow start times", icon::TIMER, Target::Boot),
+        place(
+            "Sleep and battery",
+            "Diagnose",
+            "drain wake timers standby wear",
+            icon::MOON,
+            Target::Sleep,
+        ),
+        place(
+            "Stutter",
+            "Diagnose",
+            "crackle latency dpc drivers audio sound lag throttling slow processor speed",
+            icon::WAVEFORM,
+            Target::Latency,
+        ),
+        place(
+            "What starts by itself",
+            "Diagnose",
+            "autostart services scheduled tasks hooks signature",
+            icon::LIST_CHECKS,
+            Target::Autostart,
+        ),
+        place(
+            "PC Tools' changes",
+            "History",
+            "undo journal",
+            icon::CLOCK_COUNTER_CLOCKWISE,
+            Target::Changes,
+        ),
+        place(
+            "Did it help?",
+            "History",
+            "receipts result before after measured",
+            icon::CHECK_CIRCLE,
+            Target::Receipts,
+        ),
+        place(
+            "What changed on this PC",
+            "History",
+            "installed programs drivers updates since",
+            icon::LIST_PLUS,
+            Target::PcChanges,
+        ),
+        place(
+            "Where did the space go?",
+            "Storage",
+            "scan largest folders files space",
+            icon::FOLDER_OPEN,
+            Target::Scan(None),
+        ),
+        place(
+            "Identical files",
+            "Storage",
+            "duplicate duplicates copies same files space hard links",
+            icon::COPY,
+            Target::Duplicates,
+        ),
+        place(
+            "DNS settings",
+            "Network",
+            "dns servers cloudflare google quad9 automatic change",
+            icon::GLOBE,
+            Target::DnsSettings,
+        ),
+        place("DNS cache", "Maintenance", "dns flush clear", icon::ADDRESS_BOOK, Target::DnsCache),
+    ]);
     for t in TWEAKS {
         out.push(Entry {
             title: t.title.into(),
@@ -141,22 +258,24 @@ fn rank(e: &Entry, query: &str) -> Option<u8> {
     if !q.split_whitespace().all(|w| all.contains(w)) {
         return None;
     }
-    let base = if title.starts_with(&q) {
+    let base = if title == q {
         0
-    } else if title.contains(&q) {
+    } else if title.starts_with(&q) {
         1
-    } else if q.split_whitespace().all(|w| title.contains(w)) {
+    } else if title.contains(&q) {
         2
-    } else {
+    } else if q.split_whitespace().all(|w| title.contains(w)) {
         3
+    } else {
+        4
     };
-    // Pages first, help pages last, at the same fit.
-    let kind = match e.target {
-        Target::Page(_) => 0,
-        Target::Help(_) => 2,
-        _ => 1,
-    };
-    Some(base * 3 + kind)
+    // Help pages after everything that goes somewhere; pages before tabs
+    // and tweaks at the same fit.
+    Some(match e.target {
+        Target::Help(_) => 20 + base,
+        Target::Page(_) => base * 2,
+        _ => base * 2 + 1,
+    })
 }
 
 #[derive(Default)]
@@ -337,5 +456,67 @@ mod tests {
         assert_eq!(find("crackle")[0], "Stutter");
         assert_eq!(find("stutter")[0], "Stutter");
         assert_eq!(find("dpc")[0], "Stutter");
+    }
+
+    #[test]
+    fn every_tab_and_section_is_found_by_its_name() {
+        for name in [
+            "Crashes",
+            "Startup",
+            "Sleep and battery",
+            "Stutter",
+            "What starts by itself",
+            "PC Tools' changes",
+            "Did it help?",
+            "What changed on this PC",
+            "Windows Update",
+            "App updates",
+            "Built-in apps",
+            "Drivers",
+            "Startup apps",
+            "Services",
+            "Where did the space go?",
+            "Identical files",
+            "DNS settings",
+            "DNS cache",
+        ] {
+            assert_eq!(find(&name.to_lowercase())[0], name, "{:?}", find(name));
+        }
+        // Their pages' words find them too.
+        assert!(find("bsod").contains(&"Crashes".to_string()));
+        assert!(find("undo").contains(&"PC Tools' changes".to_string()));
+    }
+
+    #[test]
+    fn help_pages_that_send_you_somewhere_have_a_button_for_it() {
+        for t in pctools_core::help::TOPICS {
+            let says = [
+                "Storage",
+                "Tweaks",
+                "Diagnose",
+                "Repair",
+                "Maintenance",
+                "DNS settings",
+                "Windows Update",
+            ]
+            .iter()
+            .any(|w| t.todo.contains(w));
+            assert_eq!(help_target(t.id).is_some(), says, "{}: {}", t.id, t.todo);
+        }
+    }
+
+    #[test]
+    fn places_rank_above_help_pages() {
+        let dns = find("dns");
+        let help = |t: &String| entries().iter().any(|e| &e.title == t && matches!(e.target, Target::Help(_)));
+        let first_help = dns.iter().position(help).expect("a help page about DNS");
+        for place in ["Network", "DNS settings", "DNS cache"] {
+            let at = dns.iter().position(|t| t == place).unwrap_or(usize::MAX);
+            assert!(at < first_help, "{place} after a help page: {dns:?}");
+        }
+        // A help page whose title fits better still comes after the page
+        // that holds the same words.
+        let bitlocker = find("bitlocker");
+        assert_eq!(bitlocker[0], "Health", "{bitlocker:?}");
     }
 }

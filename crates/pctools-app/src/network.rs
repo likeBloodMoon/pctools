@@ -22,7 +22,7 @@ use crate::demo;
 use crate::job::Job;
 use crate::theme::{self, p};
 use crate::ui::{self, Level};
-use crate::widgets;
+use crate::widgets::{self, Answer};
 
 type Quality = (Option<PingStats>, PingStats, String);
 
@@ -451,6 +451,16 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
             let live = n.speed.is_running().then(|| n.progress.phase());
             speed_charts(ui, &points, &latency, live, n.speed.done());
         }
+        if let Some(r) = n.speed.done() {
+            ui::caption(
+                ui,
+                &format!(
+                    "The test used {}{}.",
+                    format_bytes(r.bytes_used),
+                    if r.cancelled { ", stopped early" } else { "" }
+                ),
+            );
+        }
     });
     if let Some(r) = n.speed.done() {
         ui.add_space(8.0);
@@ -509,26 +519,11 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
         }
         if let Some(g) = r.grade {
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    // Room for the ? button and the gap before it.
-                    ui.set_max_width(ui.available_width() - 36.0);
-                    ui::info_bar(ui, grade_level, "", g.advice());
-                });
-                ui::help_button(ui, "network/bufferbloat");
-            });
+            ui::info_bar_help(ui, grade_level, g.advice(), "network/bufferbloat");
         }
         for note in &r.notes {
             ui::info_bar(ui, Level::Caution, "", note);
         }
-        ui::caption(
-            ui,
-            &format!(
-                "Used {}{}",
-                format_bytes(r.bytes_used),
-                if r.cancelled { ", stopped early" } else { "" }
-            ),
-        );
     }
     if stop {
         n.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -816,112 +811,20 @@ fn dns_section(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
 }
 
 fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
-    let pal = p();
     let registry = Arc::clone(&n.settings);
     let mut preview: Option<&'static str> = None;
     let mut apply = false;
-    const CLOUDFLARE: [(&str, &str); 3] = [
-        ("dns-cloudflare", "None"),
-        ("dns-cloudflare-malware", "Block malware"),
-        ("dns-cloudflare-family", "Block malware and adult content"),
-    ];
-    for action in registry.iter() {
-        let id = action.id();
-        // Cloudflare's filtered variants share its row, picked from a list.
-        if CLOUDFLARE[1..].iter().any(|c| c.0 == id) {
-            continue;
+    // The reset wipes more than DNS and needs a restart: on its own, last.
+    let (dns, last): (Vec<_>, Vec<_>) = registry.iter().partition(|a| a.id() != "network-reset");
+    ui::revealed(ui, &["network/dns-settings"], |ui| {
+        for action in dns {
+            setting_row(n, ui, action.as_ref(), &registry, is_admin, &mut preview, &mut apply);
         }
-        let (id, action) = if id == CLOUDFLARE[0].0 {
-            let chosen = CLOUDFLARE[n.cloudflare_filter.min(2)].0;
-            (chosen, registry.iter().find(|a| a.id() == chosen).unwrap_or(action))
-        } else {
-            (id, action)
-        };
-        let glyph = match id {
-            "network-reset" => icon::ARROW_COUNTER_CLOCKWISE,
-            "dns-restore" => icon::CLOCK_COUNTER_CLOCKWISE,
-            "dns-automatic" => icon::WIFI_HIGH,
-            _ => icon::GLOBE,
-        };
-        let title = if id.starts_with(CLOUDFLARE[0].0) {
-            "Use Cloudflare DNS"
-        } else {
-            action.title()
-        };
-        ui::settings_row(ui, glyph, title, action.description(), |ui| {
-            if id.starts_with(CLOUDFLARE[0].0) {
-                ui.label(RichText::new("1.1.1.1 for Families").small().color(p().text2));
-                let before = n.cloudflare_filter;
-                egui::ComboBox::from_id_salt("cloudflare-filter")
-                    .icon(ui::combo_caret)
-                    .selected_text(CLOUDFLARE[n.cloudflare_filter.min(2)].1)
-                    .width(230.0)
-                    .show_ui(ui, |ui| {
-                        for (i, (_, label)) in CLOUDFLARE.iter().enumerate() {
-                            ui.selectable_value(&mut n.cloudflare_filter, i, *label);
-                        }
-                    })
-                    .response
-                    .on_hover_text("1.1.1.1 for Families");
-                if n.cloudflare_filter != before && n.setting.is_some_and(|s| s.starts_with(CLOUDFLARE[0].0)) {
-                    // A preview of the old choice no longer applies.
-                    n.setting = None;
-                }
-            }
-            let busy = n.setting_job.is_running();
-            if ui::button_enabled(ui, !busy, icon::EYE, "Preview").clicked() {
-                preview = Some(id);
-            }
-        });
-        ui.add_space(4.0);
-        if n.setting != Some(id) {
-            continue;
-        }
-        // The result of the last preview or run, right under its row.
-        if n.setting_job.is_running() {
-            ui::working(ui, "Working…");
-        } else if let Some(r) = n.setting_job.done() {
-            let level = match r.status {
-                Status::Success => Level::Good,
-                Status::Skipped => Level::Info,
-                Status::Warning => Level::Caution,
-                Status::Failed => Level::Bad,
-            };
-            ui.indent(id, |ui| {
-                ui::info_bar(ui, level, "", &r.detail);
-                for c in &r.changes {
-                    ui.label(
-                        RichText::new(format!("{}  {}: {}", icon::ARROW_RIGHT, c.target, c.what))
-                            .small()
-                            .color(pal.text2),
-                    );
-                }
-                if r.mode == Mode::Preview && r.status == Status::Success {
-                    ui.horizontal(|ui| {
-                        let risky = action.risk() == Risk::ByNameOnly;
-                        if risky {
-                            ui::checkbox(ui, &mut n.accept_reset, true);
-                            ui.label(
-                                RichText::new("I understand this cannot be undone from here")
-                                    .small()
-                                    .color(pal.text2),
-                            );
-                        }
-                        let ok = is_admin && (!risky || n.accept_reset);
-                        apply = ui::primary_enabled(ui, ok, icon::CHECK, "Apply")
-                            .on_disabled_hover_text(if is_admin {
-                                "Tick the box first."
-                            } else {
-                                "Needs administrator rights: use Restart as admin in the sidebar."
-                            })
-                            .clicked();
-                    });
-                }
-                if r.restart_required && r.mode == Mode::Apply {
-                    ui::caption(ui, "Restart the PC to finish.");
-                }
-            });
-            ui.add_space(6.0);
+    });
+    if !last.is_empty() {
+        ui::section(ui, "Last resort");
+        for action in last {
+            setting_row(n, ui, action.as_ref(), &registry, is_admin, &mut preview, &mut apply);
         }
     }
     let ctx = ActionContext::new(is_admin);
@@ -957,6 +860,101 @@ fn settings(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) 
         n.diagnosis = Job::Idle;
         n.dns = Job::Idle;
     }
+}
+
+/// One DNS choice or the reset: its row, and what its preview or run said
+/// in the row's details.
+fn setting_row(
+    n: &mut Network,
+    ui: &mut Ui,
+    action: &dyn Action,
+    registry: &[Box<dyn Action>],
+    is_admin: bool,
+    preview: &mut Option<&'static str>,
+    apply: &mut bool,
+) {
+    const CLOUDFLARE: [(&str, &str); 3] = [
+        ("dns-cloudflare", "None"),
+        ("dns-cloudflare-malware", "Block malware"),
+        ("dns-cloudflare-family", "Block malware and adult content"),
+    ];
+    let id = action.id();
+    // Cloudflare's filtered variants share its row, picked from a list.
+    if CLOUDFLARE[1..].iter().any(|c| c.0 == id) {
+        return;
+    }
+    let (id, action) = if id == CLOUDFLARE[0].0 {
+        let chosen = CLOUDFLARE[n.cloudflare_filter.min(2)].0;
+        (chosen, registry.iter().find(|a| a.id() == chosen).map_or(action, |a| a.as_ref()))
+    } else {
+        (id, action)
+    };
+    let (glyph, tint) = match id {
+        "network-reset" => (icon::ARROW_COUNTER_CLOCKWISE, p().caution),
+        "dns-restore" => (icon::CLOCK_COUNTER_CLOCKWISE, p().text),
+        "dns-automatic" => (icon::WIFI_HIGH, p().text),
+        _ => (icon::GLOBE, p().text),
+    };
+    let title = if id.starts_with(CLOUDFLARE[0].0) {
+        "Use Cloudflare DNS"
+    } else {
+        action.title()
+    };
+    ui::settings_row_tinted(ui, glyph, tint, title, action.description(), |ui| {
+        if id.starts_with(CLOUDFLARE[0].0) {
+            ui.label(RichText::new("1.1.1.1 for Families").small().color(p().text2));
+            let before = n.cloudflare_filter;
+            egui::ComboBox::from_id_salt("cloudflare-filter")
+                .icon(ui::combo_caret)
+                .selected_text(CLOUDFLARE[n.cloudflare_filter.min(2)].1)
+                .width(230.0)
+                .show_ui(ui, |ui| {
+                    for (i, (_, label)) in CLOUDFLARE.iter().enumerate() {
+                        ui.selectable_value(&mut n.cloudflare_filter, i, *label);
+                    }
+                })
+                .response
+                .on_hover_text("1.1.1.1 for Families");
+            if n.cloudflare_filter != before && n.setting.is_some_and(|s| s.starts_with(CLOUDFLARE[0].0)) {
+                // A preview of the old choice no longer applies.
+                n.setting = None;
+            }
+        }
+        if !is_admin {
+            ui::admin_badge(ui);
+        }
+        // Seeing what it would do needs no rights; Apply, under it, does.
+        let busy = n.setting_job.is_running();
+        if ui::button_enabled(ui, !busy, icon::EYE, "Preview").clicked() {
+            *preview = Some(id);
+        }
+    });
+    if n.setting == Some(id) {
+        // The result of the last preview or run, inside its row.
+        if n.setting_job.is_running() {
+            ui::row_details(ui, |ui| ui::working(ui, "Working…"));
+        } else if let Some(r) = n.setting_job.done() {
+            let risky = action.risk() == Risk::ByNameOnly;
+            let blocked = if !is_admin {
+                Some(ui::NEEDS_ADMIN)
+            } else if risky && !n.accept_reset {
+                Some("Tick the box first.")
+            } else {
+                None
+            };
+            let accept = &mut n.accept_reset;
+            match widgets::change_details(ui, 54, r, blocked, |ui| {
+                if risky {
+                    ui::check_label(ui, accept, "I understand this cannot be undone from here");
+                }
+            }) {
+                Answer::Apply => *apply = true,
+                Answer::Cancel => n.setting = None,
+                Answer::None => {}
+            }
+        }
+    }
+    ui.add_space(4.0);
 }
 
 fn tools(n: &mut Network, ui: &mut Ui) {

@@ -96,7 +96,12 @@ pub fn rows(d: &mut Drives, ui: &mut Ui, report: &HealthReport, history: &[Sampl
             let row = ui::settings_row(ui, icon::HARD_DRIVE, &title(disk), &describe(disk, history), |ui| {
                 let level = widgets::pressure_level(disk.pressure);
                 let used = if disk.size > 0 { disk.used as f32 / disk.size as f32 } else { 0.0 };
-                ui::meter(ui, used, 180.0, widgets::pressure_color(disk.pressure));
+                ui::meter(
+                    ui,
+                    used,
+                    180.0,
+                    widgets::drive_color(&disk.drive, disk.pressure, &report.disk_space),
+                );
                 ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, disk.pressure.label(), level.color()));
                 ui.label(RichText::new(if open { icon::CARET_UP } else { icon::CARET_DOWN }).color(p().text2));
             });
@@ -147,7 +152,9 @@ fn expanded(d: &mut Drives, ui: &mut Ui, disk: &DiskSpace, disks: &[DiskHealth],
     };
     let health = health_of(&details, disks);
     ui::row_details(ui, |ui| {
-        ui.columns(2, |cols| {
+        // Side by side when there is room, else one list under the other.
+        let n = if ui.available_width() >= 640.0 { 2 } else { 1 };
+        ui.columns(n, |cols| {
             let media = match (details.media(), details.bus.as_deref()) {
                 (Media::Unknown, Some(bus)) => format!("{bus} drive"),
                 (m, Some(bus)) => format!("{} on {bus}", m.label()),
@@ -220,14 +227,14 @@ fn expanded(d: &mut Drives, ui: &mut Ui, disk: &DiskSpace, disks: &[DiskHealth],
                     Some(o) => format!(
                         "{} ({})",
                         o.time
-                            .map(|t| t.format("%-d %B %Y").to_string())
+                            .map(|t| pctools_core::format::date(&t))
                             .unwrap_or_else(|| "at some point".into()),
                         o.what
                     ),
                     None => "Not in the event log".into(),
                 },
             ));
-            ui::facts(&mut cols[1], &format!("{}-volume", disk.drive), &right);
+            ui::facts(&mut cols[n - 1], &format!("{}-volume", disk.drive), &right);
         });
 
         ui.add_space(10.0);
@@ -278,7 +285,16 @@ fn optimise(d: &mut Drives, ui: &mut Ui, details: &VolumeDetails, is_admin: bool
     }
     let allowed = details.can_optimise();
     let ok = allowed.is_ok() && is_admin && crate::work::free(ui.ctx());
-    if ui::primary_enabled(ui, ok, icon::LIGHTNING, label).clicked() {
+    let clicked = ui
+        .horizontal(|ui| {
+            let r = ui::primary_enabled(ui, ok, icon::LIGHTNING, label);
+            if allowed.is_ok() && !is_admin {
+                ui::admin_badge(ui);
+            }
+            r.clicked()
+        })
+        .inner;
+    if clicked {
         let details = details.clone();
         let logger = Arc::clone(logger);
         let steps = Arc::new(Steps::new());
@@ -303,7 +319,7 @@ fn optimise(d: &mut Drives, ui: &mut Ui, details: &VolumeDetails, is_admin: bool
     }
     match allowed {
         Err(why) => ui::caption(ui, why),
-        Ok(()) if !is_admin => ui::caption(ui, "Needs administrator rights: use Restart as admin in the sidebar."),
+        Ok(()) if !is_admin => {}
         Ok(()) => {
             crate::work::note(ui);
             ui::caption(ui, "Windows also does this by itself once a week, when the PC is idle.");

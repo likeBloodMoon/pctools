@@ -310,23 +310,8 @@ impl PcToolsApp {
     }
 
     /// Opens the page a guided step or a detail view points at.
-    fn follow(&mut self, go: pctools_core::guide::Go) {
-        use pctools_core::guide::Go;
-        match go {
-            Go::Health => self.page = Page::Health,
-            Go::Storage => self.page = Page::Storage,
-            Go::Maintenance => self.page = Page::Maintenance,
-            Go::Repair => self.page = Page::Repair,
-            Go::Software => {
-                self.software.show_updates();
-                self.page = Page::Software;
-            }
-            Go::StartupApps => {
-                self.tweaks.show_startup();
-                self.page = Page::Tweaks;
-            }
-            Go::Crashes | Go::Boot | Go::Sleep => self.page = Page::Diagnose,
-        }
+    fn follow(&mut self, ctx: &egui::Context, go: pctools_core::guide::Go) {
+        self.open_target(ctx, crate::search::Target::from(go));
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
@@ -703,6 +688,27 @@ impl PcToolsApp {
                     crate::motion::new_page_visit(ui.ctx());
                 }
                 let enter = crate::motion::intro(ui.ctx(), egui::Id::unique("page-enter"), crate::motion::NORMAL);
+                // A page's main action stays in sight under a long list.
+                if matches!(self.page, Page::Maintenance) || (self.page == Page::Software && self.software.has_footer()) {
+                    egui::Panel::bottom("page-foot")
+                        .show_separator_line(false)
+                        .frame(egui::Frame::new().fill(pal.base).inner_margin(egui::Margin::symmetric(0, 10)))
+                        .show(ui, |ui| {
+                            let (left, width) = content_column(ui.available_width());
+                            ui.horizontal(|ui| {
+                                ui.add_space(left);
+                                ui.vertical(|ui| {
+                                    ui.set_width(width);
+                                    let logger = Arc::clone(&self.logger);
+                                    if self.page == Page::Maintenance {
+                                        crate::maintenance::footer(&mut self.maintenance, ui, self.is_admin, &logger);
+                                    } else {
+                                        crate::software::footer(&mut self.software, ui, self.is_admin);
+                                    }
+                                });
+                            });
+                        });
+                }
                 egui::ScrollArea::vertical()
                     .id_salt(self.page.title())
                     .auto_shrink([false, false])
@@ -724,12 +730,14 @@ impl PcToolsApp {
                                     Page::Diagnose => {
                                         let health = self.health.done();
                                         if let Some(go) = crate::diagnose::page(&mut self.diagnose, ui, self.is_admin, health) {
-                                            self.follow(go);
+                                            self.follow(ui.ctx(), go);
                                         }
                                     }
                                     Page::History => {
                                         let logger = Arc::clone(&self.logger);
-                                        crate::history::page(&mut self.history, ui, self.is_admin, &logger);
+                                        if let Some(target) = crate::history::page(&mut self.history, ui, self.is_admin, &logger) {
+                                            self.open_target(ui.ctx(), target);
+                                        }
                                     }
                                     Page::Log => pages::log(self, ui),
                                     Page::Maintenance => {
@@ -755,7 +763,7 @@ impl PcToolsApp {
                                         let logger = Arc::clone(&self.logger);
                                         crate::software::page(&mut self.software, ui, self.is_admin, &logger);
                                         if let Some(go) = self.software.take_go() {
-                                            self.follow(go);
+                                            self.follow(ui.ctx(), go);
                                         }
                                     }
                                 }
@@ -765,51 +773,98 @@ impl PcToolsApp {
                         ui::reveal_focus(ui);
                     });
             });
-        ui::help_window(ui.ctx());
+        if let Some(target) = ui::help_window(ui.ctx()) {
+            self.open_target(ui.ctx(), target);
+        }
         if let Some(target) = self.search.show(ui.ctx()) {
             self.open_target(ui.ctx(), target);
         }
     }
 
-    /// Goes where a Ctrl+K entry leads.
-    fn open_target(&mut self, ctx: &egui::Context, target: crate::search::Target) {
+    /// Goes where a Ctrl+K entry or a link leads.
+    pub(crate) fn open_target(&mut self, ctx: &egui::Context, target: crate::search::Target) {
+        use crate::diagnose::Tab as Diagnose;
+        use crate::history::Tab as History;
         use crate::search::Target;
-        match target {
-            Target::Page(p) => self.page = p,
+        self.page = match target {
+            Target::Page(p) => p,
             Target::StartupApps => {
                 self.tweaks.show_startup();
-                self.page = Page::Tweaks;
+                Page::Tweaks
             }
             Target::Services => {
                 self.tweaks.show_services();
-                self.page = Page::Tweaks;
+                Page::Tweaks
             }
             Target::Tweak(id) => {
                 self.tweaks.show_tweak(id);
-                self.page = Page::Tweaks;
+                Page::Tweaks
             }
             Target::WindowsUpdate => {
                 self.software.show_updates();
-                self.page = Page::Software;
+                Page::Software
             }
             Target::AppUpdates => {
                 self.software.show_app_updates();
-                self.page = Page::Software;
+                Page::Software
             }
             Target::BuiltinApps => {
                 self.software.show_builtin();
-                self.page = Page::Software;
+                Page::Software
             }
-            Target::Latency => {
-                self.diagnose.show_latency();
-                self.page = Page::Diagnose;
+            Target::Drivers => {
+                self.software.show_drivers();
+                Page::Software
+            }
+            Target::Crashes | Target::Boot | Target::Sleep | Target::Latency | Target::Autostart => {
+                self.diagnose.show_tab(match target {
+                    Target::Crashes => Diagnose::Crashes,
+                    Target::Boot => Diagnose::Boot,
+                    Target::Sleep => Diagnose::Sleep,
+                    Target::Latency => Diagnose::Latency,
+                    _ => Diagnose::Autostart,
+                });
+                Page::Diagnose
+            }
+            Target::Changes | Target::Receipts | Target::PcChanges => {
+                self.history.show_tab(match target {
+                    Target::Changes => History::Ours,
+                    Target::Receipts => History::Receipts,
+                    _ => History::Pc,
+                });
+                Page::History
+            }
+            Target::Scan(drive) => {
+                // Only before a scan: a result on screen stays as it is.
+                if let Some(d) = drive
+                    && matches!(self.scan.job, Job::Idle)
+                {
+                    self.scan.path = format!("{d}:\\");
+                }
+                ui::reveal(ctx, "storage/scan");
+                Page::Storage
             }
             Target::Duplicates => {
-                self.duplicates.reveal = Some(std::time::Instant::now());
-                self.page = Page::Storage;
+                ui::reveal(ctx, "storage/duplicates");
+                Page::Storage
             }
-            Target::Help(topic) => ui::open_help(ctx, topic),
-        }
+            Target::DnsSettings => {
+                ui::reveal(ctx, "network/dns-settings");
+                Page::Network
+            }
+            Target::DnsCache => {
+                ui::reveal(ctx, "dns-cache");
+                Page::Maintenance
+            }
+            Target::HealthRow(topic) => {
+                ui::reveal(ctx, topic);
+                Page::Health
+            }
+            Target::Help(topic) => {
+                ui::open_help(ctx, topic);
+                self.page
+            }
+        };
     }
 }
 

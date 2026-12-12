@@ -106,7 +106,7 @@ pub fn signed(bytes: i64) -> String {
 impl Growth {
     /// "+6.0 GB since the scan on 3 December at 14:02."
     pub fn headline(&self) -> String {
-        let when = self.since.format("%-d %B at %H:%M");
+        let when = crate::format::date_time(&self.since);
         if self.total_change.unsigned_abs() < NOTICEABLE {
             format!("About the same as at the scan on {when}.")
         } else {

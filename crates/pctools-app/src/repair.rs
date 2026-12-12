@@ -190,7 +190,7 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
                     None => ui::working(ui, "Reading restore points…"),
                     Some(Ok(points)) => match points.last() {
                         Some(last) => {
-                            let when = last.created.map(|t| t.format("%-d %b %Y, %H:%M").to_string()).unwrap_or_default();
+                            let when = last.created.map(|t| pctools_core::format::date_time(&t)).unwrap_or_default();
                             ui.label(
                                 RichText::new(format!("Latest: {}", last.description))
                                     .font(crate::theme::semibold(14.0))
@@ -315,10 +315,15 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
             "Repairs the Windows image with DISM, then system files with SFC, then checks the drive. 20 to 45 minutes; you can keep working.",
         );
         ui.add_space(8.0);
-        if ui::primary_enabled(ui, is_admin, icon::WRENCH, "Check and repair").clicked() {
-            let ids = runner::profile("Repair").map(|p| p.actions.to_vec()).unwrap_or_default();
-            r.propose(ids);
-        }
+        ui.horizontal(|ui| {
+            if ui::primary_enabled(ui, is_admin, icon::WRENCH, "Check and repair").clicked() {
+                let ids = runner::profile("Repair").map(|p| p.actions.to_vec()).unwrap_or_default();
+                r.propose(ids);
+            }
+            if !is_admin {
+                ui::admin_badge(ui);
+            }
+        });
     });
     ui.add_space(16.0);
 
@@ -329,7 +334,10 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
         for a in registry.iter().filter(|a| a.id() != "restore-point" && is_check(a.id()) == checks) {
             ui.push_id(a.id(), |ui| {
                 ui::settings_row(ui, action_icon(a.id()), a.title(), a.description(), |ui| {
-                    let label = if checks { "Run" } else { "Review" };
+                    let label = if checks { "Run" } else { "Preview" };
+                    if !is_admin {
+                        ui::admin_badge(ui);
+                    }
                     if ui::button_enabled(ui, is_admin && crate::work::free(ui.ctx()) && r.plan.is_none(), "", label).clicked() {
                         if checks {
                             r.start(vec![a.id()], is_admin, logger, ui.ctx());

@@ -118,7 +118,7 @@ impl Support {
 
     /// One sentence for the Health page.
     pub fn sentence(&self) -> String {
-        let fmt = |d: &NaiveDate| d.format("%-d %B %Y").to_string();
+        let fmt = |d: &NaiveDate| crate::format::date(d);
         match &self.verdict {
             Verdict::Supported { until: Some(d) } => format!("Gets security updates until {}.", fmt(d)),
             Verdict::Supported { until: None } => "Gets security updates; Microsoft hasn't published the end date yet.".into(),
@@ -216,7 +216,7 @@ mod tests {
             }
         );
         let s = Support::new(v("Windows 11", "25H2", "Core", 26200), today());
-        assert_eq!(s.sentence(), "Gets security updates until 12 October 2027.");
+        assert_eq!(s.sentence(), "Gets security updates until 12 Oct 2027.");
         let s = Support::new(v("Windows 11", "26H2", "Education", 26300), today());
         assert_eq!(s.verdict, Verdict::Supported { until: None });
         assert_eq!(
@@ -241,7 +241,7 @@ mod tests {
         w.last_win10_update = Local.with_ymd_and_hms(2026, 11, 12, 3, 0, 0).single();
         let s = Support::new(w.clone(), today());
         assert!(matches!(s.verdict, Verdict::Esu { .. }), "{:?}", s.verdict);
-        assert!(s.sentence().contains("12 October 2027"));
+        assert!(s.sentence().contains("12 Oct 2027"));
         // An old update is no evidence of ESU.
         w.last_win10_update = Local.with_ymd_and_hms(2026, 6, 1, 3, 0, 0).single();
         assert!(matches!(Support::new(w, today()).verdict, Verdict::Ended { .. }));

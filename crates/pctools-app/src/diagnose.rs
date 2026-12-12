@@ -16,7 +16,7 @@ use crate::theme::{self, p};
 use crate::ui::{self, Level};
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-enum Tab {
+pub enum Tab {
     #[default]
     Start,
     Crashes,
@@ -43,25 +43,19 @@ impl DiagnosePage {
         self.reading() || self.latency.busy()
     }
 
-    /// Reading what Windows recorded, which "Read again" repeats.
+    /// Reading what Windows recorded, which "Check again" repeats.
     fn reading(&self) -> bool {
         self.crashes.is_running() || self.boot.is_running() || self.sleep.is_running() || self.update_failures.is_running()
     }
 
-    /// Opens the stutter check, for Ctrl+K.
-    pub fn show_latency(&mut self) {
-        self.tab = Tab::Latency;
+    /// Opens a tab, for Ctrl+K and links from other pages.
+    pub fn show_tab(&mut self, tab: Tab) {
+        self.tab = tab;
     }
 }
 
 /// Draws the page; returns where a guided step asked to go.
 impl DiagnosePage {
-    /// For pictures of the audit.
-    #[cfg(test)]
-    pub fn show_autostart(&mut self) {
-        self.tab = Tab::Autostart;
-    }
-
     /// For pictures of the stutter and crackle check in each state.
     #[cfg(test)]
     pub fn show_latency_shot(&mut self, shot: crate::latency_view::Shot) {
@@ -138,6 +132,31 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
         );
         ui.add_space(12.0);
     }
+    // Where the tab's facts come from, and reading them again.
+    let source = match d.tab {
+        Tab::Crashes => Some("From Windows' event logs and crash dumps."),
+        Tab::Boot => Some("From Windows' own measurements of each start."),
+        Tab::Sleep => Some("From Windows' battery report and wake history."),
+        _ => None,
+    };
+    if let Some(source) = source {
+        let reading = d.reading();
+        let mut again = false;
+        ui.horizontal(|ui| {
+            ui::beside_controls(
+                ui,
+                |ui| ui::secondary(ui, source),
+                |ui| again = ui::button_enabled(ui, !reading, icon::ARROWS_CLOCKWISE, "Check again").clicked(),
+            );
+        });
+        ui.add_space(8.0);
+        if again {
+            d.crashes = Job::Idle;
+            d.boot = Job::Idle;
+            d.sleep = Job::Idle;
+            d.update_failures = Job::Idle;
+        }
+    }
     let mut go = None;
     match d.tab {
         Tab::Start => go = start_tab(d, ui, health),
@@ -146,10 +165,14 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
             None => ui::loading_card(ui, "Reading the event logs and crash dumps…"),
         },
         Tab::Boot => match d.boot.done() {
-            Some(r) => boot_tab(ui, r),
+            Some(r) => go = boot_tab(ui, r),
             None => ui::loading_card(ui, "Reading Windows' boot measurements…"),
         },
-        Tab::Autostart => crate::autostart_view::view(&mut d.autostart, ui, is_admin),
+        Tab::Autostart => {
+            if crate::autostart_view::view(&mut d.autostart, ui, is_admin) {
+                go = Some(Go::StartupApps);
+            }
+        }
         Tab::Latency => crate::latency_view::view(&mut d.latency, ui, is_admin),
         Tab::Sleep => match d.sleep.done() {
             Some(r) => crate::sleeptab::tab(ui, r),
@@ -157,15 +180,6 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
         },
     }
     ui.add_space(12.0);
-    // The audit and the measurement have buttons of their own.
-    if !matches!(d.tab, Tab::Autostart | Tab::Latency)
-        && ui::button_enabled(ui, !d.reading(), icon::ARROWS_CLOCKWISE, "Read again").clicked()
-    {
-        d.crashes = Job::Idle;
-        d.boot = Job::Idle;
-        d.sleep = Job::Idle;
-        d.update_failures = Job::Idle;
-    }
     // Steps that point at another tab of this page are handled here.
     match go {
         Some(Go::Crashes) => {
@@ -384,7 +398,7 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
         ui::section(ui, "Timeline");
         let mut day = String::new();
         for c in system.iter().take(40) {
-            let this = c.time.map(|t| t.format("%A, %-d %B").to_string()).unwrap_or_default();
+            let this = c.time.map(|t| pctools_core::format::day_heading(&t)).unwrap_or_default();
             if this != day {
                 ui.add_space(4.0);
                 ui.label(RichText::new(&this).small().color(pal.text3));
@@ -438,7 +452,9 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
     }
 }
 
-fn boot_tab(ui: &mut Ui, r: &BootReport) {
+/// The Startup tab; returns where its button asked to go.
+fn boot_tab(ui: &mut Ui, r: &BootReport) -> Option<Go> {
+    let mut go = None;
     let pal = p();
     ui::hero_card(ui, pal.accent, |ui| {
         ui.horizontal(|ui| {
@@ -465,7 +481,7 @@ fn boot_tab(ui: &mut Ui, r: &BootReport) {
             let groups = boots
                 .iter()
                 .map(|b| {
-                    let when = b.time.map(|t| t.format("%-d %b, %H:%M").to_string()).unwrap_or_default();
+                    let when = b.time.map(|t| pctools_core::format::date_time(&t)).unwrap_or_default();
                     charts::BarGroup {
                         label: b.time.map(|t| t.format("%-d %b").to_string()).unwrap_or_default(),
                         segments: vec![(secs(b.main_path_ms), charts::color(0)), (secs(b.post_boot_ms), charts::color(1))],
@@ -519,10 +535,17 @@ fn boot_tab(ui: &mut Ui, r: &BootReport) {
             );
             ui::settings_row(ui, glyph, name, &sub, |_| {});
         }
-        ui::caption(ui, "Apps here can be switched off on Tweaks, under Startup apps.");
+        ui.add_space(6.0);
+        if ui::button(ui, icon::ARROW_RIGHT, "Open startup apps")
+            .on_hover_text("Switch them off on Tweaks")
+            .clicked()
+        {
+            go = Some(Go::StartupApps);
+        }
     }
     for n in &r.notes {
         ui.add_space(6.0);
         ui::caption(ui, n);
     }
+    go
 }

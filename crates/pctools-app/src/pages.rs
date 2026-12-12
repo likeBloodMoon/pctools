@@ -9,24 +9,17 @@ use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
 
 use pctools_core::format::{format_bytes, format_duration_secs};
-use pctools_core::health::HealthReport;
+use pctools_core::health::{Finding, HealthReport, Severity};
 use pctools_core::model::DiskVerdict;
 use pctools_core::usage::{ScanOptions, ScanProgress, Source, UsageEntry};
 use pctools_win::storage::scan;
 
 use crate::app::{Page, PcToolsApp};
 use crate::job::Job;
+use crate::search::Target;
 use crate::theme::{self, p};
 use crate::ui::{self, Level};
 use crate::widgets;
-
-fn yes_no(value: Option<bool>) -> String {
-    match value {
-        Some(true) => "Yes".into(),
-        Some(false) => "No".into(),
-        None => "Unknown".into(),
-    }
-}
 
 /// Shows a spinner while the health report runs, or the report.
 fn with_report(app: &mut PcToolsApp, ui: &mut Ui, show: impl FnOnce(&mut PcToolsApp, &mut Ui, &HealthReport)) {
@@ -88,21 +81,46 @@ fn export_row(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport) {
     ui.add_space(8.0);
 }
 
-/// Where a finding's area is dealt with.
-fn page_for_area(area: &str) -> Page {
-    match area {
-        "Disk" => Page::Storage,
-        _ => Page::Health,
+/// Where a Dashboard finding is acted on: the scan for a full drive, the
+/// tab for updates, crashes and startup apps, and otherwise the row on
+/// Health that its help page explains.
+pub(crate) fn finding_target(f: &Finding) -> Target {
+    match f.help() {
+        // "D: is low on space…": the drive comes first.
+        "health/low-space" => Target::Scan(
+            f.message
+                .split_once(':')
+                .and_then(|(d, _)| d.chars().next().filter(|c| d.len() == 1 && c.is_ascii_alphabetic())),
+        ),
+        "health/restart-pending" => Target::WindowsUpdate,
+        "health/crashes" => Target::Crashes,
+        "health/startup" => Target::StartupApps,
+        "windows/support" if f.severity == Severity::Warning => Target::WindowsUpdate,
+        topic => Target::HealthRow(topic),
     }
 }
 
 // --------------------------------------------------------------- dashboard ---
+
+/// The reveal key of Health's security section.
+const SECURITY: &str = "health/security";
+
+/// The findings the Dashboard lists: a drive that is only getting tight is
+/// left to the Drives list right under them, which says the same.
+fn dashboard_findings(report: &HealthReport) -> Vec<&Finding> {
+    report
+        .findings
+        .iter()
+        .filter(|f| !(f.help() == "health/low-space" && f.severity == Severity::Info))
+        .collect()
+}
 
 pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
     ui::page_header(ui, "Dashboard", "How this PC is doing, and why.");
     with_report(app, ui, |app, ui, report| {
         let pal = p();
 
+        let mut go = None;
         // Hero: the score, what it means, the two things to do next.
         ui::hero_card(ui, widgets::score_color(report.score), |ui| {
             ui.horizontal(|ui| {
@@ -123,14 +141,16 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                     }
                     ui::secondary(ui, &line);
                     if report.sections_read < report.sections_total {
-                        ui.label(
-                            RichText::new(format!(
-                                "Based on {} of {} checks; the rest are listed on the Health page.",
-                                report.sections_read, report.sections_total
-                            ))
-                            .small()
-                            .color(pal.caution),
-                        );
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(format!("Based on {} of {} checks.", report.sections_read, report.sections_total))
+                                    .small()
+                                    .color(pal.caution),
+                            );
+                            if ui::link(ui, "See what couldn't be read").clicked() {
+                                go = Some(Target::HealthRow(UNREAD));
+                            }
+                        });
                     }
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
@@ -154,7 +174,6 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
             .find(|d| d.drive.eq_ignore_ascii_case(&system_drive))
             .or(report.disk_space.first());
         let crashes = report.events.as_ref().map(|e| e.crashes.len());
-        let mut go = None;
         ui.columns(4, |cols| {
             let (value, detail, level) = match drive {
                 Some(d) => (
@@ -165,7 +184,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                 None => ("–".into(), "Drives not read".into(), Level::Neutral),
             };
             if ui::stat_link(&mut cols[0], icon::HARD_DRIVES, "Storage", &value, &detail, level).clicked() {
-                go = Some(Page::Storage);
+                go = Some(Target::Page(Page::Storage));
             }
             let (value, detail, level) = match &report.security {
                 Some(s) => (
@@ -180,7 +199,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                 None => ("–".into(), "Not read".into(), Level::Neutral),
             };
             if ui::stat_link(&mut cols[1], icon::SHIELD_CHECK, "Security", &value, &detail, level).clicked() {
-                go = Some(Page::Health);
+                go = Some(Target::HealthRow(SECURITY));
             }
             let (value, detail, level): (String, String, Level) = match crashes {
                 Some(0) => ("Stable".into(), "No crashes in 7 days".into(), Level::Good),
@@ -192,7 +211,7 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
                 None => ("–".into(), "Not read".into(), Level::Neutral),
             };
             if ui::stat_link(&mut cols[2], icon::HEARTBEAT, "Stability", &value, &detail, level).clicked() {
-                go = Some(Page::Health);
+                go = Some(Target::Crashes);
             }
             let level = if report.startup_count > 15 {
                 Level::Caution
@@ -209,32 +228,29 @@ pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
             )
             .clicked()
             {
-                go = Some(Page::Health);
+                go = Some(Target::StartupApps);
             }
         });
-        if let Some(page) = go {
-            app.page = page;
-        }
 
         ui::section(ui, "What to look at");
-        if report.findings.is_empty() {
+        let findings = dashboard_findings(report);
+        if findings.is_empty() {
             ui::info_bar(ui, Level::Good, "All good", "Nothing needs attention.");
         }
-        for (i, finding) in report.findings.iter().enumerate() {
+        for (i, finding) in findings.iter().enumerate() {
             let level = widgets::severity_level(finding.severity);
-            let mut open = false;
             ui.push_id(i, |ui| {
                 ui::settings_row_tinted(ui, level.icon(), level.color(), &finding.message, &finding.next_step, |ui| {
                     ui::badge(ui, finding.area.as_str(), level.color());
                     ui::help_button(ui, finding.help());
                     if ui::button(ui, icon::ARROW_RIGHT, "Open").clicked() {
-                        open = true;
+                        go = Some(finding_target(finding));
                     }
                 });
             });
-            if open {
-                app.page = page_for_area(&finding.area);
-            }
+        }
+        if let Some(target) = go {
+            app.open_target(ui.ctx(), target);
         }
 
         ui::section(ui, "Drives");
@@ -256,7 +272,12 @@ fn drive_rows(ui: &mut Ui, report: &HealthReport, history: &[pctools_core::diskh
             ui::settings_row(ui, icon::HARD_DRIVE, &title, &desc, |ui| {
                 let level = widgets::pressure_level(disk.pressure);
                 let used = if disk.size > 0 { disk.used as f32 / disk.size as f32 } else { 0.0 };
-                ui::meter(ui, used, 180.0, widgets::pressure_color(disk.pressure));
+                ui::meter(
+                    ui,
+                    used,
+                    180.0,
+                    widgets::drive_color(&disk.drive, disk.pressure, &report.disk_space),
+                );
                 ui::fixed(ui, 96.0, egui::Align::Min, |ui| ui::badge(ui, disk.pressure.label(), level.color()));
             });
         });
@@ -264,7 +285,7 @@ fn drive_rows(ui: &mut Ui, report: &HealthReport, history: &[pctools_core::diskh
 }
 
 /// Each drive's used space as a share of its size, over the recorded days.
-fn space_over_time(ui: &mut Ui, history: &[pctools_core::diskhistory::Sample]) {
+fn space_over_time(ui: &mut Ui, history: &[pctools_core::diskhistory::Sample], drives_now: &[pctools_core::model::DiskSpace]) {
     let (Some(first), Some(last)) = (history.first(), history.last()) else {
         return;
     };
@@ -281,7 +302,10 @@ fn space_over_time(ui: &mut Ui, history: &[pctools_core::diskhistory::Sample]) {
         .enumerate()
         .map(|(i, d)| crate::charts::Series {
             name: d.as_str(),
-            color: crate::charts::color(i),
+            color: drives_now
+                .iter()
+                .find(|n| n.drive == *d)
+                .map_or(crate::charts::color(i), |n| widgets::drive_color(d, n.pressure, drives_now)),
             points: history
                 .iter()
                 .map(|s| {
@@ -331,13 +355,23 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
         ui::section(ui, "Drives");
         let logger = Arc::clone(&app.logger);
         crate::drives::rows(&mut app.drives, ui, &report, &app.disk_history, app.is_admin, &logger);
-        space_over_time(ui, &app.disk_history);
     }
+
+    ui::revealed(ui, &["storage/scan"], |ui| scan_section(app, ui));
+
+    let logger = Arc::clone(&app.logger);
+    crate::duplicates_view::section(&mut app.duplicates, ui, app.is_admin, &logger);
+
+    let drives_now = app.health.done().map(|r| r.disk_space.clone()).unwrap_or_default();
+    space_over_time(ui, &app.disk_history, &drives_now);
 
     if let Some(crate::winspace::Wish::OpenMaintenance) = crate::winspace::section(&mut app.winspace, ui, app.is_admin) {
         app.page = crate::app::Page::Maintenance;
     }
+}
 
+/// "Where did the space go?": a folder or drive scanned for what is largest.
+fn scan_section(app: &mut PcToolsApp, ui: &mut Ui) {
     ui::section(ui, "Where did the space go?");
     let running = app.scan.job.is_running();
     ui::card(ui, |ui| {
@@ -433,44 +467,40 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
         _ if running => app.scan.previous.clone(),
         _ => None,
     };
-    // Dimming applies to this scope only, not to the section below.
-    ui.scope(|ui| {
-        if let Some(usage) = usage {
-            ui.add_space(8.0);
-            // The previous result stays, dimmed, while the next scan runs.
-            if running {
-                ui.disable();
-            }
-            let mut open = breadcrumbs(ui, &usage.root, running);
-            ui.add_space(4.0);
-            ui.columns(2, |cols| {
-                let folder = usage_list(
-                    &mut cols[0],
-                    "Largest folders",
-                    icon::FOLDER,
-                    &usage.largest_folders,
-                    usage.total_bytes,
-                    true,
-                );
-                open = open.take().or(folder);
-                usage_list(
-                    &mut cols[1],
-                    "Largest files",
-                    icon::FILE,
-                    &usage.largest_files,
-                    usage.total_bytes,
-                    false,
-                );
-            });
-            if let Some(folder) = open {
-                app.scan.path = folder.display().to_string();
-                start_scan(app, ui.ctx());
-            }
+    if let Some(usage) = usage {
+        ui.add_space(8.0);
+        // The previous result stays while the next scan runs, said in
+        // words: dimmed, its text would be too faint to read.
+        if running {
+            ui::caption(ui, "The last scan's result, until this one finishes:");
         }
-    });
-
-    let logger = Arc::clone(&app.logger);
-    crate::duplicates_view::section(&mut app.duplicates, ui, app.is_admin, &logger);
+        let mut open = breadcrumbs(ui, &usage.root, running);
+        ui.add_space(4.0);
+        ui.columns(2, |cols| {
+            let folder = usage_list(
+                &mut cols[0],
+                "Largest folders",
+                icon::FOLDER,
+                &usage.largest_folders,
+                usage.total_bytes,
+                true,
+            );
+            open = open.take().or(folder);
+            usage_list(
+                &mut cols[1],
+                "Largest files",
+                icon::FILE,
+                &usage.largest_files,
+                usage.total_bytes,
+                false,
+            );
+        });
+        // Not while the next scan runs over this result.
+        if let Some(folder) = open.filter(|_| !running) {
+            app.scan.path = folder.display().to_string();
+            start_scan(app, ui.ctx());
+        }
+    }
 }
 
 /// What changed since the last scan of this folder.
@@ -621,7 +651,155 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
     ui::page_header(ui, "Health", "Read-only reports. Nothing on this page changes the machine.");
     with_report(app, ui, |app, ui, report| {
         let pal = p();
+        let mut go = None;
+        health_hero(app, ui, report, &mut go);
+        ui.add_space(12.0);
         export_row(app, ui, report);
+
+        if let Some(checks) = &report.checks {
+            crate::checks_view::section(ui, checks, app.is_admin);
+        }
+
+        if let Some(security) = &report.security {
+            ui::revealed(ui, &[SECURITY], |ui| security_rows(ui, security));
+        }
+
+        if !report.disk_health.is_empty() {
+            ui::revealed(ui, &["health/disk-concern"], |ui| {
+                ui::section(ui, "Disks");
+                for (i, disk) in report.disk_health.iter().enumerate() {
+                    let level = match disk.verdict {
+                        DiskVerdict::Healthy => Level::Good,
+                        DiskVerdict::Attention => Level::Bad,
+                        DiskVerdict::Unknown => Level::Neutral,
+                    };
+                    let kind = if disk.media_type == "Unspecified" {
+                        format!("{} drive", disk.bus_type)
+                    } else {
+                        format!("{} {}", disk.bus_type, disk.media_type)
+                    };
+                    let mut details = vec![format!("{kind} · {}", format_bytes(disk.size))];
+                    if let Some(w) = disk.wear {
+                        details.push(format!("{w}% worn"));
+                    }
+                    if let Some(t) = disk.temperature_c {
+                        details.push(format!("{t} °C"));
+                    }
+                    if let Some(h) = disk.power_on_hours {
+                        details.push(format!("{h} h powered on"));
+                    }
+                    if !disk.counters_readable {
+                        details.push(
+                            if app.is_admin {
+                                "doesn't report wear or errors"
+                            } else {
+                                "wear and errors need admin"
+                            }
+                            .into(),
+                        );
+                    }
+                    details.extend(disk.concerns.iter().cloned());
+                    if let Some(f) = pctools_core::diskhistory::wear(&app.disk_history, disk.serial_number.trim()) {
+                        details.push(pctools_core::diskhistory::describe_wear(&f));
+                    }
+                    ui.push_id(("disk", i), |ui| {
+                        ui::settings_row(ui, icon::HARD_DRIVE, &disk.friendly_name, &details.join(" · "), |ui| {
+                            // In the same column as the badges above.
+                            ui::fixed(ui, 132.0, egui::Align::Max, |ui| ui::badge(ui, &disk.health_status, level.color()));
+                            ui::icon_space(ui);
+                            ui::icon_space(ui);
+                        });
+                    });
+                }
+            });
+        }
+
+        if let Some(events) = &report.events {
+            ui::revealed(ui, &["health/disk-errors"], |ui| {
+                ui::section(ui, "Stability");
+                let level = if !events.crashes.is_empty() {
+                    Level::Bad
+                } else if events.disk_errors > 0 {
+                    Level::Caution
+                } else {
+                    Level::Good
+                };
+                ui::info_bar(ui, level, "", &events.verdict);
+                for crash in &events.crashes {
+                    let when = crash.time.map(|t| pctools_core::format::date_time(&t)).unwrap_or_default();
+                    ui::caption(ui, &format!("{when}  ·  {}  ·  {}", crash.provider, crash.message));
+                }
+                if !events.crashes.is_empty() {
+                    ui.add_space(4.0);
+                    if ui::button(ui, icon::ARROW_RIGHT, "See the crash list").clicked() {
+                        go = Some(Target::Crashes);
+                    }
+                }
+            });
+        }
+
+        ui::revealed(ui, &["sleep/battery-wear"], |ui| {
+            for (i, battery) in report.battery.iter().enumerate() {
+                if i == 0 {
+                    ui::section(ui, "Battery");
+                }
+                let level = match battery.health_percent {
+                    Some(h) if h >= 80.0 => Level::Good,
+                    Some(h) if h >= 60.0 => Level::Caution,
+                    Some(_) => Level::Bad,
+                    None => Level::Neutral,
+                };
+                ui.push_id(("bat", i), |ui| {
+                    ui::settings_row(ui, icon::BATTERY_FULL, &battery.name, &battery.verdict, |ui| {
+                        ui::fixed(ui, 132.0, egui::Align::Max, |ui| {
+                            if let Some(h) = battery.health_percent {
+                                ui::badge(ui, &format!("{h}%"), level.color());
+                            }
+                        });
+                        ui::icon_space(ui);
+                        ui::icon_space(ui);
+                    });
+                });
+            }
+        });
+
+        if !report.unavailable.iter().any(|u| u.section == "Startup") {
+            ui::section(
+                ui,
+                &format!(
+                    "Startup · {} with Windows",
+                    if report.startup_count == 1 {
+                        "1 program starts".to_string()
+                    } else {
+                        format!("{} programs start", report.startup_count)
+                    }
+                ),
+            );
+            ui::card(ui, |ui| {
+                startup_table(ui, report);
+                ui.add_space(8.0);
+                if ui::button(ui, icon::ARROW_RIGHT, "Open startup apps")
+                    .on_hover_text("Switch them on and off on Tweaks")
+                    .clicked()
+                {
+                    go = Some(Target::StartupApps);
+                }
+            });
+        }
+
+        if !report.unavailable.is_empty() {
+            ui::revealed(ui, &[UNREAD], |ui| {
+                ui::section(ui, "Could not read");
+                for u in &report.unavailable {
+                    ui::info_bar(ui, Level::Neutral, &u.section, &u.error);
+                    ui.add_space(4.0);
+                }
+                if !app.is_admin && ui::button(ui, icon::SHIELD_STAR, "Restart as admin").clicked() {
+                    app.relaunch_as_admin();
+                }
+            });
+        }
+
         if let Some(system) = &report.system {
             ui::section(ui, "This PC");
             ui::card(ui, |ui| {
@@ -671,247 +849,240 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
             });
         }
 
-        if let Some(checks) = &report.checks {
-            crate::checks_view::section(ui, checks, app.is_admin);
-        }
-
-        if let Some(security) = &report.security {
-            ui::section(ui, &format!("Security · {}", security.grade));
-            let defender = match &security.defender {
-                Some(d) => (
-                    format!(
-                        "Real-time protection {}, signatures {}",
-                        if d.real_time_protection { "on" } else { "off" },
-                        d.signature_age_days
-                            .map(|a| if a == 0 {
-                                "updated today".to_string()
-                            } else {
-                                format!("{} old", pctools_core::format::count(a as u64, "day"))
-                            })
-                            .unwrap_or_else(|| "age unknown".into())
-                    ),
-                    if d.real_time_protection { Level::Good } else { Level::Caution },
-                ),
-                None => ("Not available".into(), Level::Neutral),
-            };
-            let firewall_on = security.firewall.iter().all(|f| f.enabled);
-            let firewall = security
-                .firewall
-                .iter()
-                .map(|p| {
-                    format!(
-                        "{} {}{}",
-                        p.name,
-                        if p.enabled { "on" } else { "off" },
-                        if p.from_policy { " (policy)" } else { "" }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let bitlocker = match &security.bitlocker {
-                None => ("Unknown: needs admin, or not on this edition".to_string(), Level::Neutral),
-                Some(v) if v.is_empty() => ("No encryptable volumes".to_string(), Level::Neutral),
-                Some(v) => (
-                    v.iter()
-                        .map(|b| format!("{} {}", b.mount_point, b.protection_status))
-                        .collect::<Vec<_>>()
-                        .join(" · "),
-                    if v.iter().all(|b| b.protection_status == "On") {
-                        Level::Good
-                    } else {
-                        Level::Caution
-                    },
-                ),
-            };
-            let rows: Vec<(&str, &str, String, Level)> = vec![
-                (icon::SHIELD_CHECK, "Microsoft Defender", defender.0, defender.1),
-                (
-                    icon::SHIELD,
-                    "Antivirus registered",
-                    if security.antivirus_products.is_empty() {
-                        "None reported".into()
-                    } else {
-                        security.antivirus_products.join(", ")
-                    },
-                    if security.antivirus_products.is_empty() {
-                        Level::Caution
-                    } else {
-                        Level::Good
-                    },
-                ),
-                (
-                    icon::FIRE,
-                    "Firewall",
-                    firewall,
-                    if firewall_on { Level::Good } else { Level::Caution },
-                ),
-                (icon::LOCK, "BitLocker", bitlocker.0, bitlocker.1),
-                (
-                    icon::SHIELD_STAR,
-                    "User Account Control",
-                    yes_no(security.uac_enabled),
-                    if security.uac_enabled == Some(false) {
-                        Level::Caution
-                    } else {
-                        Level::Good
-                    },
-                ),
-                (
-                    icon::FINGERPRINT,
-                    "SmartScreen",
-                    if security.smart_screen.is_empty() {
-                        "Windows default".into()
-                    } else {
-                        security.smart_screen.clone()
-                    },
-                    if security.smart_screen.starts_with("Off") {
-                        Level::Caution
-                    } else {
-                        Level::Good
-                    },
-                ),
-                (
-                    icon::ARROWS_CLOCKWISE,
-                    "Restart pending",
-                    yes_no(Some(security.reboot_pending)),
-                    if security.reboot_pending { Level::Info } else { Level::Good },
-                ),
-            ];
-            for (i, (glyph, title, value, level)) in rows.iter().enumerate() {
-                ui.push_id(("sec", i), |ui| {
-                    ui::settings_row(ui, glyph, title, value, |ui| {
-                        ui.label(RichText::new(level.icon()).size(18.0).color(level.color()));
-                    });
-                });
-            }
-            ui.add_space(8.0);
-            ui::info_bar(
-                ui,
-                Level::Info,
-                "",
-                "PC Tools reports these and never changes them. Change them in Windows Security.",
-            );
-            ui.add_space(6.0);
-            if ui::button(ui, icon::ARROW_SQUARE_OUT, "Open Windows Security").clicked() {
-                widgets::open_settings("windowsdefender:");
-            }
-        }
-
-        if !report.disk_health.is_empty() {
-            ui::section(ui, "Disks");
-            for (i, disk) in report.disk_health.iter().enumerate() {
-                let level = match disk.verdict {
-                    DiskVerdict::Healthy => Level::Good,
-                    DiskVerdict::Attention => Level::Bad,
-                    DiskVerdict::Unknown => Level::Neutral,
-                };
-                let kind = if disk.media_type == "Unspecified" {
-                    format!("{} drive", disk.bus_type)
-                } else {
-                    format!("{} {}", disk.bus_type, disk.media_type)
-                };
-                let mut details = vec![format!("{kind} · {}", format_bytes(disk.size))];
-                if let Some(w) = disk.wear {
-                    details.push(format!("{w}% worn"));
-                }
-                if let Some(t) = disk.temperature_c {
-                    details.push(format!("{t} °C"));
-                }
-                if let Some(h) = disk.power_on_hours {
-                    details.push(format!("{h} h powered on"));
-                }
-                if !disk.counters_readable {
-                    details.push(
-                        if app.is_admin {
-                            "doesn't report wear or errors"
-                        } else {
-                            "wear and errors need admin"
-                        }
-                        .into(),
-                    );
-                }
-                details.extend(disk.concerns.iter().cloned());
-                if let Some(f) = pctools_core::diskhistory::wear(&app.disk_history, disk.serial_number.trim()) {
-                    details.push(pctools_core::diskhistory::describe_wear(&f));
-                }
-                ui.push_id(("disk", i), |ui| {
-                    ui::settings_row(ui, icon::HARD_DRIVE, &disk.friendly_name, &details.join(" · "), |ui| {
-                        ui::badge(ui, &disk.health_status, level.color());
-                    });
-                });
-            }
-        }
-
-        if let Some(events) = &report.events {
-            ui::section(ui, "Stability");
-            let level = if !events.crashes.is_empty() {
-                Level::Bad
-            } else if events.disk_errors > 0 {
-                Level::Caution
-            } else {
-                Level::Good
-            };
-            ui::info_bar(ui, level, "", &events.verdict);
-            for crash in &events.crashes {
-                let when = crash.time.map(|t| t.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
-                ui::caption(ui, &format!("{when}  ·  {}  ·  {}", crash.provider, crash.message));
-            }
-        }
-
-        for (i, battery) in report.battery.iter().enumerate() {
-            if i == 0 {
-                ui::section(ui, "Battery");
-            }
-            let level = match battery.health_percent {
-                Some(h) if h >= 80.0 => Level::Good,
-                Some(h) if h >= 60.0 => Level::Caution,
-                Some(_) => Level::Bad,
-                None => Level::Neutral,
-            };
-            ui.push_id(("bat", i), |ui| {
-                ui::settings_row(ui, icon::BATTERY_FULL, &battery.name, &battery.verdict, |ui| {
-                    if let Some(h) = battery.health_percent {
-                        ui::badge(ui, &format!("{h}%"), level.color());
-                    }
-                });
-            });
-        }
-
-        if !report.unavailable.iter().any(|u| u.section == "Startup") {
-            ui::section(
-                ui,
-                &format!(
-                    "Startup · {} with Windows",
-                    if report.startup_count == 1 {
-                        "1 program starts".to_string()
-                    } else {
-                        format!("{} programs start", report.startup_count)
-                    }
-                ),
-            );
-            ui::card(ui, |ui| {
-                startup_table(ui, report);
-                ui.add_space(6.0);
-                ui::caption(ui, "Switch these on and off on the Tweaks page, under Startup apps.");
-            });
-        }
-
-        if !report.unavailable.is_empty() {
-            ui::section(ui, "Could not read");
-            for u in &report.unavailable {
-                ui::info_bar(ui, Level::Neutral, &u.section, &u.error);
-                ui.add_space(4.0);
-            }
-            if !app.is_admin && ui::button(ui, icon::SHIELD_STAR, "Restart as admin").clicked() {
-                app.relaunch_as_admin();
-            }
-        }
-
-        ui.add_space(12.0);
-        if ui::button(ui, icon::ARROWS_CLOCKWISE, "Check again").clicked() {
-            app.refresh_health(ui.ctx());
+        if let Some(target) = go {
+            app.open_target(ui.ctx(), target);
         }
     });
+}
+
+/// Health's main card: how many things need a look and the worst of them,
+/// each with a link to its row, and Check again.
+fn health_hero(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport, go: &mut Option<Target>) {
+    let pal = p();
+    let findings = dashboard_findings(report);
+    let worst = findings.first().map(|f| widgets::severity_level(f.severity));
+    let tint = match worst {
+        Some(l) if l != Level::Info => l.color(),
+        Some(_) => pal.accent,
+        None => pal.good,
+    };
+    ui::hero_card(ui, tint, |ui| {
+        ui.horizontal(|ui| {
+            let (glyph, color) = match worst {
+                Some(l) => (l.icon(), l.color()),
+                None => (icon::CHECK_CIRCLE, pal.good),
+            };
+            ui.label(RichText::new(glyph).size(30.0).color(color));
+            ui::beside_controls(
+                ui,
+                |ui| {
+                    let title = match findings.len() {
+                        0 => "Nothing needs attention".to_string(),
+                        1 => "1 thing to look at".to_string(),
+                        n => format!("{n} things to look at"),
+                    };
+                    ui.label(RichText::new(title).font(theme::semibold(16.0)).color(pal.text));
+                    ui::caption(ui, &format!("Checked at {}", report.generated.format("%H:%M")));
+                },
+                |ui| {
+                    if ui::button(ui, icon::ARROWS_CLOCKWISE, "Check again").clicked() {
+                        app.refresh_health(ui.ctx());
+                    }
+                },
+            );
+        });
+        const SHOWN: usize = 4;
+        if !findings.is_empty() {
+            ui.add_space(10.0);
+        }
+        for (i, f) in findings.iter().take(SHOWN).enumerate() {
+            let level = widgets::severity_level(f.severity);
+            ui.push_id(("worst", i), |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(40.0);
+                    ui.label(RichText::new(level.icon()).color(level.color()));
+                    ui::beside_controls(
+                        ui,
+                        |ui| {
+                            // Level with the button's label.
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(&f.message).color(pal.text))
+                        },
+                        |ui| {
+                            let target = finding_target(f);
+                            let label = if matches!(target, Target::HealthRow(_)) { "Show" } else { "Open" };
+                            if ui::button(ui, icon::ARROW_RIGHT, label).clicked() {
+                                *go = Some(target);
+                            }
+                        },
+                    );
+                });
+            });
+        }
+        if findings.len() > SHOWN {
+            ui.horizontal(|ui| {
+                ui.add_space(40.0);
+                if ui::link(ui, &format!("{} more on the Dashboard", findings.len() - SHOWN)).clicked() {
+                    *go = Some(Target::Page(Page::Dashboard));
+                }
+            });
+        }
+    });
+}
+
+/// The reveal key of what Health could not read.
+const UNREAD: &str = "health/unavailable";
+
+/// A security row: icon, title, what it says, its badge, its help page.
+type SecurityRow<'a> = (&'a str, &'a str, String, (&'a str, Level), &'static str);
+
+/// Security as Windows reports it, one row each with a plain state.
+fn security_rows(ui: &mut Ui, security: &pctools_core::model::SecurityStatus) {
+    ui::section(ui, &format!("Security · {}", security.grade));
+    let defender = match &security.defender {
+        Some(d) => (
+            format!(
+                "Real-time protection {}, signatures {}",
+                if d.real_time_protection { "on" } else { "off" },
+                d.signature_age_days
+                    .map(|a| if a == 0 {
+                        "updated today".to_string()
+                    } else {
+                        format!("{} old", pctools_core::format::count(a as u64, "day"))
+                    })
+                    .unwrap_or_else(|| "age unknown".into())
+            ),
+            if d.real_time_protection {
+                ("On", Level::Good)
+            } else {
+                ("Off", Level::Caution)
+            },
+        ),
+        None => ("Not available".into(), ("Unknown", Level::Neutral)),
+    };
+    let firewall_on = security.firewall.iter().filter(|f| f.enabled).count();
+    let firewall = security
+        .firewall
+        .iter()
+        .map(|p| {
+            format!(
+                "{} {}{}",
+                p.name,
+                if p.enabled { "on" } else { "off" },
+                if p.from_policy { " (policy)" } else { "" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let firewall_state = match firewall_on {
+        _ if security.firewall.is_empty() => ("Unknown", Level::Neutral),
+        n if n == security.firewall.len() => ("On", Level::Good),
+        0 => ("Off", Level::Caution),
+        _ => ("Partly", Level::Caution),
+    };
+    let bitlocker = match &security.bitlocker {
+        None => (
+            "Unknown: needs admin, or not on this edition".to_string(),
+            ("Unknown", Level::Neutral),
+        ),
+        Some(v) if v.is_empty() => ("No encryptable volumes".to_string(), ("None", Level::Neutral)),
+        Some(v) => {
+            let on = v.iter().filter(|b| b.protection_status == "On").count();
+            (
+                v.iter()
+                    .map(|b| format!("{} {}", b.mount_point, b.protection_status))
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                match on {
+                    n if n == v.len() => ("On", Level::Good),
+                    0 => ("Off", Level::Caution),
+                    _ => ("Partly", Level::Caution),
+                },
+            )
+        }
+    };
+    let uac = match security.uac_enabled {
+        Some(true) => ("Asks before apps change Windows", ("On", Level::Good)),
+        Some(false) => ("Apps can change Windows without asking", ("Off", Level::Caution)),
+        None => ("Couldn't be read", ("Unknown", Level::Neutral)),
+    };
+    let smart = security.smart_screen.as_str();
+    let smart_screen = match smart {
+        s if s.starts_with("Off") => (
+            if s.contains("policy") {
+                "Off, set by policy: apps from the internet run without a check"
+            } else {
+                "Off: apps from the internet run without a check"
+            },
+            ("Off", Level::Caution),
+        ),
+        "On (policy)" => ("On, set by policy", ("On", Level::Good)),
+        "RequireAdmin" => ("Unknown apps need an administrator to run", ("On", Level::Good)),
+        "" => ("Windows' default: warns before unknown apps run", ("On", Level::Good)),
+        _ => ("Warns before unknown apps run", ("On", Level::Good)),
+    };
+    let restart = if security.reboot_pending {
+        ("Windows is waiting for a restart to finish updates", ("Restart", Level::Info))
+    } else {
+        ("No restart is waiting", ("None", Level::Good))
+    };
+    let rows: Vec<SecurityRow> = vec![
+        (
+            icon::SHIELD_CHECK,
+            "Microsoft Defender",
+            defender.0,
+            defender.1,
+            "security/antivirus",
+        ),
+        (
+            icon::SHIELD,
+            "Antivirus registered",
+            if security.antivirus_products.is_empty() {
+                "None reported".into()
+            } else {
+                security.antivirus_products.join(", ")
+            },
+            if security.antivirus_products.is_empty() {
+                ("None", Level::Caution)
+            } else {
+                ("Registered", Level::Good)
+            },
+            "security/antivirus",
+        ),
+        (icon::FIRE, "Firewall", firewall, firewall_state, "security/firewall"),
+        (icon::LOCK, "BitLocker", bitlocker.0, bitlocker.1, "security/bitlocker"),
+        (icon::SHIELD_STAR, "User Account Control", uac.0.into(), uac.1, "security/uac"),
+        (
+            icon::FINGERPRINT,
+            "SmartScreen",
+            smart_screen.0.into(),
+            smart_screen.1,
+            "security/smartscreen",
+        ),
+        (
+            icon::ARROWS_CLOCKWISE,
+            "Restart pending",
+            restart.0.into(),
+            restart.1,
+            "health/restart-pending",
+        ),
+    ];
+    for (glyph, title, value, (badge, level), topic) in &rows {
+        ui::revealed(ui, &[*topic], |ui| {
+            crate::checks_view::row(ui, glyph, title, value, badge, *level, topic);
+        });
+    }
+    ui.add_space(8.0);
+    ui::info_bar(
+        ui,
+        Level::Info,
+        "",
+        "PC Tools reports these and never changes them. Change them in Windows Security.",
+    );
+    ui.add_space(6.0);
+    if ui::button(ui, icon::ARROW_SQUARE_OUT, "Open Windows Security").clicked() {
+        widgets::open_settings("windowsdefender:");
+    }
 }
 
 fn startup_table(ui: &mut Ui, report: &HealthReport) {
@@ -993,4 +1164,106 @@ pub fn log(app: &mut PcToolsApp, ui: &mut Ui) {
             ui.add_space((lines.len() - last) as f32 * step);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::LaunchOptions;
+    use pctools_core::health::Finding;
+
+    fn finding(severity: Severity, area: &str, message: &str) -> Finding {
+        Finding {
+            severity,
+            area: area.into(),
+            message: message.into(),
+            next_step: String::new(),
+        }
+    }
+
+    /// One of each finding core writes, by area and wording (health::score
+    /// and PcChecks::findings).
+    fn every_finding() -> Vec<Finding> {
+        use Severity::*;
+        vec![
+            finding(Critical, "Disk", "C: has only 2.1 GB free (1%)."),
+            finding(Warning, "Disk", "D: is low on space: 56.8 GB free (6.1%)."),
+            finding(Info, "Disk", "E: has 90.0 GB free (14%)."),
+            finding(Critical, "Disk", "Samsung SSD: Predicted to fail"),
+            finding(Info, "Updates", pctools_core::model::RESTART_PENDING),
+            finding(Warning, "Security", "Defender real-time protection is off."),
+            finding(Warning, "Security", "Defender signatures are 9 days old."),
+            finding(Warning, "Security", "The Public firewall profile is off."),
+            finding(Warning, "Security", "C: is not encrypted with BitLocker."),
+            finding(
+                Warning,
+                "Security",
+                "User Account Control is disabled, so elevation prompts are suppressed.",
+            ),
+            finding(Warning, "Security", "SmartScreen application reputation checking is off."),
+            finding(Warning, "Security", "Microsoft Defender doesn't scan C:\\: the whole drive."),
+            finding(Warning, "Security", "Microsoft Defender skips 2 exclusions that let a lot through."),
+            finding(Critical, "Stability", "This machine has crashed 3 times in the last 7 days."),
+            finding(Warning, "Stability", "2 disk errors in the last 7 days."),
+            finding(Warning, "Battery", "Holds 55% of its design capacity."),
+            finding(Info, "Battery", "Holds 77% of its design capacity."),
+            finding(Info, "Startup", "21 programs start with Windows."),
+            finding(Critical, "Windows", "Windows 10 gets no more security updates (since 14 Oct 2025)."),
+            finding(Warning, "Windows", "Windows 11 24H2 stops getting security updates on 13 Oct 2026."),
+            finding(
+                Warning,
+                "Secure Boot",
+                "This PC still has the 2011 Secure Boot certificates, which expired in 2026.",
+            ),
+            finding(Warning, "Activation", "Windows is not activated: notification mode."),
+            finding(Warning, "Devices", "2 devices have a problem in Device Manager."),
+            finding(Critical, "Memory", "The Windows Memory Diagnostic found errors in this PC's RAM."),
+            finding(
+                Warning,
+                "Memory",
+                "Memory is nearly used up: 30.0 GB of 31.0 GB promised to programs.",
+            ),
+            finding(
+                Warning,
+                "Backup",
+                "System Restore is off, so there is nothing to go back to after a bad update or driver.",
+            ),
+            finding(Info, "Windows 11", "This PC can't take Windows 11: TPM 2.0."),
+        ]
+    }
+
+    #[test]
+    fn every_dashboard_finding_opens_a_place_that_exists() {
+        // The Health page as the demo report draws it, with the parts the
+        // demo PC has no finding for filled in.
+        let mut report = pctools_core::health::build_report(&crate::demo::DemoProbe, &pctools_core::health::ReportOptions::default());
+        if let Some(c) = report.checks.as_mut() {
+            c.win11.get_or_insert(Err("not read".into()));
+        }
+        let ctx = egui::Context::default();
+        let mut app = PcToolsApp::with_context(
+            &ctx,
+            LaunchOptions {
+                theme: crate::theme::ThemeChoice::Dark,
+                page: Page::Health,
+            },
+        );
+        app.health = Job::Done(report.clone());
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.draw(ui));
+        out.textures_delta.clear();
+        let drawn: Vec<String> = ctx.data(|d| d.get_temp(egui::Id::unique("drawn-places"))).unwrap_or_default();
+
+        for f in every_finding().iter().chain(&report.findings) {
+            match finding_target(f) {
+                Target::HealthRow(key) => assert!(drawn.iter().any(|d| d == key), "{}: no place {key} on Health", f.message),
+                Target::Scan(drive) => assert!(drive.is_some(), "{}: no drive", f.message),
+                Target::Page(_) => panic!("{}: opens only a page", f.message),
+                _ => {}
+            }
+        }
+        assert_eq!(finding_target(&every_finding()[1]), Target::Scan(Some('D')));
+        assert_eq!(finding_target(&every_finding()[4]), Target::WindowsUpdate);
+        assert_eq!(finding_target(&every_finding()[13]), Target::Crashes);
+        assert_eq!(finding_target(&every_finding()[17]), Target::StartupApps);
+    }
 }

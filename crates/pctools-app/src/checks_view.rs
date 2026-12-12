@@ -4,6 +4,7 @@
 use eframe::egui::{RichText, Ui};
 use egui_phosphor::regular as icon;
 
+use pctools_core::checks::backup::Ready;
 use pctools_core::checks::defender::{self, Exclusions};
 use pctools_core::checks::devices::{self, ProblemDevice};
 use pctools_core::checks::secureboot::State as Certs;
@@ -16,7 +17,7 @@ use crate::ui::{self, Level};
 pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
     ui::section(ui, "Windows and hardware");
 
-    match &c.support {
+    ui::revealed(ui, &["windows/support"], |ui| match &c.support {
         Ok(s) => {
             let (label, level) = match s.verdict {
                 Verdict::Supported { .. } => ("Supported", Level::Good),
@@ -27,9 +28,9 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
             row(ui, icon::WINDOWS_LOGO, &s.name(), &s.sentence(), label, level, "windows/support");
         }
         Err(e) => unreadable(ui, icon::WINDOWS_LOGO, "Windows support", e),
-    }
+    });
 
-    match &c.secure_boot {
+    ui::revealed(ui, &["windows/secure-boot"], |ui| match &c.secure_boot {
         Ok(b) => {
             let (label, level) = match b.state {
                 Certs::Updated => ("2023 certificates", Level::Good),
@@ -53,23 +54,23 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
             );
         }
         Err(e) => unreadable(ui, icon::SHIELD_CHECKERED, "Secure Boot certificates", e),
-    }
+    });
 
-    match &c.activation {
+    ui::revealed(ui, &["windows/activation"], |ui| match &c.activation {
         Ok(a) => {
             let level = if a.activated() { Level::Good } else { Level::Caution };
             let badge = if a.activated() { "Activated" } else { "Not activated" };
             row(ui, icon::KEY, a.status_label(), a.channel(), badge, level, "windows/activation");
         }
         Err(e) => unreadable(ui, icon::KEY, "Activation", e),
-    }
+    });
 
-    match &c.devices {
+    ui::revealed(ui, &["devices/problem"], |ui| match &c.devices {
         Ok(list) => device_rows(ui, list),
         Err(e) => unreadable(ui, icon::CPU, "Devices", e),
-    }
+    });
 
-    match &c.memory {
+    ui::revealed(ui, &["memory/errors", "memory/commit"], |ui| match &c.memory {
         Ok(m) => {
             let level = if m.last_test.as_ref().is_some_and(|t| t.errors) {
                 Level::Bad
@@ -91,14 +92,14 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
             row(ui, icon::MEMORY, "Memory", &m.sentence(), badge, level, topic);
         }
         Err(e) => unreadable(ui, icon::MEMORY, "Memory", e),
-    }
+    });
 
-    match &c.exclusions {
+    ui::revealed(ui, &["security/exclusions"], |ui| match &c.exclusions {
         Ok(e) => exclusion_rows(ui, e),
         Err(e) => unreadable(ui, icon::SHIELD_SLASH, "Defender exclusions", e),
-    }
+    });
 
-    match &c.win11 {
+    ui::revealed(ui, &["windows/win11"], |ui| match &c.win11 {
         Some(Ok(w)) => {
             let ready = w.blockers().is_empty();
             let (badge, level) = if ready {
@@ -110,31 +111,33 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
         }
         Some(Err(e)) => unreadable(ui, icon::WINDOWS_LOGO, "Windows 11", e),
         None => {}
-    }
+    });
 
-    ui::section(ui, "Backups");
-    match &c.backup {
-        Ok(b) => {
-            for (part, good, text) in b.lines() {
-                let glyph = match part {
-                    "System Restore" => icon::CLOCK_COUNTER_CLOCKWISE,
-                    "File History" => icon::FOLDERS,
-                    "Folder sync" => icon::CLOUD_CHECK,
-                    _ => icon::KEY,
-                };
-                let (badge, level) = if good {
-                    ("Ready", Level::Good)
-                } else {
-                    ("Missing", Level::Caution)
-                };
-                row(ui, glyph, part, &text, badge, level, "backup/readiness");
+    ui::revealed(ui, &["backup/readiness"], |ui| {
+        ui::section(ui, "Backups");
+        match &c.backup {
+            Ok(b) => {
+                for (part, ready, text) in b.lines() {
+                    let glyph = match part {
+                        "System Restore" => icon::CLOCK_COUNTER_CLOCKWISE,
+                        "File History" => icon::FOLDERS,
+                        "Folder sync" => icon::CLOUD_CHECK,
+                        _ => icon::KEY,
+                    };
+                    let (badge, level) = match ready {
+                        Ready::Yes => ("Ready", Level::Good),
+                        Ready::Partly => ("Partly", Level::Caution),
+                        Ready::No => ("Missing", Level::Caution),
+                    };
+                    row(ui, glyph, part, &text, badge, level, "backup/readiness");
+                }
             }
+            Err(e) => unreadable(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Backups", e),
         }
-        Err(e) => unreadable(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Backups", e),
-    }
+    });
 }
 
-fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str, level: Level, topic: &'static str) {
+pub(crate) fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str, level: Level, topic: &'static str) {
     ui.push_id((title, text), |ui| {
         ui::settings_row_tinted(ui, glyph, level.color(), title, text, |ui| {
             ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, badge, level.color()));

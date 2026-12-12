@@ -41,7 +41,7 @@ struct Batch {
     /// The run's steps, for the detail view.
     steps: Arc<Steps>,
     cancel: Arc<AtomicBool>,
-    /// Bring the plan into view once, since Review sits under the list.
+    /// Bring the plan into view once: Preview is in the bar under the page.
     scroll: bool,
 }
 
@@ -77,7 +77,6 @@ impl SoftwarePage {
         self.tab = Tab::Apps;
     }
 
-    #[cfg(test)]
     pub fn show_drivers(&mut self) {
         self.tab = Tab::Drivers;
     }
@@ -255,6 +254,83 @@ pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
     }
 }
 
+impl SoftwarePage {
+    /// Whether the tab has a list to pick from, and so a bar under it.
+    pub fn has_footer(&self) -> bool {
+        match self.tab {
+            Tab::Windows => matches!(self.status.done(), Some(Ok(st)) if !st.pending.is_empty()),
+            Tab::Apps => matches!(self.upgrades.done(), Some(Ok(l)) if !l.is_empty()),
+            Tab::Builtin => matches!(self.apps.done(), Some(Ok(l)) if !l.is_empty()),
+            Tab::Drivers => false,
+        }
+    }
+}
+
+/// The bar pinned under the page while a tab lists things to pick: how
+/// many are picked, and Preview.
+pub fn footer(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool) {
+    let is_admin = is_admin || demo::enabled();
+    ui::card(ui, |ui| match s.tab {
+        Tab::Windows => {
+            let Some(Ok(status)) = s.status.done() else { return };
+            let busy = s.status.is_running() || s.windows.busy();
+            let chosen: Vec<_> = status.pending.iter().filter(|u| s.pick_updates.contains(&u.id)).cloned().collect();
+            ui.horizontal(|ui| {
+                if ui::primary_enabled(ui, !chosen.is_empty() && !busy, icon::MAGNIFYING_GLASS, "Preview install").clicked() {
+                    s.windows.propose(vec![pctools_win::updates::install(
+                        &chosen,
+                        Mode::Preview,
+                        is_admin,
+                        &Steps::new(),
+                        &|| false,
+                    )]);
+                }
+                ui::caption(ui, &format!("{} selected", s.pick_updates.len()));
+            });
+        }
+        Tab::Apps => {
+            let Some(Ok(list)) = s.upgrades.done() else { return };
+            let busy = s.upgrades.is_running() || s.winget.busy();
+            ui.horizontal(|ui| {
+                let ok = !s.pick_upgrades.is_empty() && !busy;
+                if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Preview updates").clicked() {
+                    let chosen: Vec<_> = list.iter().filter(|a| s.pick_upgrades.contains(&a.id)).collect();
+                    s.winget.propose(
+                        chosen
+                            .iter()
+                            .map(|a| pctools_win::winget::upgrade(a, Mode::Preview, &|| false))
+                            .collect(),
+                    );
+                }
+                if ui::button_enabled(ui, !busy, "", "Select all").clicked() {
+                    s.pick_upgrades = list.iter().filter(|a| a.id_complete()).map(|a| a.id.clone()).collect();
+                    s.winget.plan = None;
+                }
+                ui::caption(ui, &format!("{} selected", s.pick_upgrades.len()));
+            });
+        }
+        Tab::Builtin => {
+            let Some(Ok(installed)) = s.apps.done() else { return };
+            let busy = s.apps.is_running() || s.builtin.busy();
+            ui.horizontal(|ui| {
+                let ok = !s.pick_apps.is_empty() && !busy;
+                if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Preview removal").clicked() {
+                    let mut scratch = RemovedApps::default();
+                    s.builtin.propose(
+                        installed
+                            .iter()
+                            .filter(|a| s.pick_apps.contains(a.id))
+                            .map(|a| pctools_win::apps::remove(a, Mode::Preview, &mut scratch))
+                            .collect(),
+                    );
+                }
+                ui::caption(ui, &format!("{} selected", s.pick_apps.len()));
+            });
+        }
+        Tab::Drivers => {}
+    });
+}
+
 fn level(status: Status) -> Level {
     match status {
         Status::Success => Level::Good,
@@ -320,10 +396,10 @@ fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) ->
             ui.horizontal(|ui| {
                 start = ui::primary_enabled(ui, can_start && crate::work::free(ui.ctx()), icon::PLAY, start_label).clicked();
                 cancel = ui::button(ui, icon::X, "Cancel").clicked();
+                if !can_start {
+                    ui::admin_badge(ui);
+                }
             });
-            if !can_start {
-                ui::caption(ui, "Needs administrator rights: use Restart as admin in the sidebar.");
-            }
             crate::work::note(ui);
         });
         if cancel {
@@ -419,7 +495,7 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
             ui.vertical(|ui| {
                 ui.label(RichText::new(status.summary()).font(theme::semibold(16.0)).color(pal.text));
                 if let Some(t) = status.last_installed {
-                    ui::caption(ui, &format!("Last update installed {}", t.format("%-d %B %Y")));
+                    ui::caption(ui, &format!("Last update installed {}", pctools_core::format::date(&t)));
                 }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -491,6 +567,8 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
                         }
                     });
                     if ui::checkbox(ui, &mut on, !busy).changed() {
+                        // The bar pinned under the page, drawn first, shows the count.
+                        ui.ctx().request_repaint();
                         if on {
                             s.pick_updates.insert(u.id.clone());
                         } else {
@@ -513,23 +591,6 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
             });
         }
         ui.add_space(8.0);
-    }
-    ui.horizontal(|ui| {
-        let chosen: Vec<_> = status.pending.iter().filter(|u| s.pick_updates.contains(&u.id)).cloned().collect();
-        if ui::primary_enabled(ui, !chosen.is_empty() && !busy, icon::MAGNIFYING_GLASS, "Review install").clicked() {
-            s.windows.propose(vec![pctools_win::updates::install(
-                &chosen,
-                Mode::Preview,
-                is_admin,
-                &Steps::new(),
-                &|| false,
-            )]);
-        }
-        ui::caption(ui, &format!("{} selected", s.pick_updates.len()));
-    });
-    if !is_admin {
-        ui.add_space(6.0);
-        ui::caption(ui, "Installing needs administrator rights: use Restart as admin in the sidebar.");
     }
 }
 
@@ -575,7 +636,7 @@ fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus, go: &mut Op
 
         let mut tiles = Vec::new();
         if let Some(d) = u.released {
-            tiles.push((icon::CALENDAR_BLANK, "Published", d.format("%-d %b %Y").to_string()));
+            tiles.push((icon::CALENDAR_BLANK, "Published", pctools_core::format::date(&d)));
         }
         let kind = if u.driver {
             "Driver".to_string()
@@ -647,7 +708,7 @@ fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus, go: &mut Op
                 } else {
                     pal.text3
                 },
-                when: e.date.map(|d| d.format("%-d %b %Y, %H:%M").to_string()).unwrap_or_default(),
+                when: e.date.map(|d| pctools_core::format::date_time(&d)).unwrap_or_default(),
                 title: e.outcome(),
                 detail: match (e.code(), e.error()) {
                     (Some(code), _) if Some(e.hresult) == explained => format!("By {} · {code}", e.by_label()),
@@ -755,6 +816,8 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                 |ui| {
                     if a.id_complete() {
                         if ui::checkbox(ui, &mut on, !busy).changed() {
+                            // The bar pinned under the page, drawn first, shows the count.
+                            ui.ctx().request_repaint();
                             if on {
                                 s.pick_upgrades.insert(a.id.clone());
                             } else {
@@ -793,26 +856,6 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                 job.poll();
                 app_details(ui, a, job.done());
             }
-        });
-    }
-    if !list.is_empty() {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui::button_enabled(ui, !busy, "", "Select all").clicked() {
-                s.pick_upgrades = list.iter().filter(|a| a.id_complete()).map(|a| a.id.clone()).collect();
-                s.winget.plan = None;
-            }
-            let ok = !s.pick_upgrades.is_empty() && !busy;
-            if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Review updates").clicked() {
-                let chosen: Vec<_> = list.iter().filter(|a| s.pick_upgrades.contains(&a.id)).collect();
-                s.winget.propose(
-                    chosen
-                        .iter()
-                        .map(|a| pctools_win::winget::upgrade(a, Mode::Preview, &|| false))
-                        .collect(),
-                );
-            }
-            ui::caption(ui, &format!("{} selected", s.pick_upgrades.len()));
         });
     }
 }
@@ -855,7 +898,7 @@ fn app_details(ui: &mut Ui, a: &AppUpgrade, details: Option<&AppDetails>) {
             .iter()
             .map(|e| ui::Event {
                 color: pal.accent_text,
-                when: e.time.format("%-d %b %Y, %H:%M").to_string(),
+                when: pctools_core::format::date_time(&e.time),
                 title: &e.title,
                 detail: e.detail.clone(),
             })
@@ -944,6 +987,8 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
         ui.push_id(a.id, |ui| {
             ui::settings_row(ui, icon::APP_WINDOW, a.title, a.what, |ui| {
                 if ui::checkbox(ui, &mut on, !busy).changed() {
+                    // The bar pinned under the page, drawn first, shows the count.
+                    ui.ctx().request_repaint();
                     if on {
                         s.pick_apps.insert(a.id);
                     } else {
@@ -954,22 +999,6 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
                 // Where the caret sits on the other tabs, so the boxes line up.
                 ui::icon_space(ui);
             });
-        });
-    }
-    if !installed.is_empty() {
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            let ok = !s.pick_apps.is_empty() && !busy;
-            if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Review removal").clicked() {
-                let mut scratch = RemovedApps::default();
-                s.builtin.propose(
-                    chosen
-                        .iter()
-                        .map(|a| pctools_win::apps::remove(a, Mode::Preview, &mut scratch))
-                        .collect(),
-                );
-            }
-            ui::caption(ui, &format!("{} selected", s.pick_apps.len()));
         });
     }
 

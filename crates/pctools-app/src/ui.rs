@@ -471,6 +471,13 @@ pub fn button(ui: &mut Ui, glyph: &str, text: &str) -> Response {
     r
 }
 
+/// A quiet action in accent text, without a frame: "Clear selection".
+pub fn link(ui: &mut Ui, text: &str) -> Response {
+    let r = ui.add(egui::Button::new(RichText::new(text).color(p().accent_text)).frame(false));
+    focus_ring(ui, &r, r.rect);
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub fn button_enabled(ui: &mut Ui, enabled: bool, glyph: &str, text: &str) -> Response {
     let label = if glyph.is_empty() {
         text.to_string()
@@ -680,6 +687,60 @@ pub fn reveal_focus(ui: &Ui) {
     }
 }
 
+/// What a link asked the next page to show, and when.
+#[derive(Clone)]
+struct Reveal {
+    key: String,
+    at: f64,
+}
+
+fn reveal_slot() -> egui::Id {
+    egui::Id::unique("pctools-reveal")
+}
+
+/// Asks the page about to be shown to scroll to the place called `key` and
+/// light it up for a moment: a section, a row, a scan. See [`revealed`].
+pub fn reveal(ctx: &egui::Context, key: &str) {
+    let at = ctx.input(|i| i.time);
+    ctx.data_mut(|d| d.insert_temp(reveal_slot(), Reveal { key: key.into(), at }));
+}
+
+/// Draws `add` as the place called by any of `keys`. Just after a link
+/// asked for it, the page keeps it at the top of the view for a moment
+/// (what is above it may still be loading and growing) and an accent
+/// outline fades out around it.
+pub fn revealed<R>(ui: &mut Ui, keys: &[&str], add: impl FnOnce(&mut Ui) -> R) -> R {
+    let inner = ui.scope(add);
+    #[cfg(test)]
+    ui.ctx().data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<String>>(egui::Id::unique("drawn-places"))
+            .extend(keys.iter().map(|k| k.to_string()))
+    });
+    let asked = ui.ctx().data(|d| d.get_temp::<Reveal>(reveal_slot()));
+    let Some(asked) = asked.filter(|r| keys.contains(&r.key.as_str())) else {
+        return inner.inner;
+    };
+    let since = (ui.input(|i| i.time) - asked.at) as f32;
+    let rect = inner.response.rect;
+    if since < 1.5 {
+        let top = Rect::from_min_size(rect.min - Vec2::new(0.0, 16.0), Vec2::new(rect.width(), 1.0));
+        ui.scroll_to_rect(top, Some(Align::Min));
+    }
+    let fade = (2.5 - since).clamp(0.0, 1.0);
+    if fade > 0.0 {
+        ui.painter().rect_stroke(
+            rect.expand(3.0),
+            CornerRadius::same(ROW_RADIUS + 3),
+            Stroke::new(2.0, p().accent_text.gamma_multiply(fade)),
+            egui::StrokeKind::Outside,
+        );
+        ui.ctx().request_repaint();
+    } else {
+        ui.ctx().data_mut(|d| d.remove::<Reveal>(reveal_slot()));
+    }
+    inner.inner
+}
+
 /// A click target over a frame or row that was just drawn. Its own id was
 /// registered as not focusable, which drops keyboard focus every frame,
 /// so the target takes an id of its own.
@@ -706,7 +767,7 @@ pub fn fixed<R>(ui: &mut Ui, width: f32, align: Align, add: impl FnOnce(&mut Ui)
 }
 
 /// A small rounded label: "Needs admin", "By name only", "v0.4".
-pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
+pub fn badge(ui: &mut Ui, text: &str, color: Color32) -> Response {
     let pal = p();
     let dark = pal.dark;
     // A grey badge writes in the secondary text colour: the tertiary one
@@ -714,7 +775,7 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
     let ink = if color == pal.text3 { pal.text2 } else { color };
     let galley = ui.painter().layout_no_wrap(text.to_string(), theme::semibold(11.0), ink);
     let size = galley.size() + Vec2::new(16.0, 6.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     // A full pill, whatever the height.
     let pill = CornerRadius::same(u8::MAX);
     ui.painter().rect_filled(rect, pill, pal.tag_fill(color));
@@ -725,10 +786,31 @@ pub fn badge(ui: &mut Ui, text: &str, color: Color32) {
         egui::StrokeKind::Inside,
     );
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, ink);
+    response
+}
+
+/// Why a control is off without administrator rights.
+pub const NEEDS_ADMIN: &str = "Needs administrator rights: use Restart as admin in the sidebar.";
+
+/// The one way a row says it needs administrator rights, beside its control,
+/// which is disabled: the badge, with the reason on hover and for screen
+/// readers.
+pub fn admin_badge(ui: &mut Ui) {
+    let r = badge(ui, "Needs admin", p().caution).on_hover_text(NEEDS_ADMIN);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, NEEDS_ADMIN));
 }
 
 /// Windows 11's InfoBar: a tinted strip with an icon, a bold title and text.
 pub fn info_bar(ui: &mut Ui, level: Level, title: &str, message: &str) {
+    bar(ui, level, title, message, None);
+}
+
+/// An [`info_bar`] that ends with a ? for its help page.
+pub fn info_bar_help(ui: &mut Ui, level: Level, message: &str, topic: &'static str) {
+    bar(ui, level, "", message, Some(topic));
+}
+
+fn bar(ui: &mut Ui, level: Level, title: &str, message: &str, topic: Option<&'static str>) {
     let pal = p();
     let color = level.color();
     egui::Frame::new()
@@ -744,6 +826,9 @@ pub fn info_bar(ui: &mut Ui, level: Level, title: &str, message: &str) {
                     ui.label(RichText::new(title).font(theme::semibold(14.0)).color(pal.text));
                 }
                 ui.label(RichText::new(message).color(pal.text2));
+                if let Some(topic) = topic {
+                    help_button(ui, topic);
+                }
             });
         });
 }
@@ -1265,15 +1350,16 @@ pub fn open_help(ctx: &egui::Context, topic: &'static str) {
     ctx.data_mut(|d| d.insert_temp(help_slot(), topic));
 }
 
-/// The open help page, if any, over everything else. Call once a frame.
-pub fn help_window(ctx: &egui::Context) {
-    let Some(id) = ctx.data(|d| d.get_temp::<&'static str>(help_slot())) else {
-        return;
-    };
+/// The open help page, if any, over everything else. Call once a frame;
+/// returns where its "What to do" button asked to go.
+pub fn help_window(ctx: &egui::Context) -> Option<crate::search::Target> {
+    let id = ctx.data(|d| d.get_temp::<&'static str>(help_slot()))?;
     let Some(topic) = pctools_core::help::topic(id) else {
         ctx.data_mut(|d| d.remove::<&'static str>(help_slot()));
-        return;
+        return None;
     };
+    let go = crate::search::help_target(id);
+    let mut went = None;
     let pal = p();
     let fade = motion::intro(ctx, help_slot().with(id), motion::FAST);
     let modal = egui::Modal::new(help_slot().with("modal"))
@@ -1303,11 +1389,18 @@ pub fn help_window(ctx: &egui::Context) {
                 ui.add_space(10.0);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                primary_button(ui, icon::CHECK, "Got it").clicked()
+                let done = primary_button(ui, icon::CHECK, "Got it").clicked();
+                if let Some((target, label)) = go
+                    && button(ui, icon::ARROW_RIGHT, label).clicked()
+                {
+                    went = Some(target);
+                }
+                done
             })
             .inner
         });
-    if modal.inner || modal.should_close() {
+    if modal.inner || went.is_some() || modal.should_close() {
         ctx.data_mut(|d| d.remove::<&'static str>(help_slot()));
     }
+    went
 }

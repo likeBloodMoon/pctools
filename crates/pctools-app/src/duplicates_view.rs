@@ -36,8 +36,6 @@ pub struct DuplicatesView {
     pub(crate) open: HashSet<PathBuf>,
     /// Each group row's height when last drawn, to lay out only those in view.
     heights: Vec<f32>,
-    /// When Ctrl+K asked to scroll to the section.
-    pub(crate) reveal: Option<std::time::Instant>,
 }
 
 impl DuplicatesView {
@@ -54,7 +52,6 @@ impl DuplicatesView {
             previous: None,
             open: HashSet::new(),
             heights: Vec::new(),
-            reveal: None,
         };
         if demo::enabled() {
             // Screenshots: a finished search, with the group that has a
@@ -126,65 +123,56 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
     v.poll();
     let running = v.job.is_running();
 
-    // Sections above may still be loading and growing, so it keeps the
-    // heading at the top for a moment.
-    if let Some(since) = v.reveal {
-        if since.elapsed() < std::time::Duration::from_millis(1500) {
-            ui.scroll_to_cursor(Some(egui::Align::Min));
-            ui.ctx().request_repaint();
-        } else {
-            v.reveal = None;
-        }
-    }
-    ui::section(ui, "Identical files");
-
     let mut go = false;
-    ui::card(ui, |ui| {
-        let (path, minimum, progress) = (&mut v.path, &mut v.minimum, &v.progress);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(icon::FOLDER_OPEN).size(18.0).color(p().text2));
-            let entered = ui::beside_controls(
-                ui,
-                |ui| {
-                    let edit = ui.add_enabled(
-                        !running,
-                        egui::TextEdit::singleline(path)
-                            .desired_width(ui.available_width())
-                            .margin(egui::vec2(8.0, 6.0)),
-                    );
-                    edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, !running, "Folder to search"));
-                    edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !running
-                },
-                |ui| {
-                    ui.add_enabled_ui(!running, |ui| {
-                        ui.push_id("minimum", |ui| {
-                            ui.allocate_ui(egui::vec2(196.0, 32.0), |ui| {
-                                ui::segmented(
-                                    ui,
-                                    minimum,
-                                    &[
-                                        (1 << 20, "1 MB", "Files of 1 MB and larger"),
-                                        (10 << 20, "10 MB", "Files of 10 MB and larger"),
-                                        (100 << 20, "100 MB", "Files of 100 MB and larger"),
-                                    ],
-                                );
+    ui::revealed(ui, &["storage/duplicates"], |ui| {
+        ui::section(ui, "Identical files");
+        ui::card(ui, |ui| {
+            let (path, minimum, progress) = (&mut v.path, &mut v.minimum, &v.progress);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon::FOLDER_OPEN).size(18.0).color(p().text2));
+                let entered = ui::beside_controls(
+                    ui,
+                    |ui| {
+                        let edit = ui.add_enabled(
+                            !running,
+                            egui::TextEdit::singleline(path)
+                                .desired_width(ui.available_width())
+                                .margin(egui::vec2(8.0, 6.0)),
+                        );
+                        edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, !running, "Folder to search"));
+                        edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !running
+                    },
+                    |ui| {
+                        ui.add_enabled_ui(!running, |ui| {
+                            ui.push_id("minimum", |ui| {
+                                ui.allocate_ui(egui::vec2(196.0, 32.0), |ui| {
+                                    ui::segmented(
+                                        ui,
+                                        minimum,
+                                        &[
+                                            (1 << 20, "1 MB", "Files of 1 MB and larger"),
+                                            (10 << 20, "10 MB", "Files of 10 MB and larger"),
+                                            (100 << 20, "100 MB", "Files of 100 MB and larger"),
+                                        ],
+                                    );
+                                });
                             });
                         });
-                    });
-                    if running {
-                        if ui::button(ui, icon::STOP, "Stop").clicked() {
-                            progress.cancel.store(true, Ordering::Relaxed);
+                        if running {
+                            if ui::button(ui, icon::STOP, "Stop").clicked() {
+                                progress.cancel.store(true, Ordering::Relaxed);
+                            }
+                        } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
+                            go = true;
                         }
-                    } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
-                        go = true;
-                    }
-                    ui::help_button(ui, HELP);
-                },
-            );
-            go |= entered;
+                        ui::help_button(ui, HELP);
+                    },
+                );
+                go |= entered;
+            });
+            ui.add_space(6.0);
+            status(v, ui, is_admin);
         });
-        ui.add_space(6.0);
-        status(v, ui, is_admin);
     });
     if go {
         start(v, ui.ctx(), logger);

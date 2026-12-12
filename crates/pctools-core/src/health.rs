@@ -119,7 +119,7 @@ pub fn score(inputs: &HealthInputs) -> (u8, Vec<Finding>) {
                     Severity::Critical,
                     "Disk",
                     format!("{} has only {} free ({pct}%).", disk.drive, disk.free_display()),
-                    "Storage: find what is using the space",
+                    "Find what is using the space",
                 );
             }
             Pressure::Low => {
@@ -128,7 +128,7 @@ pub fn score(inputs: &HealthInputs) -> (u8, Vec<Finding>) {
                     Severity::Warning,
                     "Disk",
                     format!("{} is low on space: {} free ({pct}%).", disk.drive, disk.free_display()),
-                    "Storage: scan for the largest folders",
+                    "Scan for the largest folders",
                 );
             }
             Pressure::Tight => {
@@ -137,7 +137,7 @@ pub fn score(inputs: &HealthInputs) -> (u8, Vec<Finding>) {
                     Severity::Info,
                     "Disk",
                     format!("{} has {} free ({pct}%).", disk.drive, disk.free_display()),
-                    "Storage: scan for the largest folders",
+                    "Scan for the largest folders",
                 );
             }
             Pressure::Comfortable | Pressure::Unknown => {}
@@ -151,7 +151,7 @@ pub fn score(inputs: &HealthInputs) -> (u8, Vec<Finding>) {
                 Severity::Critical,
                 "Disk",
                 format!("{}: {}", disk.friendly_name, disk.concerns.join("; ")),
-                "Back up this disk now, then check it on the Health page",
+                "Back up this disk now, then look at its health",
             );
         }
     }
@@ -177,15 +177,10 @@ pub fn score(inputs: &HealthInputs) -> (u8, Vec<Finding>) {
     if let Some(events) = &inputs.events {
         if !events.crashes.is_empty() {
             score -= 20;
-            add(
-                Severity::Critical,
-                "Stability",
-                events.verdict.clone(),
-                "Health: see the crash list",
-            );
+            add(Severity::Critical, "Stability", events.verdict.clone(), "See the crash list");
         } else if events.disk_errors > 0 {
             score -= 15;
-            add(Severity::Warning, "Stability", events.verdict.clone(), "Health: check disk health");
+            add(Severity::Warning, "Stability", events.verdict.clone(), "Check the disks' health");
         }
     }
 
@@ -197,7 +192,7 @@ pub fn score(inputs: &HealthInputs) -> (u8, Vec<Finding>) {
             }
             Some(p) if p < 80.0 => {
                 score -= 3;
-                add(Severity::Info, "Battery", cell.verdict.clone(), "Health: battery");
+                add(Severity::Info, "Battery", cell.verdict.clone(), "See the battery's health");
             }
             _ => {}
         }
@@ -211,7 +206,7 @@ pub fn score(inputs: &HealthInputs) -> (u8, Vec<Finding>) {
                 Severity::Info,
                 "Startup",
                 format!("{count} programs start with Windows."),
-                "Health: startup programs",
+                "Switch off startup apps you don't need",
             );
         }
     }

@@ -446,8 +446,8 @@ mod tests {
         assert!(w.uefi.is_some());
         let b = super::backup().unwrap();
         println!("{b:#?}");
-        for (part, good, text) in b.lines() {
-            println!("{part}: {good} {text}");
+        for (part, ready, text) in b.lines() {
+            println!("{part}: {ready:?} {text}");
         }
     }
 }

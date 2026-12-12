@@ -143,7 +143,7 @@ fn names_kb(title: &str, kb: &str) -> bool {
 /// in a sentence or two; None when it has never been tried on this PC.
 pub fn history_summary(entries: &[&HistoryEntry]) -> Option<String> {
     let installs: Vec<_> = entries.iter().filter(|e| !e.uninstall).collect();
-    let day = |e: &HistoryEntry| e.date.map(|d| format!(", last on {}", d.format("%-d %B %Y"))).unwrap_or_default();
+    let day = |e: &HistoryEntry| e.date.map(|d| format!(", last on {}", crate::format::date(&d))).unwrap_or_default();
     let mut out = Vec::new();
     let ok: Vec<_> = installs.iter().filter(|e| e.succeeded()).collect();
     if let Some(last) = ok.first() {
@@ -337,10 +337,10 @@ mod tests {
         let ok = entry("x", 2, 0, 3);
         let s = history_summary(&[&failed, &older, &ok]).unwrap();
         assert!(
-            s.starts_with("An earlier version installed once on this PC, last on 3 November 2026."),
+            s.starts_with("An earlier version installed once on this PC, last on 3 Nov 2026."),
             "{s}"
         );
-        assert!(s.contains("Failed twice on this PC, last on 20 November 2026. 0x800F0922: "), "{s}");
+        assert!(s.contains("Failed twice on this PC, last on 20 Nov 2026. 0x800F0922: "), "{s}");
         assert_eq!(failed.outcome(), "Failed");
         let mut u = WinUpdate {
             id: String::new(),

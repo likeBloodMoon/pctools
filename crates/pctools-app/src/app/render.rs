@@ -199,69 +199,69 @@ fn render() {
     }
 
     // Tabs and opened rows that the pages above don't show.
-    type Setup = fn(&mut PcToolsApp);
+    type Setup = fn(&mut PcToolsApp, &egui::Context);
     use crate::latency_view::Shot;
     let tabs: [(&str, Setup); 20] = [
-        ("autostart", |a| {
+        ("autostart", |a, _| {
             a.page = Page::Diagnose;
-            a.diagnose.show_autostart();
+            a.diagnose.show_tab(crate::diagnose::Tab::Autostart);
         }),
-        ("receipts", |a| {
+        ("receipts", |a, _| {
             a.page = Page::History;
-            a.history.show_receipts();
+            a.history.show_tab(crate::history::Tab::Receipts);
         }),
-        ("drivers", |a| {
+        ("drivers", |a, _| {
             a.page = Page::Software;
             a.software.show_drivers();
         }),
-        ("cleanup", |a| {
+        ("cleanup", |a, _| {
             a.page = Page::Maintenance;
             a.maintenance.open_row("temp");
         }),
-        ("latency", |a| {
+        ("latency", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::Findings);
         }),
-        ("latency-idle", |a| {
+        ("latency-idle", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::Idle);
         }),
-        ("latency-measuring", |a| {
+        ("latency-measuring", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::Measuring);
         }),
-        ("latency-stopped", |a| {
+        ("latency-stopped", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::Stopped);
         }),
-        ("latency-clean", |a| {
+        ("latency-clean", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::Clean);
         }),
-        ("latency-error", |a| {
+        ("latency-error", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::Error);
         }),
-        ("latency-not-admin", |a| {
+        ("latency-not-admin", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::NotAdmin);
         }),
-        ("latency-vm", |a| {
+        ("latency-vm", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_latency_shot(Shot::VirtualMachine);
         }),
         // Identical files in each state, scrolled into view.
-        ("duplicates", |a| {
+        ("duplicates", |a, c| {
             a.page = Page::Storage;
             a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(crate::demo::duplicates())));
-            a.duplicates.reveal = Some(std::time::Instant::now());
+            crate::ui::reveal(c, "storage/duplicates");
         }),
-        ("duplicates-idle", |a| {
+        ("duplicates-idle", |a, c| {
             a.page = Page::Storage;
             a.duplicates.job = crate::job::Job::Idle;
-            a.duplicates.reveal = Some(std::time::Instant::now());
+            crate::ui::reveal(c, "storage/duplicates");
         }),
-        ("duplicates-searching", |a| {
+        ("duplicates-searching", |a, c| {
             use std::sync::atomic::Ordering;
             a.page = Page::Storage;
             let (tx, rx) = std::sync::mpsc::channel();
@@ -277,9 +277,9 @@ fn render() {
             a.duplicates.progress.files.store(1_204, Ordering::Relaxed);
             a.duplicates.progress.bytes.store(3_650_000_000, Ordering::Relaxed);
             a.duplicates.previous = Some(std::sync::Arc::new(crate::demo::duplicates()));
-            a.duplicates.reveal = Some(std::time::Instant::now());
+            crate::ui::reveal(c, "storage/duplicates");
         }),
-        ("duplicates-stopped", |a| {
+        ("duplicates-stopped", |a, c| {
             a.page = Page::Storage;
             let mut d = crate::demo::duplicates();
             d.groups.truncate(3);
@@ -288,9 +288,9 @@ fn render() {
             d.wasted = d.groups.iter().map(|g| g.wasted).sum();
             d.cancelled = true;
             a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
-            a.duplicates.reveal = Some(std::time::Instant::now());
+            crate::ui::reveal(c, "storage/duplicates");
         }),
-        ("duplicates-none", |a| {
+        ("duplicates-none", |a, c| {
             a.page = Page::Storage;
             let mut d = crate::demo::duplicates();
             d.groups.clear();
@@ -307,9 +307,9 @@ fn render() {
             ];
             d.root = r"C:\".into();
             a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
-            a.duplicates.reveal = Some(std::time::Instant::now());
+            crate::ui::reveal(c, "storage/duplicates");
         }),
-        ("duplicates-outside", |a| {
+        ("duplicates-outside", |a, c| {
             a.page = Page::Storage;
             let d = crate::demo::duplicates();
             a.duplicates.open.clear();
@@ -317,9 +317,9 @@ fn render() {
                 a.duplicates.open.insert(g.files[0].names[0].clone());
             }
             a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
-            a.duplicates.reveal = Some(std::time::Instant::now());
+            crate::ui::reveal(c, "storage/duplicates");
         }),
-        ("duplicates-leftout", |a| {
+        ("duplicates-leftout", |a, c| {
             a.page = Page::Storage;
             let mut d = crate::demo::duplicates();
             d.root = r"C:\Windows\System32".into();
@@ -329,21 +329,21 @@ fn render() {
             (d.group_count, d.copies, d.wasted, d.files) = (0, 0, 0, 0);
             d.skipped = Default::default();
             a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
-            a.duplicates.reveal = Some(std::time::Instant::now());
+            crate::ui::reveal(c, "storage/duplicates");
         }),
-        ("duplicates-error", |a| {
+        ("duplicates-error", |a, c| {
             a.page = Page::Storage;
             a.duplicates.job = crate::job::Job::Done(Err(
                 r"Cannot search D:\Old photos: The system cannot find the path specified. (os error 3)".into(),
             ));
-            a.duplicates.reveal = Some(std::time::Instant::now());
+            crate::ui::reveal(c, "storage/duplicates");
         }),
     ];
     for (name, setup) in tabs {
         if !only.is_empty() && !only.split(',').any(|p| p.eq_ignore_ascii_case(name)) {
             continue;
         }
-        setup(&mut app);
+        setup(&mut app, &ctx);
         let mut last = None;
         for _ in 0..240 {
             time += 1.0 / 60.0;
