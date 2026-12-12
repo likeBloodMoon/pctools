@@ -178,7 +178,13 @@ fn duplicates_as_json_and_text() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("This folder is left out"), "{text}");
+    assert!(
+        text.contains(&format!(
+            "{} is left out because Windows and programs keep copies there on purpose",
+            dir.display()
+        )),
+        "{text}"
+    );
     let out = cli()
         .env("ProgramData", &dir)
         .args(["duplicates", "--include-system", "--json", "--path"])

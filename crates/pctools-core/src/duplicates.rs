@@ -74,16 +74,16 @@ pub struct Facts {
     pub modified: i128,
     /// Names the file has on its volume, wherever they are.
     pub links: u64,
-    /// Compressed by Windows (CompactOS): its bytes only come through
-    /// Windows' filter, so its data is opened through the name normally
-    /// rather than as the name itself.
-    pub compressed: bool,
 }
 
 /// What is behind a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Found {
     File(Facts),
+    /// A file Windows compressed (CompactOS). Seen only when the name itself
+    /// is opened: its real bytes come only through Windows' filter, and a
+    /// handle that shows this reads the raw, compressed stream.
+    Compressed(Facts),
     /// The data is somewhere else, such as a cloud placeholder.
     NotHere,
     /// A link, a junction or another special entry: not followed, not read.
@@ -102,9 +102,10 @@ pub trait FileSystem: Sync {
     fn not_on_this_pc(&self, listed: &Metadata) -> bool;
     /// What is behind a name, without reading data or following a link.
     fn identify(&self, path: &Path) -> io::Result<Found>;
-    /// Opens the data of the file `identify` described with `facts`. Must
-    /// not follow a link that took the name's place, nor start a download.
-    fn open(&self, path: &Path, facts: &Facts) -> io::Result<Self::File>;
+    /// Opens a file's data: through Windows' filter if `identify` said it
+    /// is compressed, otherwise as the name itself. Must never start a
+    /// download.
+    fn open(&self, path: &Path, compressed: bool) -> io::Result<Self::File>;
     /// What an open file is now.
     fn state(&self, file: &Self::File) -> io::Result<Found>;
     /// Every name the file behind `path` has on its volume.
@@ -131,7 +132,6 @@ impl StdFiles {
             size: meta.len(),
             modified: meta.mtime() as i128 * 1_000_000_000 + meta.mtime_nsec() as i128,
             links: meta.nlink(),
-            compressed: false,
         })
     }
 }
@@ -148,7 +148,7 @@ impl FileSystem for StdFiles {
         Ok(Self::found(&std::fs::symlink_metadata(path)?))
     }
 
-    fn open(&self, path: &Path, _facts: &Facts) -> io::Result<std::fs::File> {
+    fn open(&self, path: &Path, _compressed: bool) -> io::Result<std::fs::File> {
         std::fs::File::open(path)
     }
 
@@ -321,6 +321,53 @@ impl Duplicates {
     }
 }
 
+/// Why a folder is left out, to finish "left out because …".
+pub fn why_left_out(folder: &Path) -> &'static str {
+    // The last name, split at either separator as Windows does, so sample
+    // paths read the same on any system.
+    let path = folder.to_string_lossy().to_lowercase();
+    match path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or_default() {
+        "$recycle.bin" => "it holds files you deleted",
+        "system volume information" => "only Windows uses it",
+        _ => "Windows and programs keep copies there on purpose, and removing one breaks them",
+    }
+}
+
+/// The folders left out, gathered under their reason, in order.
+pub fn left_out_by_reason(folders: &[PathBuf]) -> Vec<(&'static str, Vec<&Path>)> {
+    let mut out: Vec<(&'static str, Vec<&Path>)> = Vec::new();
+    for f in folders {
+        let why = why_left_out(f);
+        match out.iter_mut().find(|(w, _)| *w == why) {
+            Some((_, list)) => list.push(f),
+            None => out.push((why, vec![f])),
+        }
+    }
+    out
+}
+
+/// A path without Windows' long-path prefix, the way people write it.
+fn plain(path: &Path) -> PathBuf {
+    use std::path::{Component, Prefix};
+    let mut parts = path.components();
+    let start = match parts.next() {
+        Some(Component::Prefix(p)) => match p.kind() {
+            Prefix::VerbatimDisk(d) => PathBuf::from(format!("{}:\\", d as char)),
+            Prefix::VerbatimUNC(server, share) => {
+                let mut s = std::ffi::OsString::from(r"\\");
+                s.push(server);
+                s.push(r"\");
+                s.push(share);
+                s.push(r"\");
+                PathBuf::from(s)
+            }
+            _ => return path.to_path_buf(),
+        },
+        _ => return path.to_path_buf(),
+    };
+    parts.filter(|c| matches!(c, Component::Normal(_))).fold(start, |p, c| p.join(c))
+}
+
 fn lossy<S: serde::Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(&path.to_string_lossy())
 }
@@ -392,7 +439,25 @@ struct Listed {
     left_out: Vec<PathBuf>,
 }
 
-fn list<F: FileSystem>(queue: &WorkQueue, options: &Options, fs: &F, progress: &ScanProgress) -> Listed {
+/// Where the search starts: the root as given (made absolute), the same
+/// folder's real path, and the folders to leave out in both forms.
+struct Roots<'a> {
+    given: &'a Path,
+    real: &'a Path,
+    leave_out: Vec<PathBuf>,
+}
+
+impl Roots<'_> {
+    /// Whether `path`, under the root as given, is a folder to leave out,
+    /// written either way. The walk never follows a link, so the real path
+    /// of anything it lists is the real root plus the same names.
+    fn left_out(&self, path: &Path) -> bool {
+        let real = self.real.join(path.strip_prefix(self.given).unwrap_or(path));
+        self.leave_out.iter().any(|f| within(path, f) || within(&real, f))
+    }
+}
+
+fn list<F: FileSystem>(queue: &WorkQueue, roots: &Roots, options: &Options, fs: &F, progress: &ScanProgress) -> Listed {
     let mut out = Listed::default();
     let minimum = options.minimum_size.max(1);
     while let Some((dir, _)) = queue.next(&progress.cancel) {
@@ -409,7 +474,7 @@ fn list<F: FileSystem>(queue: &WorkQueue, options: &Options, fs: &F, progress: &
                     } else if kind.is_dir() {
                         if fs.not_on_this_pc(&meta) {
                             out.skipped.not_on_this_pc += 1;
-                        } else if options.leave_out.iter().any(|f| within(&path, f)) {
+                        } else if roots.left_out(&path) {
                             out.left_out.push(path);
                         } else {
                             found.push((path, 0));
@@ -460,7 +525,20 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
     };
     // Checked before anything is read, so a missing folder is an error.
     std::fs::read_dir(root)?;
-    if options.leave_out.iter().any(|f| within(root, f)) {
+    // Short 8.3 names, junctions and device paths reach the same folders
+    // by other spellings; the real paths settle it. A root
+    // whose real path can't be had isn't searched: a folder to leave out
+    // could hide behind it.
+    let real_root = std::fs::canonicalize(root)
+        .map_err(|e| io::Error::new(e.kind(), format!("can't tell which folder {} really is: {e}", root.display())))?;
+    let mut leave_out = options.leave_out.clone();
+    leave_out.extend(options.leave_out.iter().filter_map(|f| std::fs::canonicalize(f).ok()));
+    let roots = Roots {
+        given: root,
+        real: &real_root,
+        leave_out,
+    };
+    if roots.left_out(root) {
         result.left_out.push(root.to_path_buf());
         return Ok(result);
     }
@@ -469,7 +547,7 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
     let queue = WorkQueue::new(vec![(root.to_path_buf(), 0)]);
     let listed: Vec<Listed> = std::thread::scope(|s| {
         let workers: Vec<_> = (0..options.threads.max(1))
-            .map(|_| s.spawn(|| list(&queue, options, fs, progress)))
+            .map(|_| s.spawn(|| list(&queue, &roots, options, fs, progress)))
             .collect();
         workers.into_iter().map(|w| w.join().unwrap_or_default()).collect()
     });
@@ -523,7 +601,6 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
     // A file with more names than were found: the listing missed some (a
     // folder it couldn't open, a stale size) or they are elsewhere. Asking
     // for all of them says which.
-    let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
     for group in &mut result.groups {
         if group.files.iter().all(|m| m.links <= m.names.len() as u64) {
             continue;
@@ -543,11 +620,13 @@ pub fn find<F: FileSystem>(root: &Path, options: &Options, fs: &F, progress: &Sc
                 if have.iter().any(|h| within(h, &r) && within(&r, h)) {
                     continue;
                 }
-                let inside = within(&r, &real_root) && !options.leave_out.iter().any(|f| within(&name, f) || within(&r, f));
-                if inside {
-                    m.names.push(name);
-                } else {
-                    m.elsewhere.push(name);
+                let inside = within(&r, &real_root) && !roots.leave_out.iter().any(|f| within(&name, f) || within(&r, f));
+                // Names inside are written from the root as given, like the
+                // ones the listing found.
+                match r.strip_prefix(&real_root) {
+                    Ok(rel) if inside => m.names.push(root.join(rel)),
+                    _ if inside => m.names.push(plain(&r)),
+                    _ => m.elsewhere.push(plain(&r)),
                 }
             }
         }
@@ -604,6 +683,8 @@ fn compare_sizes<F: FileSystem>(
 struct Candidate {
     names: Vec<PathBuf>,
     facts: Facts,
+    /// How its data is opened; decided once, not compared.
+    compressed: bool,
 }
 
 /// The groups among names listed with `size` bytes. A hard-linked name that
@@ -623,17 +704,18 @@ fn same_size<F: FileSystem>(
     for name in names {
         progress.files.fetch_add(1, Ordering::Relaxed);
         match fs.identify(name) {
-            Ok(Found::File(facts)) if facts.size == size => match by_id.entry(facts.id) {
+            Ok(found @ (Found::File(facts) | Found::Compressed(facts))) if facts.size == size => match by_id.entry(facts.id) {
                 Entry::Occupied(e) => files[*e.get()].names.push(name.clone()),
                 Entry::Vacant(e) => {
                     e.insert(files.len());
                     files.push(Candidate {
                         names: vec![name.clone()],
                         facts,
+                        compressed: matches!(found, Found::Compressed(_)),
                     });
                 }
             },
-            Ok(Found::File(facts)) => match moved.map(|m| m.lock()) {
+            Ok(Found::File(facts) | Found::Compressed(facts)) => match moved.map(|m| m.lock()) {
                 Some(Ok(mut m)) if facts.links > 1 => m.push((name.clone(), facts.size)),
                 _ => skipped.changed += 1,
             },
@@ -701,6 +783,8 @@ fn unchanged<F: FileSystem>(fs: &F, file: &F::File, then: &Facts) -> Result<(), 
     match fs.state(file) {
         Ok(Found::File(now)) if now == *then => Ok(()),
         Ok(Found::NotHere) => Err(Lost::NotHere),
+        // A data handle that shows the compression reads the raw stream,
+        // not the file's bytes: refused like any other change.
         Ok(_) => Err(Lost::Changed),
         Err(_) => Err(Lost::Unreadable),
     }
@@ -709,7 +793,7 @@ fn unchanged<F: FileSystem>(fs: &F, file: &F::File, then: &Facts) -> Result<(), 
 /// Opens a candidate's data, but only if it is still the same file and its
 /// data is still on this PC: checked before the first byte is read.
 fn open<F: FileSystem>(fs: &F, c: &Candidate) -> Result<F::File, Lost> {
-    let file = fs.open(&c.names[0], &c.facts).map_err(|_| Lost::Unreadable)?;
+    let file = fs.open(&c.names[0], c.compressed).map_err(|_| Lost::Unreadable)?;
     unchanged(fs, &file, &c.facts)?;
     Ok(file)
 }

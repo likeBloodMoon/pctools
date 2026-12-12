@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use eframe::egui::{self, FontId, RichText, Ui};
 use egui_phosphor::regular as icon;
 
-use pctools_core::duplicates::{DEFAULT_MINIMUM, Duplicates, Group, Options};
+use pctools_core::duplicates::{DEFAULT_MINIMUM, Duplicates, Group, Options, left_out_by_reason, why_left_out};
 use pctools_core::format::{count, format_bytes};
 use pctools_core::log::Logger;
 use pctools_core::usage::ScanProgress;
@@ -251,7 +251,7 @@ fn status(v: &DuplicatesView, ui: &mut Ui, is_admin: bool) {
             ui,
             Level::Info,
             "Left out",
-            "This folder is left out because Windows and programs keep copies there on purpose, and removing one breaks them.",
+            &format!("{} is left out because {}.", found.root.display(), why_left_out(&found.root)),
         );
         return;
     }
@@ -304,14 +304,10 @@ fn status(v: &DuplicatesView, ui: &mut Ui, is_admin: bool) {
         );
     }
     if !found.left_out.is_empty() {
-        let list: Vec<String> = found.left_out.iter().map(|p| p.display().to_string()).collect();
-        ui::caption(
-            ui,
-            &format!(
-                "Left out, because Windows and programs keep copies there on purpose: {}.",
-                list.join(", ")
-            ),
-        );
+        for (why, folders) in left_out_by_reason(&found.left_out) {
+            let list: Vec<String> = folders.iter().map(|p| p.display().to_string()).collect();
+            ui::caption(ui, &format!("Left out, because {why}: {}.", list.join(", ")));
+        }
     }
 }
 

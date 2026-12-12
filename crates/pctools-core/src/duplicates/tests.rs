@@ -64,7 +64,6 @@ impl Plain {
             size: meta.len(),
             modified,
             links,
-            compressed: false,
         })
     }
 }
@@ -80,7 +79,7 @@ impl FileSystem for Plain {
         Ok(Self::found(&fs::symlink_metadata(path)?, path))
     }
 
-    fn open(&self, path: &Path, _facts: &Facts) -> io::Result<PlainFile> {
+    fn open(&self, path: &Path, _compressed: bool) -> io::Result<PlainFile> {
         Ok(PlainFile {
             inner: fs::File::open(path)?,
             path: path.to_path_buf(),
@@ -408,6 +407,70 @@ fn a_left_out_folder_is_left_out_however_the_root_is_written() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// Another spelling of a folder to leave out, as a link to it: the real
+/// paths settle it, for the root and for folders inside it. Windows' own
+/// spellings (8.3 names, junctions, subst, device paths) are in the live
+/// test; they resolve through the same real path.
+#[cfg(unix)]
+#[test]
+fn folders_to_leave_out_are_known_by_their_real_path() {
+    let base = temp("realpath");
+    let real = base.join("real");
+    put(&real, "a", &content(31, 4000));
+    put(&real, "Windows/b", &content(31, 4000));
+    std::os::unix::fs::symlink(&real, base.join("alias")).unwrap();
+    std::os::unix::fs::symlink(real.join("Windows"), base.join("windows-alias")).unwrap();
+    // Left out by its real path, searched through the alias.
+    let o = Options {
+        leave_out: vec![real.join("Windows")],
+        ..options(1, 1)
+    };
+    let d = find(&base.join("alias"), &o, &Plain, &ScanProgress::default()).unwrap();
+    assert_eq!(d.left_out, vec![base.join("alias").join("Windows")]);
+    assert!(d.groups.is_empty());
+    // Left out by an alias, searched by the real path.
+    let o = Options {
+        leave_out: vec![base.join("windows-alias")],
+        ..options(1, 1)
+    };
+    let d = find(&real, &o, &Plain, &ScanProgress::default()).unwrap();
+    assert_eq!(d.left_out, vec![real.join("Windows")]);
+    // The root itself, reached through an alias.
+    let o = Options {
+        leave_out: vec![real.join("Windows")],
+        ..options(1, 1)
+    };
+    let d = find(&base.join("windows-alias"), &o, &Plain, &ScanProgress::default()).unwrap();
+    assert!(d.root_left_out());
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn each_kind_of_left_out_folder_has_its_reason() {
+    assert_eq!(why_left_out(Path::new("/x/$Recycle.Bin")), "it holds files you deleted");
+    assert_eq!(why_left_out(Path::new(r"C:\$Recycle.Bin\")), "it holds files you deleted");
+    assert_eq!(why_left_out(Path::new("/x/System Volume Information")), "only Windows uses it");
+    assert!(why_left_out(Path::new("/x/Windows")).starts_with("Windows and programs keep copies"));
+    assert!(why_left_out(Path::new("/x/ProgramData")).starts_with("Windows and programs keep copies"));
+    let folders = [
+        PathBuf::from("/x/ProgramData"),
+        PathBuf::from("/x/$Recycle.Bin"),
+        PathBuf::from("/x/Windows"),
+    ];
+    let grouped = left_out_by_reason(&folders);
+    assert_eq!(grouped.len(), 2);
+    assert_eq!(grouped[0].1, [Path::new("/x/ProgramData"), Path::new("/x/Windows")]);
+    assert_eq!(grouped[1], ("it holds files you deleted", vec![Path::new("/x/$Recycle.Bin")]));
+}
+
+#[cfg(windows)]
+#[test]
+fn long_path_prefixes_are_dropped_for_showing() {
+    assert_eq!(plain(Path::new(r"\\?\C:\Users\me\a.txt")), Path::new(r"C:\Users\me\a.txt"));
+    assert_eq!(plain(Path::new(r"\\?\UNC\srv\share\a.txt")), Path::new(r"\\srv\share\a.txt"));
+    assert_eq!(plain(Path::new(r"C:\Users")), Path::new(r"C:\Users"));
+}
+
 #[test]
 fn a_root_that_is_left_out_says_so() {
     let root = temp("rootout");
@@ -447,7 +510,10 @@ fn names_the_listing_missed_are_found_by_asking() {
     let d = find(&root, &options(1, 1), &Linked(&fake, 3), &ScanProgress::default()).unwrap();
     let a = &d.groups[0].files[0];
     assert_eq!(a.names, vec![root.join("a"), root.join("sub").join("b")]);
-    assert_eq!(a.elsewhere, vec![outside.join("c")]);
+    // Shown by its real path, which on Windows can differ from the one
+    // written (the runner's temp folder is an 8.3 name).
+    let real: Vec<PathBuf> = a.elsewhere.iter().map(|p| fs::canonicalize(p).unwrap()).collect();
+    assert_eq!(real, vec![fs::canonicalize(outside.join("c")).unwrap()]);
     // Its third name lives on elsewhere: keep a, remove the copy.
     assert_eq!(d.groups[0].wasted, 7000);
 
@@ -474,8 +540,8 @@ impl FileSystem for Linked<'_> {
         Ok(self.links(path, self.0.identify(path)?))
     }
 
-    fn open(&self, path: &Path, facts: &Facts) -> io::Result<FakeFile> {
-        self.0.open(path, facts)
+    fn open(&self, path: &Path, compressed: bool) -> io::Result<FakeFile> {
+        self.0.open(path, compressed)
     }
 
     fn state(&self, file: &FakeFile) -> io::Result<Found> {
@@ -497,6 +563,38 @@ impl Linked<'_> {
             other => other,
         }
     }
+}
+
+/// The name opened as itself shows the compression, the data handle opened
+/// through the filter doesn't: that is the same file, and it is compared.
+/// A data handle that still shows it would read the raw stream: refused.
+#[test]
+fn compressed_files_are_opened_through_the_filter_and_compared() {
+    let root = temp("compressed");
+    let bytes = content(30, 9000);
+    for n in ["packed", "packed-too", "plain", "raw"] {
+        put(&root, n, &bytes);
+    }
+    let fake = Fake {
+        compressed: vec!["packed", "packed-too", "raw"],
+        raw: vec!["raw"],
+        ..Fake::default()
+    };
+    let d = run_fake(&root, &fake);
+    assert_eq!(names(&d), vec![vec![vec!["packed"], vec!["packed-too"], vec!["plain"]]]);
+    assert_eq!(
+        d.skipped,
+        Skipped {
+            changed: 1,
+            ..Skipped::default()
+        },
+        "the raw view isn't read as the file"
+    );
+    let opened = fake.opened_as.lock().unwrap();
+    for (name, through_filter) in opened.iter() {
+        assert_eq!(*through_filter, name != "plain", "{name}");
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -560,6 +658,14 @@ struct Fake {
     names_of: Vec<(&'static str, Vec<PathBuf>)>,
     /// Presses Stop on a given read.
     stop: Option<Arc<StopAt>>,
+    /// Names Windows compressed: the name opened as itself says so, a
+    /// handle through the filter doesn't.
+    compressed: Vec<&'static str>,
+    /// Names whose data handle still shows the compression, as a handle on
+    /// the raw stream would.
+    raw: Vec<&'static str>,
+    /// Names opened, and whether through the filter.
+    opened_as: Mutex<Vec<(String, bool)>>,
     opened: Mutex<Vec<String>>,
     read_from: Mutex<Vec<String>>,
 }
@@ -588,6 +694,7 @@ struct FakeFile {
     read: bool,
     cloud: bool,
     touched: bool,
+    raw: bool,
 }
 
 fn base(path: &Path) -> String {
@@ -644,20 +751,25 @@ impl FileSystem for Fake {
         if self.no_id.contains(&base(path).as_str()) {
             return Ok(Found::NoId);
         }
-        Plain.identify(path)
+        match Plain.identify(path)? {
+            Found::File(f) if self.compressed.contains(&base(path).as_str()) => Ok(Found::Compressed(f)),
+            other => Ok(other),
+        }
     }
 
-    fn open(&self, path: &Path, facts: &Facts) -> io::Result<FakeFile> {
+    fn open(&self, path: &Path, compressed: bool) -> io::Result<FakeFile> {
         let name = base(path);
         self.opened.lock().unwrap().push(name.clone());
+        self.opened_as.lock().unwrap().push((name.clone(), compressed));
         if self.cannot_open.contains(&name.as_str()) {
             return Err(io::Error::from(io::ErrorKind::PermissionDenied));
         }
         Ok(FakeFile {
             stop: self.stop.clone(),
-            inner: Plain.open(path, facts)?,
+            inner: Plain.open(path, compressed)?,
             cloud: self.cloud_when_open.contains(&name.as_str()),
             touched: self.touched.contains(&name.as_str()),
+            raw: self.raw.contains(&name.as_str()),
             name,
             read: false,
         })
@@ -678,7 +790,10 @@ impl FileSystem for Fake {
             self.read_from.lock().unwrap().push(file.name.clone());
             self.hook(&file.name);
         }
-        Ok(found)
+        match found {
+            Found::File(f) if file.raw => Ok(Found::Compressed(f)),
+            other => Ok(other),
+        }
     }
 
     fn all_names(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
@@ -1025,7 +1140,11 @@ fn rounds_split_files_a_hash_could_not() {
         let seed = if i < 3 { 100 + i } else { i % 2 };
         let path = put(&root, &format!("{i:02}"), &content(seed, 70_000));
         let Ok(Found::File(facts)) = Plain.identify(&path) else { panic!() };
-        files.push(Candidate { names: vec![path], facts });
+        files.push(Candidate {
+            names: vec![path],
+            facts,
+            compressed: false,
+        });
     }
     let mut lost = vec![None; files.len()];
     let progress = ScanProgress::default();
@@ -1050,7 +1169,11 @@ fn compare_with_an_anchor_returns_what_differs() {
     for (i, seed) in [1u8, 1, 2, 1, 3].iter().enumerate() {
         let path = put(&root, &format!("{i}"), &content(*seed, 300_000));
         let Ok(Found::File(facts)) = Plain.identify(&path) else { panic!() };
-        files.push(Candidate { names: vec![path], facts });
+        files.push(Candidate {
+            names: vec![path],
+            facts,
+            compressed: false,
+        });
     }
     let mut lost = vec![None; files.len()];
     let (same, mut differ) = compare(&Plain, &files, &[0, 1, 2, 3, 4], Some(0), &mut lost, &ScanProgress::default());

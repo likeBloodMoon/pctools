@@ -174,7 +174,9 @@ pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
     if d.root_left_out() {
         let _ = writeln!(
             out,
-            "This folder is left out because Windows and programs keep copies there on purpose; --include-system looks there too."
+            "{} is left out because {}; --include-system looks there too.",
+            d.root.display(),
+            pctools_core::duplicates::why_left_out(&d.root)
         );
         return out;
     } else if d.files == 0 {
@@ -236,12 +238,11 @@ pub fn duplicates(d: &pctools_core::duplicates::Duplicates) -> String {
         }
     }
     if !d.left_out.is_empty() {
-        let _ = writeln!(
-            out,
-            "\nLeft out, because Windows and programs keep copies there on purpose (--include-system looks there too)"
-        );
-        for p in &d.left_out {
-            let _ = writeln!(out, "  {}", p.display());
+        for (why, folders) in pctools_core::duplicates::left_out_by_reason(&d.left_out) {
+            let _ = writeln!(out, "\nLeft out, because {why} (--include-system looks there too)");
+            for p in folders {
+                let _ = writeln!(out, "  {}", p.display());
+            }
         }
     }
     out

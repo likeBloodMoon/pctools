@@ -260,7 +260,12 @@ fn render() {
                 not_on_this_pc: 12,
                 ..Default::default()
             };
-            d.left_out = vec![r"C:\ProgramData".into(), r"C:\Program Files".into(), r"C:\Windows".into()];
+            d.left_out = vec![
+                r"C:\$Recycle.Bin".into(),
+                r"C:\ProgramData".into(),
+                r"C:\Program Files".into(),
+                r"C:\Windows".into(),
+            ];
             d.root = r"C:\".into();
             a.duplicates.job = crate::job::Job::Done(Ok(std::sync::Arc::new(d)));
             a.duplicates.reveal = Some(std::time::Instant::now());
