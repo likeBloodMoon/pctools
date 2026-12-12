@@ -28,7 +28,7 @@ pub fn section(w: &mut WinSpace, ui: &mut Ui, is_admin: bool) -> Option<Wish> {
     if matches!(w.report, Job::Idle) {
         w.report = Job::spawn(ui.ctx(), move || {
             if demo::enabled() {
-                demo::winspace()
+                demo::winspace(is_admin)
             } else {
                 pctools_win::winspace::report(is_admin)
             }

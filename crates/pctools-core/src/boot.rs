@@ -150,13 +150,19 @@ fn median(mut v: Vec<u64>) -> u64 {
     v[v.len() / 2]
 }
 
+/// How long a start usually takes, in ms: the median of the last five, so
+/// one slow start after an update doesn't move it.
+pub fn usual_ms(r: &BootReport) -> Option<u64> {
+    let recent: Vec<u64> = r.boots.iter().take(5).map(|b| b.total_ms).collect();
+    (!recent.is_empty()).then(|| median(recent))
+}
+
 /// The usual start of the last few, in words, with where the time goes.
 pub fn verdict(r: &BootReport) -> String {
     let recent: Vec<&Boot> = r.boots.iter().take(5).collect();
-    if recent.is_empty() {
+    let Some(total) = usual_ms(r) else {
         return "No starts recorded yet.".into();
-    }
-    let total = median(recent.iter().map(|b| b.total_ms).collect());
+    };
     let main = median(recent.iter().map(|b| b.main_path_ms).collect());
     let post = median(recent.iter().map(|b| b.post_boot_ms).collect());
     let secs = |ms: u64| format!("{:.0} s", ms as f64 / 1000.0);
@@ -239,6 +245,29 @@ mod tests {
         };
         assert!(verdict(&r).contains("drivers, the disk or the firmware"));
         assert_eq!(verdict(&BootReport::default()), "No starts recorded yet.");
+    }
+
+    #[test]
+    fn usual_start_is_the_median_of_the_last_five_and_the_verdict_uses_it() {
+        let boot = |total| Boot {
+            time: None,
+            total_ms: total,
+            main_path_ms: total / 3,
+            post_boot_ms: total - total / 3,
+            degraded: false,
+        };
+        // Newest first: one slow start after an update, and old fast ones
+        // beyond the last five that an average of all would pull it down by.
+        let r = BootReport {
+            boots: [95_000, 47_000, 45_000, 52_000, 47_000, 20_000, 20_000, 20_000]
+                .into_iter()
+                .map(boot)
+                .collect(),
+            ..Default::default()
+        };
+        assert_eq!(usual_ms(&r), Some(47_000));
+        assert!(verdict(&r).starts_with("A start usually takes 47 s"), "{}", verdict(&r));
+        assert_eq!(usual_ms(&BootReport::default()), None);
     }
 
     #[test]

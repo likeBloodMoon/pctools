@@ -48,11 +48,11 @@ pub fn show(ui: &mut Ui, id_salt: &str, steps: &Steps) {
                 Stroke::new(1.6, pal.text2),
             ));
             ui.label(RichText::new(if open { "Hide details" } else { "Show details" }).color(pal.text));
-            ui.label(RichText::new(summary).small().color(pal.text3));
+            ui.label(RichText::new(summary).small().color(crate::ui::faint(ui)));
         })
-        .response
-        .interact(Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        .response;
+    let header = crate::ui::click_over(ui, &header).on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::ui::focus_ring(ui, &header, header.rect);
     if header.clicked() {
         open = !open;
     }
@@ -109,7 +109,12 @@ fn row(ui: &mut Ui, id: egui::Id, step: &Step, now: u64, last: bool) {
                     let text = RichText::new(&step.text).color(pal.text);
                     ui.label(if step.outcome == Outcome::Running { text.strong() } else { text });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(clock(step.duration_ms(now))).small().monospace().color(pal.text3));
+                        ui.label(
+                            RichText::new(clock(step.duration_ms(now)))
+                                .small()
+                                .monospace()
+                                .color(crate::ui::faint(ui)),
+                        );
                     });
                 });
                 if let Some(fraction) = step.progress {

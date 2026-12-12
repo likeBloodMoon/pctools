@@ -117,6 +117,7 @@ pub fn view(c: &mut Changes, ui: &mut Ui, logger: &Arc<Logger>) {
         ui.label(RichText::new("Changes since").color(pal.text2));
         let label = |s: &Snapshot| s.taken.format("%-d %B %Y, %H:%M").to_string();
         egui::ComboBox::from_id_salt("snap-from")
+            .icon(ui::combo_caret)
             .selected_text(label(&c.saved[c.from].1))
             .show_ui(ui, |ui| {
                 for (i, (_, s)) in c.saved.iter().enumerate().take(c.saved.len() - 1).rev() {

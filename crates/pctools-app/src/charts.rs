@@ -41,6 +41,8 @@ pub struct Series<'a> {
     pub points: Vec<(f64, Option<f64>)>,
     /// Shade the area under the line.
     pub fill: bool,
+    /// The legend's figure, already formatted; the latest point if None.
+    pub value: Option<String>,
 }
 
 /// A labelled stretch of the x axis, shaded behind the lines.
@@ -90,7 +92,7 @@ fn number(v: f64) -> String {
     }
 }
 
-/// The legend: a dot and name per series, with the latest value.
+/// The legend: a dot and name per series, with its figure.
 fn legend(ui: &mut Ui, series: &[Series], unit: &str) {
     let pal = p();
     ui.horizontal_wrapped(|ui| {
@@ -98,13 +100,15 @@ fn legend(ui: &mut Ui, series: &[Series], unit: &str) {
             let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
             ui.painter().circle_filled(dot.center(), 4.0, s.color);
             ui.label(egui::RichText::new(s.name).small().color(pal.text2));
-            if let Some(last) = s.points.iter().rev().find_map(|p| p.1) {
-                ui.label(
-                    egui::RichText::new(format!("{} {unit}", number(last)))
-                        .small()
-                        .strong()
-                        .color(pal.text),
-                );
+            let figure = s.value.clone().or_else(|| {
+                s.points
+                    .iter()
+                    .rev()
+                    .find_map(|p| p.1)
+                    .map(|last| format!("{} {unit}", number(last)))
+            });
+            if let Some(figure) = figure {
+                ui.label(egui::RichText::new(figure).small().strong().color(pal.text));
             }
             ui.add_space(10.0);
         }
@@ -476,13 +480,6 @@ pub fn bar_chart(ui: &mut Ui, chart: BarChart) -> Response {
         );
         painter.rect_filled(tag, CornerRadius::same(4), pal.card);
         painter.galley(tag.min + Vec2::new(5.0, 2.0), galley, pal.text2);
-        painter.text(
-            Pos2::new(plot.right(), at - 3.0),
-            Align2::RIGHT_BOTTOM,
-            label,
-            font.clone(),
-            pal.text2,
-        );
     }
 
     if let Some(i) = hovered {

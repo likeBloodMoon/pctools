@@ -22,7 +22,7 @@ mod windows {
     use serde::Deserialize;
     use wmi::WMIDateTime;
 
-    use pctools_core::crashes::{self, Crash, CrashReport, DumpInfo, Kind};
+    use pctools_core::crashes::{self, Crash, CrashReport, DumpInfo, Kind, Logged};
 
     use crate::codes;
     use crate::windows::query_in;
@@ -55,14 +55,33 @@ mod windows {
              WHERE Logfile = 'Application' AND TimeGenerated >= '{since}' AND (\
              (SourceName = 'Application Error' AND EventCode = 1000) OR (SourceName = 'Application Hang' AND EventCode = 1002))"
         );
+        let mut found: Vec<(Crash, bool)> = Vec::new();
         for (log, wql) in [("System", system), ("Application", apps)] {
             match query_in::<LogEvent>("ROOT\\CIMV2", &wql) {
-                Ok(events) => r.crashes.extend(events.into_iter().filter_map(to_crash)),
+                Ok(events) => found.extend(events.into_iter().filter_map(|e| {
+                    let shutdown = e.source_name.as_deref() == Some("Microsoft-Windows-Kernel-Power") && e.event_code == Some(41);
+                    to_crash(e).map(|c| (c, shutdown))
+                })),
                 Err(e) => r.notes.push(format!("The {log} event log could not be read: {e:#}")),
             }
         }
-        r.crashes.sort_by_key(|c| std::cmp::Reverse(c.time));
-        crashes::merge_duplicates(&mut r.crashes);
+        found.sort_by_key(|(c, _)| std::cmp::Reverse(c.time));
+        // A blue screen is logged twice; it counts once, by the same rule
+        // as Health's crash count.
+        let logged: Vec<Logged> = found
+            .iter()
+            .map(|(c, shutdown)| Logged {
+                time: c.time,
+                code: c.code,
+                shutdown: *shutdown,
+            })
+            .collect();
+        r.crashes = found
+            .into_iter()
+            .zip(crashes::repeats(&logged))
+            .filter(|(_, repeat)| !repeat)
+            .map(|((c, _), _)| c)
+            .collect();
 
         read_dumps(&mut r, days);
         let dumps: Vec<DumpInfo> = r.dumps.iter().map(|(_, d)| d.clone()).collect();

@@ -277,6 +277,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
                 color: charts::color(0),
                 points: points(|s| s.speed_percent),
                 fill: true,
+                value: None,
             }];
             if r.lowest_limit().is_some_and(|(_, n, _)| n > 0) {
                 series.push(charts::Series {
@@ -284,6 +285,7 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
                     color: Level::Caution.color(),
                     points: points(|s| s.limit_percent),
                     fill: false,
+                    value: None,
                 });
             }
             charts::line_chart(

@@ -45,6 +45,11 @@ impl Schedules {
         self.list.is_running() || self.change.is_running()
     }
 
+    /// A schedule is being created or removed.
+    pub fn changing(&self) -> bool {
+        self.change.is_running()
+    }
+
     fn refresh(&mut self, ctx: &egui::Context) {
         self.list = Job::spawn(ctx, || {
             if demo::enabled() {
@@ -178,6 +183,7 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                 }
             };
             egui::ComboBox::from_id_salt("sched-profile")
+                .icon(ui::combo_caret)
                 .selected_text(label(&s.profile))
                 .show_ui(ui, |ui| {
                     for n in &names {
@@ -185,6 +191,7 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                     }
                 });
             egui::ComboBox::from_id_salt("sched-every")
+                .icon(ui::combo_caret)
                 .selected_text(["Every day", "Every week", "Every month"][s.every])
                 .show_ui(ui, |ui| {
                     for (i, t) in ["Every day", "Every week", "Every month"].iter().enumerate() {
@@ -194,6 +201,7 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
             match s.every {
                 1 => {
                     egui::ComboBox::from_id_salt("sched-day")
+                        .icon(ui::combo_caret)
                         .selected_text(DAYS[s.weekday as usize])
                         .show_ui(ui, |ui| {
                             for (i, d) in DAYS.iter().enumerate() {

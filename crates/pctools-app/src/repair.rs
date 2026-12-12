@@ -179,69 +179,76 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
     // --------------------------------------------------- restore points
     ui::section(ui, "Restore points");
     let point_failed = matches!(r.points.done(), Some(Err(_)));
+    let mut create = false;
     ui::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(icon::CLOCK_COUNTER_CLOCKWISE).size(22.0).color(pal.accent_text));
-            ui.vertical(|ui| match r.points.done() {
-                _ if !is_admin => ui::secondary(ui, "Shown when running as administrator."),
-                None => ui::working(ui, "Reading restore points…"),
-                Some(Ok(points)) => match points.last() {
-                    Some(last) => {
-                        let when = last.created.map(|t| t.format("%-d %b %Y, %H:%M").to_string()).unwrap_or_default();
+            ui::beside_controls(
+                ui,
+                |ui| match r.points.done() {
+                    _ if !is_admin => ui::secondary(ui, "Shown when running as administrator."),
+                    None => ui::working(ui, "Reading restore points…"),
+                    Some(Ok(points)) => match points.last() {
+                        Some(last) => {
+                            let when = last.created.map(|t| t.format("%-d %b %Y, %H:%M").to_string()).unwrap_or_default();
+                            ui.label(
+                                RichText::new(format!("Latest: {}", last.description))
+                                    .font(crate::theme::semibold(14.0))
+                                    .color(pal.text),
+                            );
+                            ui::caption(
+                                ui,
+                                &format!(
+                                    "{when} · {} in all",
+                                    pctools_core::format::count(points.len() as u64, "restore point")
+                                ),
+                            );
+                        }
+                        None => {
+                            ui.label(
+                                RichText::new("No restore points yet")
+                                    .font(crate::theme::semibold(14.0))
+                                    .color(pal.text),
+                            );
+                            ui::caption(ui, "One is made automatically before the first repair.");
+                        }
+                    },
+                    Some(Err(e)) => {
                         ui.label(
-                            RichText::new(format!("Latest: {}", last.description))
+                            RichText::new("System Restore is not available")
                                 .font(crate::theme::semibold(14.0))
-                                .color(pal.text),
+                                .color(pal.caution),
                         );
                         ui::caption(
                             ui,
-                            &format!(
-                                "{when} · {} in all",
-                                pctools_core::format::count(points.len() as u64, "restore point")
-                            ),
+                            &format!("{e}. Turn on System Protection for the system drive so repairs can be undone."),
                         );
-                    }
-                    None => {
-                        ui.label(
-                            RichText::new("No restore points yet")
-                                .font(crate::theme::semibold(14.0))
-                                .color(pal.text),
-                        );
-                        ui::caption(ui, "One is made automatically before the first repair.");
                     }
                 },
-                Some(Err(e)) => {
-                    ui.label(
-                        RichText::new("System Restore is not available")
-                            .font(crate::theme::semibold(14.0))
-                            .color(pal.caution),
-                    );
-                    ui::caption(
+                |ui| {
+                    if ui::button(ui, icon::GEAR, "System Protection")
+                        .on_hover_text("Opens Windows' own System Protection settings.")
+                        .clicked()
+                    {
+                        open_system_protection();
+                    }
+                    if ui::button_enabled(
                         ui,
-                        &format!("{e}. Turn on System Protection for the system drive so repairs can be undone."),
-                    );
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui::button(ui, icon::GEAR, "System Protection")
-                    .on_hover_text("Opens Windows' own System Protection settings.")
+                        is_admin && crate::work::free(ui.ctx()) && !point_failed,
+                        icon::PLUS,
+                        "Create one now",
+                    )
                     .clicked()
-                {
-                    open_system_protection();
-                }
-                if ui::button_enabled(
-                    ui,
-                    is_admin && crate::work::free(ui.ctx()) && !point_failed,
-                    icon::PLUS,
-                    "Create one now",
-                )
-                .clicked()
-                {
-                    r.start(vec!["restore-point"], is_admin, logger, ui.ctx());
-                }
-            });
+                    {
+                        create = true;
+                    }
+                },
+            );
         });
     });
+    if create {
+        r.start(vec!["restore-point"], is_admin, logger, ui.ctx());
+    }
     ui.add_space(16.0);
 
     // ------------------------------------------------- one-click repair

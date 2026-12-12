@@ -100,14 +100,14 @@ pub fn rows(d: &mut Drives, ui: &mut Ui, report: &HealthReport, history: &[Sampl
                 let used = if disk.size > 0 { disk.used as f32 / disk.size as f32 } else { 0.0 };
                 ui::meter(ui, used, 180.0, widgets::pressure_color(disk.pressure));
             });
-            let row = row
-                .interact(egui::Sense::click())
+            let row = ui::click_over(ui, &row)
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text(if open {
                     "Hide details"
                 } else {
                     "Show what this drive is, and optimise it"
                 });
+            ui::focus_ring(ui, &row, row.rect);
             if row.clicked() {
                 if open {
                     d.open.retain(|x| x != &disk.drive);

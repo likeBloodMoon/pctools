@@ -448,6 +448,7 @@ mod tests {
                 event_id: 1001,
                 time: None,
                 message: String::new(),
+                data: Vec::new(),
             }],
         );
         events.disk_errors = 3; // crashes take precedence over disk errors

@@ -336,6 +336,22 @@ pub struct StartupItem {
     pub toggle: Option<StartupToggle>,
 }
 
+impl StartupItem {
+    /// Where it starts from, in plain words: whose sign-in starts it, and
+    /// whether from a Startup folder.
+    pub fn origin(&self) -> String {
+        let everyone = self.scope.starts_with("AllUsers");
+        let bits = if self.scope.ends_with("(32-bit)") { " (32-bit)" } else { "" };
+        match (self.source, everyone) {
+            (StartupSource::ScheduledTask, _) => "Scheduled task".into(),
+            (StartupSource::Folder, false) => "Your Startup folder".into(),
+            (StartupSource::Folder, true) => "Startup folder, all users".into(),
+            (StartupSource::Registry, false) => format!("Your account{bits}"),
+            (StartupSource::Registry, true) => format!("All users{bits}"),
+        }
+    }
+}
+
 /// A value under `...\Explorer\StartupApproved\Run`, `Run32` or
 /// `StartupFolder`, in the same hive as the item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -369,6 +385,10 @@ pub struct EventRecord {
     pub event_id: u32,
     pub time: Option<DateTime<Local>>,
     pub message: String,
+    /// The event's data fields in template order, where a crash's stop
+    /// code is: language-independent, unlike the message.
+    #[serde(skip)]
+    pub data: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -385,11 +405,30 @@ impl EventSummary {
     /// things that matter for a health score: crashes and disk errors.
     pub fn summarize(days: u32, mut events: Vec<EventRecord>) -> Self {
         events.sort_by_key(|e| std::cmp::Reverse(e.time));
-        let crashes: Vec<EventRecord> = events
+        let found: Vec<&EventRecord> = events.iter().filter(|e| is_crash(&e.provider, e.event_id)).collect();
+        // A blue screen is logged twice; it counts once, by the rule the
+        // crash history on the Diagnose page uses.
+        let logged: Vec<crate::crashes::Logged> = found
             .iter()
-            .filter(|e| is_crash(&e.provider, e.event_id))
+            .map(|e| {
+                let shutdown = is_unexpected_shutdown(&e.provider, e.event_id);
+                crate::crashes::Logged {
+                    time: e.time,
+                    code: if shutdown {
+                        crate::crashes::from_kernel_power(e.time, &e.data).code
+                    } else {
+                        crate::crashes::from_bugcheck_event(e.time, &e.data).and_then(|c| c.code)
+                    },
+                    shutdown,
+                }
+            })
+            .collect();
+        let crashes: Vec<EventRecord> = found
+            .into_iter()
+            .zip(crate::crashes::repeats(&logged))
+            .filter(|(_, repeat)| !repeat)
+            .map(|(e, _)| e.clone())
             .take(10)
-            .cloned()
             .collect();
         let disk_errors = events
             .iter()
@@ -424,10 +463,17 @@ impl EventSummary {
     }
 }
 
+/// Kernel-Power 41, and the 1001 that says Windows restarted from a stop
+/// error (logged by BugCheck, or by WER-SystemErrorReporting on newer
+/// Windows). Only 1001 means "a blue screen happened"; Diagnose reads the
+/// same two, so the pages count the same crashes.
 fn is_crash(provider: &str, event_id: u32) -> bool {
-    (provider == "Microsoft-Windows-Kernel-Power" && event_id == 41)
-        || provider == "BugCheck"
-        || provider == "Microsoft-Windows-WER-SystemErrorReporting"
+    is_unexpected_shutdown(provider, event_id)
+        || (event_id == 1001 && (provider == "BugCheck" || provider == "Microsoft-Windows-WER-SystemErrorReporting"))
+}
+
+fn is_unexpected_shutdown(provider: &str, event_id: u32) -> bool {
+    provider == "Microsoft-Windows-Kernel-Power" && event_id == 41
 }
 
 #[cfg(test)]
@@ -610,7 +656,51 @@ mod tests {
             event_id: id,
             time: Some(Local::now() - chrono::Duration::minutes(minutes_ago)),
             message: String::new(),
+            data: Vec::new(),
         }
+    }
+
+    /// A 41 with its BugcheckCode (decimal; 0 when there was no stop
+    /// error), as Windows logs it.
+    fn shutdown(minutes_ago: i64, code: u32) -> EventRecord {
+        EventRecord {
+            data: [code.to_string()]
+                .into_iter()
+                .chain(std::iter::repeat_n("0".to_string(), 6))
+                .collect(),
+            ..event("Microsoft-Windows-Kernel-Power", 41, minutes_ago)
+        }
+    }
+
+    /// A 1001 with its stop code, parameters and dump, as Windows logs it.
+    fn bugcheck(provider: &str, minutes_ago: i64, code: u32) -> EventRecord {
+        EventRecord {
+            data: vec![
+                format!("0x{code:08x} (0xffffd40f00000000, 0x0000000000000002, 0x0000000000000000, 0xfffff80512345678)"),
+                r"C:\WINDOWS\Minidump\121126-9171-01.dmp".into(),
+                "12345678-1234-1234-1234-123456789012".into(),
+            ],
+            ..event(provider, 1001, minutes_ago)
+        }
+    }
+
+    #[test]
+    fn startup_origin_in_plain_words() {
+        let item = |source, scope: &str| StartupItem {
+            name: "x".into(),
+            source,
+            scope: scope.into(),
+            enabled: true,
+            command: String::new(),
+            location: String::new(),
+            toggle: None,
+        };
+        assert_eq!(item(StartupSource::Registry, "CurrentUser").origin(), "Your account");
+        assert_eq!(item(StartupSource::Registry, "AllUsers").origin(), "All users");
+        assert_eq!(item(StartupSource::Registry, "AllUsers (32-bit)").origin(), "All users (32-bit)");
+        assert_eq!(item(StartupSource::Folder, "CurrentUser").origin(), "Your Startup folder");
+        assert_eq!(item(StartupSource::Folder, "AllUsers").origin(), "Startup folder, all users");
+        assert_eq!(item(StartupSource::ScheduledTask, "AllUsers").origin(), "Scheduled task");
     }
 
     #[test]
@@ -628,6 +718,37 @@ mod tests {
         assert_eq!(s.crashes[0].provider, "BugCheck", "newest first");
         assert_eq!(s.disk_errors, 1);
         assert!(s.verdict.contains("twice"), "{}", s.verdict);
+
+        let count = |e: Vec<EventRecord>| EventSummary::summarize(7, e).crashes.len();
+        // One blue screen, logged as 41 and then 1001, listed in either order.
+        assert_eq!(count(vec![shutdown(62, 0xD1), bugcheck("BugCheck", 60, 0xD1)]), 1);
+        assert_eq!(count(vec![bugcheck("BugCheck", 60, 0xD1), shutdown(62, 0xD1)]), 1);
+        // A 41 logged after the 1001 is a later start: two.
+        assert_eq!(count(vec![bugcheck("BugCheck", 62, 0xD1), shutdown(60, 0xD1)]), 2);
+        assert_eq!(
+            count(vec![
+                shutdown(62, 0x3B),
+                bugcheck("Microsoft-Windows-WER-SystemErrorReporting", 61, 0x3B)
+            ]),
+            1
+        );
+        // A blue screen, then a power loss ten minutes later: two.
+        assert_eq!(count(vec![shutdown(70, 0xD1), bugcheck("BugCheck", 68, 0xD1), shutdown(60, 0)]), 2);
+        // Two blue screens close together: two.
+        assert_eq!(
+            count(vec![
+                shutdown(70, 0xD1),
+                bugcheck("BugCheck", 69, 0xD1),
+                shutdown(64, 0xD1),
+                bugcheck("BugCheck", 63, 0xD1)
+            ]),
+            2
+        );
+        // A 41 with no stop code on its own: one.
+        assert_eq!(count(vec![shutdown(60, 0)]), 1);
+        // Only 1001 means a blue screen; the providers' other events don't count.
+        assert_eq!(count(vec![event("BugCheck", 1003, 60)]), 0);
+        assert_eq!(count(vec![event("Microsoft-Windows-WER-SystemErrorReporting", 1018, 60)]), 0);
 
         let quiet = EventSummary::summarize(7, vec![event("disk", 7, 1)]);
         assert!(quiet.crashes.is_empty());

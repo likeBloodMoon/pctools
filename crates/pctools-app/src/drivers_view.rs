@@ -166,8 +166,7 @@ pub fn view(v: &mut DriversView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     ui.horizontal(|ui| {
         ui.label(RichText::new(format!("{} drivers, {third} from outside Windows.", list.len())).color(pal.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui::checkbox(ui, &mut v.show_windows, true);
-            ui.label(RichText::new("Show Windows' own").color(pal.text2));
+            ui::check_label(ui, &mut v.show_windows, "Show Windows' own");
         });
     });
     ui.add_space(6.0);

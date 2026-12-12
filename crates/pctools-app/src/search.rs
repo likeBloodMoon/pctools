@@ -43,7 +43,7 @@ fn page_words(p: Page) -> &'static str {
             "system report secure boot certificates activation devices memory ram exclusions defender bitlocker firewall battery"
         }
         Page::Maintenance => "clean cleanup temp cache recycle bin browser profile",
-        Page::Diagnose => "crash blue screen bsod freeze start-up boot slow sleep battery drain",
+        Page::Diagnose => "crash blue screen bsod freeze startup start-up boot slow sleep battery drain",
         Page::Repair => "dism sfc chkdsk restore point fix windows update reset print wmi clock",
         Page::Network => "dns wifi wi-fi speed test ping latency bufferbloat traceroute router internet",
         Page::Tweaks => "settings privacy telemetry ads",
@@ -241,6 +241,8 @@ impl Search {
                         .hint_text("Find a page, tweak or help page")
                         .frame(egui::Frame::NONE)
                         .font(egui::FontId::proportional(17.0))
+                        // Centred on the icon; without a frame the text sits at the top.
+                        .align(egui::Align2::LEFT_CENTER)
                         .desired_width(f32::INFINITY),
                 );
                 if edit.changed() {
@@ -258,11 +260,7 @@ impl Search {
                 let e = &self.entries[*i];
                 let selected = row == self.selected;
                 let r = egui::Frame::new()
-                    .fill(if selected {
-                        pal.accent.gamma_multiply(if pal.dark { 0.22 } else { 0.12 })
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    })
+                    .fill(if selected { pal.accent_wash() } else { egui::Color32::TRANSPARENT })
                     .corner_radius(theme::CONTROL_RADIUS)
                     .inner_margin(egui::Margin::symmetric(10, 7))
                     .show(ui, |ui| {
@@ -275,7 +273,7 @@ impl Search {
                             );
                             ui.label(RichText::new(&e.title).color(pal.text));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(RichText::new(&e.kind).small().color(pal.text3));
+                                ui.label(RichText::new(&e.kind).small().color(if selected { pal.text2 } else { pal.text3 }));
                             });
                         });
                     })
@@ -290,7 +288,16 @@ impl Search {
                 }
             }
             ui.add_space(6.0);
-            ui.label(RichText::new("↑ ↓ to pick · Enter to open · Esc to close").small().color(pal.text3));
+            // Phosphor's arrows: Segoe UI has ↑ and ↓, but not every fallback font does.
+            ui.label(
+                RichText::new(format!(
+                    "{} {} to pick · Enter to open · Esc to close",
+                    icon::ARROW_UP,
+                    icon::ARROW_DOWN
+                ))
+                .small()
+                .color(pal.text3),
+            );
         });
         if chosen.is_some() || escape || response.should_close() {
             self.open = false;
