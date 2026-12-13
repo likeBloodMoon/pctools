@@ -45,7 +45,7 @@ Riskier features come later, and each version stops for testing before the next 
 - A Windows 11 readiness check for Windows 10 PCs. ✅
 - Driver list with age and signer, and a one-click driver backup and restore. ✅
 
-### v0.10: Smooth
+### v0.10: Smooth ✅
 
 - A duplicate file finder that never counts hard links twice and never downloads cloud-only files. ✅
 - A latency and throttling check for audio crackle and stutter. ✅

@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.10.0 (in progress)
+## 0.10.0
+
+This release also brings everything listed under 0.9.0 and 0.8.0 below, which were not released on their own.
 
 - **Identical files** on Storage: finds files with exactly the same bytes under a folder (your user folder unless you pick another), largest waste first, with what keeping one of each would free. Same-size files are narrowed by their first and last few KB, then read side by side and compared byte for byte, so a match is never a hash guess. Several names for one file (hard links) are listed together and count once; a file with more names than the search found is asked for all of them, so names outside the folder are shown and the file isn't counted as space you'd get back. Files only in OneDrive or another cloud, and files marked offline, are counted and never opened, and every file is opened as the name itself and never recalled, so nothing is downloaded and a link that takes a file's name isn't followed; Windows still hands over the real bytes of files it compressed. The space you could get back is what the copies take on disk, so compressed and sparse copies count for what they really free. Links and junctions aren't followed, a file that changes while it's read is left out, and Windows, Program Files, ProgramData, the Recycle Bin and System Volume Information are left out, compared by real path so a short name or a junction doesn't get around them. Each copy shows in Explorer or copies its path; nothing is deleted. Stop keeps the groups already compared. CLI: `duplicates`.
 - **Stutter**, a new tab on Diagnose, for sound that crackles and games or video that stutter. It measures for 15 seconds, with live progress and Stop, while you play what stutters: how late a high-priority program thread wakes from a 1 ms timer, how much of each processor's time drivers take (DPCs and interrupts, every processor group), each processor's speed against its rated speed and any limit on it, the power plan's maximum processor state, battery and energy saver, the firmware's speed limits from the last 7 days, and memory. It then says in one sentence whether something held programs up or slowed the processor down, judging delays against Windows' 10 ms sound blocks and the 2.7 ms smallest block of its HD Audio driver, with a finding and a help page for each cause. It needs no administrator rights, only reads, and never names a driver it didn't measure. CLI: `latency`.
@@ -13,7 +15,9 @@
 - **One way to say "needs administrator"**: the row has a "Needs admin" badge, with the reason on hover and for screen readers, and what would change Windows is disabled with the reason beside it, on Maintenance, Tweaks, Network, Repair, Storage and Software. Seeing a preview needs no rights on Network and Tweaks alike; on Maintenance such items stay picked, are counted as skipped and are skipped by the run, so a profile saved without admin keeps them. A preview of a change looks the same on Network and Tweaks, inside its row with Apply and Cancel, and "Reset the network stack" has a section of its own. Every plan-first button says Preview, and every refresh says Check again, at the top right.
 - **Smaller things**: Storage lists the scan right under the drives; Windows.old says "None" when there is none, and "Not yet", with its real size, until it can be removed; a drive has the same colour in its meter and in the chart, and chart bars use the status colours; dates PC Tools writes read "12 Dec 2026", with the weekday only over a day's entries (schedule times stay as Task Scheduler gives them, in the PC's own date format); History shows each change with its page's icon; within a row, Tab goes left to right; stat tiles that open nothing are no Tab stop; Identical files and Stutter use the same controls as the rest of the app.
 
-## 0.9.0 (in progress)
+## 0.9.0
+
+Released as part of 0.10.0.
 
 - **Step by step**: every Windows Update install, app update, app removal, repair and cleanup has a small arrow under it that opens its steps as a timeline: what ran, for how long, how far along it is, what it found and what the tool printed. It opens by itself when a step fails, and "Copy all" puts the whole run on the clipboard.
 - **Windows and hardware**, a new part of Health, reported beside the score without changing it. Each part is read on its own and says why when it can't be:
@@ -49,6 +53,8 @@
 - **Pages agree with each other**: the Dashboard, Health and Diagnose count crashes by one rule. Windows logs a blue screen twice, as an unexpected restart and as a stop-error report; the two count once when they name the same stop code within the same start, and a power loss or hard freeze right after a blue screen still counts on its own. The Startup chart's line is the same "usual" start the verdict gives, and the speed test's chart legend shows the same results as the tiles under it.
 
 ## 0.8.0
+
+Released as part of 0.10.0.
 
 - **Storage** reads an NTFS drive's file table directly as administrator, so a whole drive takes seconds instead of minutes. Folders are walked first and switch to the table if the walk takes more than 3 seconds: on a CI runner, Program Files took 113 s to walk and 6 s from the table, with totals within 0.2%. A file with several hard links counts once, under its first name inside what you scanned. Without admin rights, on FAT or exFAT drives and on network shares it walks the folders as before, and the result says which way it was read.
 - **Storage** reads only the parts of the file table that are in use, and decodes a name only when the report can show it. Drives that once held many more files than they do now gain the most.
