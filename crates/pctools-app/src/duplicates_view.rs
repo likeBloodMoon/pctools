@@ -36,11 +36,13 @@ pub struct DuplicatesView {
     pub(crate) open: HashSet<PathBuf>,
     /// Each group row's height when last drawn, to lay out only those in view.
     heights: Vec<f32>,
-    /// Where the list was drawn and the ? before it, to tell whether
-    /// keyboard focus is in it (typing in the folder field isn't).
-    area: egui::Rect,
-    help: Option<egui::Id>,
-    keyboard_in: bool,
+    /// The rows drawn last frame and where, to find the one keyboard focus
+    /// is in.
+    drawn: Vec<(usize, egui::Rangef)>,
+    /// Rows drawn even out of view, so Tab and Shift+Tab always have the
+    /// next row to move to: the focused one and its neighbours, and both
+    /// ends of the list for focus coming in from the ? or from below.
+    near: Vec<usize>,
 }
 
 impl DuplicatesView {
@@ -57,9 +59,8 @@ impl DuplicatesView {
             previous: None,
             open: HashSet::new(),
             heights: Vec::new(),
-            area: egui::Rect::NOTHING,
-            help: None,
-            keyboard_in: false,
+            drawn: Vec::new(),
+            near: Vec::new(),
         };
         if demo::enabled() {
             // Screenshots: a finished search, with the group that has a
@@ -81,6 +82,16 @@ impl DuplicatesView {
         if was_running && !self.job.is_running() {
             self.heights.clear();
         }
+    }
+
+    /// The group row keyboard focus is in. The focused widget's place and
+    /// the rows' are both from the frame before, so scrolling moves them alike.
+    fn focused_row(&self, ctx: &egui::Context) -> Option<usize> {
+        let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id))?;
+        self.drawn
+            .iter()
+            .find(|(_, r)| r.contains(focused.rect.center().y))
+            .map(|&(i, _)| i)
     }
 
     pub fn busy(&self) -> bool {
@@ -129,13 +140,16 @@ fn start(v: &mut DuplicatesView, ctx: &egui::Context, logger: &Arc<Logger>) {
 
 pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
     v.poll();
-    // Both rects are from the frame before, so scrolling moves them alike.
-    let focused = ui.ctx().memory(|m| m.focused()).and_then(|id| ui.ctx().read_response(id));
-    v.keyboard_in = focused.is_some_and(|r| v.area.intersects(r.rect) || Some(r.id) == v.help);
+    v.near.clear();
+    if let Some(i) = v.focused_row(ui.ctx()) {
+        v.near.extend([i.saturating_sub(1), i, i + 1]);
+    }
+    if ui.ctx().memory(|m| m.focused()).is_some() {
+        v.near.extend([0, usize::MAX]);
+    }
     let running = v.job.is_running();
 
     let mut go = false;
-    let mut help = None;
     ui::revealed(ui, &["storage/duplicates"], |ui| {
         ui::section(ui, "Identical files");
         ui::card(ui, |ui| {
@@ -177,7 +191,7 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
                         } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
                             go = true;
                         }
-                        help = Some(ui::help_button(ui, HELP).id);
+                        ui::help_button(ui, HELP);
                     },
                 );
                 go |= entered;
@@ -205,13 +219,10 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
             ui::info_bar(ui, Level::Info, "Last result", "Shown until the search that is running finishes.");
             ui.add_space(4.0);
         }
-        let top = ui.cursor().min;
         groups(v, ui, &found);
-        v.area = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right(), ui.cursor().top()));
     } else {
-        v.area = egui::Rect::NOTHING;
+        v.drawn.clear();
     }
-    v.help = help;
 }
 
 /// What the search is doing, or what it found, under the controls.
@@ -327,35 +338,38 @@ fn status(v: &DuplicatesView, ui: &mut Ui, is_admin: bool) {
     }
 }
 
-/// The groups, laying out only the rows in view: a big folder can have
-/// thousands. Rows not drawn this frame keep the height they last had.
-/// While keyboard focus is in the section every row is drawn, so Tab can
-/// walk the whole list and the page follows it.
+/// The groups, laying out only the rows in view and those keyboard focus
+/// needs: a big folder can have thousands. Rows not drawn this frame keep
+/// the height they last had.
 fn groups(v: &mut DuplicatesView, ui: &mut Ui, found: &Duplicates) {
-    if v.heights.len() != found.groups.len() {
-        v.heights = vec![64.0; found.groups.len()];
+    let n = found.groups.len();
+    if v.heights.len() != n {
+        v.heights = vec![64.0; n];
     }
     let view = ui.clip_rect();
-    let mut y = ui.cursor().top();
-    let mut first = found.groups.len();
-    for (i, h) in v.heights.iter().enumerate() {
-        if y + h >= view.top() {
-            first = i;
-            break;
+    // usize::MAX stands for the last row: the count isn't known before here.
+    let near: Vec<usize> = v.near.drain(..).map(|k| k.min(n.saturating_sub(1))).collect();
+    v.drawn.clear();
+    // Rows skipped since the last one drawn, added as one space.
+    let mut skipped = 0.0;
+    for i in 0..n {
+        let top = ui.cursor().top() + skipped;
+        let in_view = top + v.heights[i] >= view.top() && top <= view.bottom();
+        if !in_view && !near.contains(&i) {
+            skipped += v.heights[i];
+            continue;
         }
-        y += h;
-    }
-    let every = v.keyboard_in;
-    let first = if every { 0 } else { first };
-    ui.add_space(v.heights[..first].iter().sum());
-    let mut last = first;
-    while last < found.groups.len() && (every || ui.cursor().top() <= view.bottom()) {
+        ui.add_space(skipped);
+        skipped = 0.0;
         let top = ui.cursor().top();
-        ui.push_id(last, |ui| group_row(v, ui, &found.groups[last]));
-        v.heights[last] = ui.cursor().top() - top;
-        last += 1;
+        // An id of its own, not counted from the rows before it: those
+        // come and go, and keyboard focus must stay on the same widget.
+        let id = ui.scope_id().with(("group", i));
+        ui.scope_builder(egui::UiBuilder::new().scope_id(id), |ui| group_row(v, ui, &found.groups[i]));
+        v.heights[i] = ui.cursor().top() - top;
+        v.drawn.push((i, egui::Rangef::new(top, ui.cursor().top())));
     }
-    ui.add_space(v.heights[last..].iter().sum());
+    ui.add_space(skipped);
     ui.add_space(4.0);
     ui::caption(
         ui,
@@ -567,6 +581,83 @@ fn elide_middle(ui: &Ui, text: &str, font: &FontId, width: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{LaunchOptions, Page, PcToolsApp};
+    use crate::theme::ThemeChoice;
+
+    /// Tab and Shift+Tab walk a long list without losing focus, the page
+    /// follows, and only the rows in view and next to focus are laid out.
+    #[test]
+    fn tab_walks_a_long_list_laying_out_only_rows_near_focus() {
+        let ctx = egui::Context::default();
+        let mut app = PcToolsApp::with_context(
+            &ctx,
+            LaunchOptions {
+                theme: ThemeChoice::Dark,
+                page: Page::Storage,
+            },
+        );
+        let mut found = demo::duplicates();
+        let one = found.groups[0].clone();
+        found.groups = (0..2000)
+            .map(|i| {
+                let mut g = one.clone();
+                g.files.iter_mut().for_each(|m| m.names[0].push(i.to_string()));
+                g
+            })
+            .collect();
+        app.duplicates.job = Job::Done(Ok(Arc::new(found)));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let mut time = 0.0;
+        let mut frame = |app: &mut PcToolsApp, tab: Option<bool>| {
+            time += 1.0 / 60.0;
+            let events = tab
+                .map(|shift| egui::Event::Key {
+                    key: egui::Key::Tab,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE },
+                })
+                .into_iter()
+                .collect();
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.draw(ui));
+            out.textures_delta.clear();
+        };
+        let mut step = |app: &mut PcToolsApp, shift: bool| {
+            frame(app, Some(shift));
+            for _ in 0..8 {
+                frame(app, None);
+            }
+            let id = ctx.memory(|m| m.focused()).expect("focus kept");
+            let rect = ctx.read_response(id).expect("focused widget drawn").rect;
+            (app.duplicates.focused_row(&ctx), rect)
+        };
+        let mut row = None;
+        for _ in 0..200 {
+            row = step(&mut app, false).0;
+            if row.is_some() {
+                break;
+            }
+        }
+        assert_eq!(row, Some(0), "Tab reaches the first group");
+        for want in 1..60 {
+            let (row, rect) = step(&mut app, false);
+            assert_eq!(row, Some(want));
+            assert!(screen.contains_rect(rect), "the page follows: {rect:?}");
+            assert!(app.duplicates.drawn.len() < 20, "{} rows laid out", app.duplicates.drawn.len());
+        }
+        for want in (40..59).rev() {
+            let (row, rect) = step(&mut app, true);
+            assert_eq!(row, Some(want));
+            assert!(screen.contains_rect(rect), "the page follows: {rect:?}");
+        }
+    }
 
     #[test]
     fn places_name_at_most_two_folders() {
