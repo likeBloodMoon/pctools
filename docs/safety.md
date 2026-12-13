@@ -1,0 +1,37 @@
+# Safety and trust
+
+[← Back to the README](../README.md)
+
+## Safety
+
+- Nothing is deleted without a preview. In the window, **Clean now** only exists for a finished preview of exactly what is ticked; a preview you stopped halfway doesn't count.
+- Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers, a network reset) are never part of a profile. In the window you also have to tick "I understand this cannot be undone", and on the command line you have to add `--yes`.
+- Every change goes into the journal with its value before and after. Tweaks, services, startup apps, DNS, removed apps and schedules can be undone from History, and only while nothing else has changed them since.
+- Repairs and resets take a restore point first and stop if one can't be created, unless you choose otherwise in a separate tick box or with `--no-restore-point`.
+- Service changes and app removal work from allowlists, each with a refusal list that wins: services that break Windows, and apps you need to get anything back (the Store, App Installer) or to stay safe.
+- Security settings are reported and never changed. A maintenance tool that turns off your antivirus looks exactly like malware.
+- No telemetry, no accounts, nothing running in the background. PC Tools only goes online when you ask it to, and these are all the places it can reach:
+  - the network check: the addresses Windows' own connection test uses (`www.msftconnecttest.com`, `dns.msftncsi.com`), 1.1.1.1 and 8.8.8.8, and the public DNS servers it compares
+  - the speed test: Cloudflare's speed test servers
+  - the Software page: Microsoft, through Windows Update and winget
+  - a Store page you open to get an app back
+- Windows tools such as DISM, netsh and ipconfig are started from `System32` by full path, never by bare name, so a file with the same name sitting next to `pctools.exe` can't run in their place.
+- Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB.
+
+## Code signing policy
+
+Releases are built only by this repository's Release workflow, from the tagged source, with the toolchain pinned in `rust-toolchain.toml` and dependencies locked by `Cargo.lock`. Each release lists SHA-256 hashes and carries a build provenance attestation, so anyone can check a file came from that workflow:
+
+```powershell
+gh attestation verify pctools.exe --repo likeBloodMoon/pctools
+```
+
+Signing is being set up through a free open-source code signing program. Once it is, every release will be signed, and each signing will be approved by hand by the maintainer, [@likeBloodMoon](https://github.com/likeBloodMoon). The program's certificate will be named here.
+
+Found a security problem? See [SECURITY.md](../SECURITY.md).
+
+## Speed
+
+Every check in the health report runs at the same time, so the report takes as long as its slowest check rather than the sum of all of them. `pctools-cli health` prints which check was slowest, and the JSON output has a timing for each one.
+
+The storage scan reads directories on several threads from one shared queue. A user profile is lopsided, with AppData often holding most of the files, and the shared queue keeps every thread busy instead of leaving one stuck on the biggest folder. It doesn't follow links or junctions, so nothing is counted twice and it can't loop. On a test tree of 194,000 files it finished in 0.16 seconds, about twice as fast as `du` on the same machine. You can stop a scan at any point and keep the partial totals.
