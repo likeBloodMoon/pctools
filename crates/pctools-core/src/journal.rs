@@ -191,9 +191,15 @@ impl Journal {
     }
 
     /// Writes a result down if it changed something. Previews, skips and
-    /// failures change nothing and are left out. Returns the entry written.
+    /// failures change nothing and are left out, and so is an action that
+    /// refused to start without admin rights: it says so as a warning, so
+    /// the run reads as not done, but nothing was touched. Returns the entry
+    /// written.
     pub fn record(&self, result: &ActionResult, title: &str, undo: Option<Undo>) -> Option<Entry> {
-        if result.mode != Mode::Apply || !matches!(result.status, Status::Success | Status::Warning) {
+        if result.mode != Mode::Apply
+            || !matches!(result.status, Status::Success | Status::Warning)
+            || result.detail == crate::cleanup::NEEDS_ADMIN
+        {
             return None;
         }
         self.append(Entry {
@@ -270,6 +276,8 @@ mod tests {
                 }),
             )
             .unwrap();
+        let refused = ActionResult::simple("old", Mode::Apply, Status::Warning, crate::cleanup::NEEDS_ADMIN);
+        assert!(j.record(&refused, "Previous Windows installation", None).is_none());
         let b = j.record(&result(Mode::Apply, Status::Warning), "Cleaned temp files", None).unwrap();
         assert_eq!((a.seq, b.seq), (1, 2));
         let r = j.read();

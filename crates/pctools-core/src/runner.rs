@@ -239,6 +239,23 @@ mod tests {
     }
 
     #[test]
+    fn history_keeps_what_ran_and_not_what_needed_admin() {
+        let dir = std::env::temp_dir().join(format!("pctools-runner-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let journal = || crate::journal::Journal::at(dir.join("journal.jsonl"));
+        let logger = Logger::at(None).with_journal(Some(journal()));
+        let admin = crate::cleanup::CleanupAction::new("old", "Old", "old", Box::new(Vec::new)).needs_admin();
+        let reg = registry();
+        let temp = select(&reg, &["temp"], false).unwrap();
+        let chosen: Vec<&dyn Action> = vec![&admin, temp[0]];
+        let results = run(&chosen, Mode::Apply, &ActionContext::new(false), &logger, |_, _| {});
+        assert_eq!(results[0].detail, crate::cleanup::NEEDS_ADMIN);
+        let titles: Vec<String> = journal().read().entries.into_iter().map(|e| e.title).collect();
+        assert_eq!(titles, ["temp"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn totals_and_exit_codes() {
         let reg = registry();
         let chosen = select(&reg, &["temp", "warny"], false).unwrap();
