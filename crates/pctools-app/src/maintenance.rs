@@ -514,7 +514,8 @@ pub fn footer(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Log
                 ui::caption(
                     ui,
                     &if skipped > 0 {
-                        format!("{} selected · {skipped} need admin and will be skipped", m.selected.len())
+                        let verb = if skipped == 1 { "needs" } else { "need" };
+                        format!("{} selected · {skipped} {verb} admin and will be skipped", m.selected.len())
                     } else {
                         format!("{} selected", m.selected.len())
                     },
@@ -538,6 +539,8 @@ pub fn footer(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Log
             .iter()
             .filter_map(|id| m.action(id))
             .filter(|a| a.risk() == Risk::ByNameOnly)
+            // Without admin the run skips these, so there is nothing to agree to.
+            .filter(|a| is_admin || !a.needs_admin())
             .map(|a| a.title())
             .collect();
         if total > 0 {

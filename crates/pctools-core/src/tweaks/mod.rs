@@ -296,7 +296,12 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
     };
     if current == if on { State::On } else { State::Off } {
         result.status = Status::Skipped;
-        result.detail = if on { "Already applied." } else { "Not applied already." }.into();
+        result.detail = if on {
+            "Already applied."
+        } else {
+            "Not applied, so there is nothing to revert."
+        }
+        .into();
         return result;
     }
 

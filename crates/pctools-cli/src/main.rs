@@ -268,11 +268,11 @@ enum StartupCommand {
 
 #[derive(Subcommand)]
 enum TweakCommand {
-    /// Every tweak and whether it is on.
+    /// Every tweak and whether it is applied.
     List,
-    /// Turn tweaks on, by id.
+    /// Apply tweaks, by id.
     On { ids: Vec<String> },
-    /// Turn tweaks off: back to what was there before PC Tools turned them on.
+    /// Revert tweaks: back to what was there before PC Tools applied them.
     Off { ids: Vec<String> },
 }
 

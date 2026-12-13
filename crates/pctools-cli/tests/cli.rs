@@ -459,6 +459,11 @@ fn tweaks_and_services_by_id_only() {
     let rows: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
     assert!(rows.as_array().unwrap().len() >= 30);
     assert!(rows.as_array().unwrap().iter().any(|r| r["id"] == "file-extensions"));
+    // The text says applied or not, as the window does, not [on]/[off].
+    let out = cli().args(["tweaks", "list"]).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("Apply with 'pctools-cli tweaks on <id>'"), "{text}");
+    assert!(!text.contains("[on") && !text.contains("[off"), "{text}");
 
     let out = cli().args(["tweaks", "on", "no-such-tweak"]).output().unwrap();
     assert_eq!(out.status.code(), Some(2));

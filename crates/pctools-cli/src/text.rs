@@ -396,10 +396,16 @@ pub fn tweak_list(rows: &[crate::TweakRow]) -> String {
             let _ = writeln!(out, "\n{}", r.category);
             category = Some(r.category);
         }
+        // The window's words: "[on] Turn off Fast Startup" reads both ways.
+        let state = match r.state.as_str() {
+            "on" => "Applied",
+            "off" => "Not applied",
+            "partly" => "Partly applied",
+            _ => "Unknown",
+        };
         let _ = writeln!(
             out,
-            "  [{:<6}] {:<24} {}{}",
-            r.state,
+            "  {state:<14} {:<24} {}{}",
             r.id,
             r.title,
             if r.needs_admin { " (admin)" } else { "" }
@@ -407,7 +413,7 @@ pub fn tweak_list(rows: &[crate::TweakRow]) -> String {
     }
     let _ = writeln!(
         out,
-        "\nTurn on with 'pctools-cli tweaks on <id>', off with 'tweaks off <id>'; add --preview first to see every value."
+        "\nApply with 'pctools-cli tweaks on <id>', revert with 'tweaks off <id>'; add --preview first to see every value."
     );
     out
 }
@@ -1220,5 +1226,25 @@ mod tests {
         assert!(heard(1).contains("1 network heard."), "{}", heard(1));
         assert!(heard(2).contains("2 networks heard."), "{}", heard(2));
         assert!(heard(0).contains("0 networks heard."), "{}", heard(0));
+    }
+
+    #[test]
+    fn tweaks_say_applied_or_not() {
+        let row = |state: &str| crate::TweakRow {
+            id: "fast-startup",
+            title: "Turn off Fast Startup",
+            category: "Power",
+            state: state.into(),
+            needs_admin: true,
+        };
+        let out = tweak_list(&[row("on"), row("off"), row("partly"), row("?")]);
+        assert!(
+            out.contains("  Applied        fast-startup             Turn off Fast Startup (admin)"),
+            "{out}"
+        );
+        assert!(out.contains("  Not applied    fast-startup"), "{out}");
+        assert!(out.contains("  Partly applied fast-startup"), "{out}");
+        assert!(out.contains("  Unknown        fast-startup"), "{out}");
+        assert!(!out.contains("[on"), "{out}");
     }
 }

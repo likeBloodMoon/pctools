@@ -412,16 +412,19 @@ fn tweak_details(t: &mut TweaksPage, ui: &mut Ui, tw: &tweaks::Tweak, logger: &L
         ui.add_space(14.0);
         ui.label(RichText::new("What it writes").font(crate::theme::semibold(14.0)).color(pal.text));
         ui.add_space(4.0);
+        // A long registry path wraps rather than widening the details past
+        // the row; the other two columns hold short values.
         egui::Grid::new(("writes", tw.id))
             .num_columns(3)
             .spacing([24.0, 6.0])
+            .max_col_width((ui.available_width() - 260.0).max(160.0))
             .show(ui, |ui| {
                 ui.label(RichText::new("Registry value").small().color(pal.text3));
                 ui.label(RichText::new("Applied").small().color(pal.text3));
                 ui.label(RichText::new("Windows' default").small().color(pal.text3));
                 ui.end_row();
                 for s in tw.settings {
-                    ui.label(RichText::new(s.path()).monospace().size(12.0).color(pal.text2));
+                    ui.add(egui::Label::new(RichText::new(s.path()).monospace().size(12.0).color(pal.text2)).wrap());
                     ui.label(RichText::new(s.on.label()).color(pal.text));
                     ui.label(RichText::new(s.off.label()).color(pal.text2));
                     ui.end_row();

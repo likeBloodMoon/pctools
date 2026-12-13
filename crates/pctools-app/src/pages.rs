@@ -108,11 +108,24 @@ const SECURITY: &str = "health/security";
 /// The findings the Dashboard lists: a drive that is only getting tight is
 /// left to the Drives list right under them, which says the same.
 fn dashboard_findings(report: &HealthReport) -> Vec<&Finding> {
-    report
-        .findings
-        .iter()
-        .filter(|f| !(f.help() == "health/low-space" && f.severity == Severity::Info))
-        .collect()
+    report.findings.iter().filter(|f| on_dashboard(f)).collect()
+}
+
+fn on_dashboard(f: &Finding) -> bool {
+    !(f.help() == "health/low-space" && f.severity == Severity::Info)
+}
+
+/// What the Health card lists: the findings its headline counts, so the
+/// two add up, and how many notes the Dashboard shows besides. The
+/// headline (`health::summarize`) counts what needs attention, or the
+/// notes when nothing does.
+fn hero_findings(findings: &[Finding]) -> (Vec<&Finding>, usize) {
+    let urgent: Vec<&Finding> = findings.iter().filter(|f| f.severity != Severity::Info).collect();
+    if urgent.is_empty() {
+        return (findings.iter().collect(), 0);
+    }
+    let notes = findings.iter().filter(|f| f.severity == Severity::Info && on_dashboard(f)).count();
+    (urgent, notes)
 }
 
 pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
@@ -874,7 +887,7 @@ pub fn health(app: &mut PcToolsApp, ui: &mut Ui) {
 /// each with a link to its row, and Check again.
 fn health_hero(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport, go: &mut Option<Target>) {
     let pal = p();
-    let findings = dashboard_findings(report);
+    let (findings, notes) = hero_findings(&report.findings);
     let worst = findings.first().map(|f| widgets::severity_level(f.severity));
     let tint = match worst {
         Some(l) if l != Level::Info => l.color(),
@@ -930,10 +943,17 @@ fn health_hero(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport, go: &mu
                 });
             });
         }
-        if findings.len() > SHOWN {
+        let more = findings.len().saturating_sub(SHOWN);
+        let rest = match (more, pctools_core::format::count(notes as u64, "note")) {
+            (0, _) if notes == 0 => None,
+            (0, notes) => Some(format!("{notes} on the Dashboard")),
+            (m, _) if notes == 0 => Some(format!("{m} more on the Dashboard")),
+            (m, notes) => Some(format!("{m} more and {notes} on the Dashboard")),
+        };
+        if let Some(rest) = rest {
             ui.horizontal(|ui| {
                 ui.add_space(40.0);
-                if ui::link(ui, &format!("{} more on the Dashboard", findings.len() - SHOWN)).clicked() {
+                if ui::link(ui, &rest).clicked() {
                     *go = Some(Target::Page(Page::Dashboard));
                 }
             });
@@ -1193,6 +1213,28 @@ mod tests {
             message: message.into(),
             next_step: String::new(),
         }
+    }
+
+    #[test]
+    fn the_health_card_lists_what_its_headline_counts() {
+        let low_space = Finding {
+            severity: Severity::Info,
+            area: "Disk".into(),
+            message: "Drive D: has 12% free".into(),
+            next_step: String::new(),
+        };
+        let mut all = vec![finding(Severity::Critical, "Security", "a")];
+        all.extend((0..4).map(|_| finding(Severity::Warning, "Updates", "b")));
+        all.extend((0..2).map(|_| finding(Severity::Info, "System", "c")));
+        all.push(low_space.clone());
+        let (rows, notes) = hero_findings(&all);
+        assert_eq!(pctools_core::health::summarize(&all), "1 needing attention now, 4 worth looking at");
+        assert_eq!((rows.len(), notes), (5, 2));
+
+        let quiet = vec![finding(Severity::Info, "System", "c"), low_space];
+        let (rows, notes) = hero_findings(&quiet);
+        assert_eq!(pctools_core::health::summarize(&quiet), "2 minor notes");
+        assert_eq!((rows.len(), notes), (2, 0));
     }
 
     /// One of each finding core writes, by area and wording (health::score
