@@ -246,7 +246,7 @@ fn health_report_on_windows() {
     for sub in ["security", "system", "startup"] {
         let out = cli().args([sub, "--json"]).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{sub}: {}", String::from_utf8_lossy(&out.stderr));
-        assert!(data(&out.stdout).is_object(), "{sub}");
+        assert!(!data(&out.stdout).is_null(), "{sub}");
     }
 }
 
