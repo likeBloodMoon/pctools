@@ -1,12 +1,12 @@
 ---
-// The site title with the current version beside it, linking to what changed.
+// The site title with the current version beside it.
 import Default from "@astrojs/starlight/components/SiteTitle.astro";
 import meta from "../generated/meta.json";
 ---
 
 <div class="title-row">
   <Default />
-  <a class="version" href="/changelog/" title="What changed">v{meta.version}</a>
+  <a class="version" href="/changelog/" title="What changed in this version">{meta.version}</a>
 </div>
 
 <style>
@@ -16,15 +16,16 @@ import meta from "../generated/meta.json";
     gap: 0.6rem;
   }
   .version {
-    font-size: 0.7rem;
-    font-weight: 600;
-    padding: 0.15rem 0.5rem;
-    border-radius: 999px;
+    font-size: var(--sl-text-xs);
+    font-variant-numeric: tabular-nums;
+    padding: 0.1rem 0.45rem;
+    border-radius: 4px;
     text-decoration: none;
-    color: var(--sl-color-accent-high);
-    background: var(--sl-color-accent-low);
-    border: 1px solid color-mix(in srgb, var(--sl-color-accent) 40%, transparent);
-    white-space: nowrap;
+    color: var(--sl-color-gray-3);
+    border: 1px solid var(--sl-color-gray-5);
+  }
+  .version:hover {
+    color: var(--sl-color-white);
   }
   @media (max-width: 30rem) {
     .version {

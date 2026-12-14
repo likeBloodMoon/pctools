@@ -1,76 +1,93 @@
 ---
-// The closing call to action: the download, and how to check it.
-import { Icon } from "@astrojs/starlight/components";
+// The last section: the two downloads and where to read more.
 import meta from "../generated/meta.json";
 const latest = "https://github.com/likeBloodMoon/pctools/releases/latest/download";
 ---
 
 <section class="get">
-  <h2>Try it on your PC</h2>
-  <p>Download one file and double-click it. Nothing is installed, and nothing changes until you've seen a preview.</p>
-  <div class="row">
-    <a class="btn primary" href={`${latest}/pctools.exe`}><Icon name="download" size="1.1em" /> pctools.exe</a>
-    <a class="btn" href={`${latest}/pctools-cli.exe`}><Icon name="seti:powershell" size="1.1em" /> pctools-cli.exe</a>
+  <div>
+    <h2>Download PC Tools</h2>
+    <p>
+      Version {meta.version} for 64-bit Windows 10 and 11. One file, nothing to install, and nothing changes until you've
+      seen a preview.
+    </p>
   </div>
-  <p class="small">
-    Version {meta.version} for Windows 10 and 11, 64-bit ·
-    <a href="/download/">Scoop, checksums and SmartScreen</a>
-  </p>
+  <div class="row">
+    <a class="btn primary" href={`${latest}/pctools.exe`}>pctools.exe <small>the app</small></a>
+    <a class="btn" href={`${latest}/pctools-cli.exe`}>pctools-cli.exe <small>command line</small></a>
+    <a class="plain" href="/download/">Scoop, checksums and the SmartScreen warning</a>
+  </div>
 </section>
 
 <style>
   .get {
-    margin-top: clamp(4rem, 10vw, 7rem) !important;
-    padding: clamp(2rem, 6vw, 3.5rem);
-    border-radius: 20px;
-    text-align: center;
-    border: 1px solid color-mix(in srgb, var(--sl-color-accent) 35%, transparent);
-    background:
-      radial-gradient(40rem 16rem at 50% 0%, color-mix(in srgb, #7c3aed 28%, transparent), transparent 70%),
-      var(--sl-color-black);
+    display: grid;
+    gap: 1.5rem;
+    align-items: center;
+    margin: 1rem 0 0 !important;
+    padding: clamp(1.5rem, 4vw, 2.5rem);
+    border-radius: var(--radius);
+    border: 1px solid var(--sl-color-gray-5);
+    background: var(--sl-color-gray-6);
+  }
+  @media (min-width: 60rem) {
+    .get {
+      grid-template-columns: 1fr 1fr;
+      gap: 3rem;
+    }
   }
   h2 {
     margin: 0;
-    border: none;
-    font-size: clamp(1.7rem, 1.3rem + 1.5vw, 2.4rem);
-    letter-spacing: -0.02em;
+    font-size: clamp(1.4rem, 1.2rem + 0.8vw, 1.85rem);
     color: var(--sl-color-white);
   }
   p {
-    margin: 0.8rem auto 0 !important;
-    max-width: 34rem;
+    margin: 0.6rem 0 0 !important;
+    max-width: 36rem;
     color: var(--sl-color-gray-2);
   }
   .row {
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
     gap: 0.75rem;
-    margin-top: 1.6rem !important;
+    align-items: center;
+    margin: 0 !important;
   }
   .btn {
     display: inline-flex;
-    align-items: center;
+    align-items: baseline;
     gap: 0.5rem;
-    padding: 0.8rem 1.4rem;
-    border-radius: 999px;
+    min-height: 2.75rem;
+    padding: 0.7rem 1.2rem;
+    border-radius: var(--radius);
     font-weight: 600;
     text-decoration: none;
     color: var(--sl-color-white);
     border: 1px solid var(--sl-color-gray-4);
-    background: var(--sl-color-gray-6);
+    background: var(--sl-color-black);
+  }
+  .btn small {
+    font-weight: 400;
+    color: var(--sl-color-gray-3);
   }
   .btn.primary {
     color: #fff;
-    border-color: transparent;
-    background: linear-gradient(120deg, #4f8cff, #6d4cf0 60%, #7c3aed);
-    box-shadow: 0 12px 32px -12px rgb(91 92 250 / 0.8);
+    background: var(--sl-color-accent);
+    border-color: var(--sl-color-accent);
   }
-  .btn:hover {
-    transform: translateY(-1px);
+  .btn.primary small {
+    color: rgb(255 255 255 / 0.8);
   }
-  .small {
+  .plain {
+    flex-basis: 100%;
     font-size: var(--sl-text-sm);
-    color: var(--sl-color-gray-3) !important;
+    color: var(--sl-color-gray-3);
+    padding-block: 0.4rem;
+  }
+  @media (max-width: 30rem) {
+    .btn {
+      flex: 1 1 100%;
+      justify-content: center;
+    }
   }
 </style>

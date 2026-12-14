@@ -1,118 +1,73 @@
 ---
-// The landing page's hero: the pitch on the left, the app on the right.
+// The landing page's top: what it is on the left, the app on the right.
 import { Image } from "astro:assets";
-import { Icon } from "@astrojs/starlight/components";
-const PAGE_TITLE_ID = "_top";
 import dashboard from "../assets/screens/dashboard.png";
 import meta from "../generated/meta.json";
 
+const PAGE_TITLE_ID = "_top";
 const { title, tagline, actions = [] } = Astro.locals.starlightRoute.entry.data.hero ?? {};
 ---
 
 <div class="hero">
   <div class="copy">
-    <a class="eyebrow" href="/changelog/">
-      <span class="dot"></span>
-      v{meta.version} · Free and open source<span class="wide"> · Windows 10 and 11</span>
-      <Icon name="right-arrow" size="0.9em" />
-    </a>
     <h1 id={PAGE_TITLE_ID} data-page-title set:html={title} />
     {tagline && <p class="tagline" set:html={tagline} />}
     <div class="actions">
       {
-        actions.map(({ text, link, variant, icon }) => (
+        actions.map(({ text, link, variant }) => (
           <a class:list={["btn", variant]} href={link}>
-            {icon?.name && variant === "primary" && <Icon name={icon.name} size="1.1em" />}
             {text}
-            {icon?.name && variant !== "primary" && <Icon name={icon.name} size="1em" />}
           </a>
         ))
       }
     </div>
-    <p class="fine">One <code>.exe</code> · no installer · nothing in the background · no telemetry</p>
+    <p class="meta">
+      Version {meta.version} · Windows 10 and 11, 64-bit · <a href="https://github.com/likeBloodMoon/pctools">Open source</a> (MIT)
+    </p>
   </div>
-  <div class="shot">
-    <div class="window">
-      <div class="bar" aria-hidden="true"><i></i><i></i><i></i><span>PC Tools</span></div>
-      <Image
-        src={dashboard}
-        alt="The Dashboard: a health score of 50, four tiles and a list of what to look at"
-        widths={[640, 960, 1400]}
-        sizes="(min-width: 72rem) 40rem, 100vw"
-        loading="eager"
-        fetchpriority="high"
-      />
-    </div>
-  </div>
+  <figure class="shot">
+    <Image
+      src={dashboard}
+      alt="The Dashboard: a health score, four tiles and a list of what to look at"
+      widths={[640, 960, 1400, 2000]}
+      sizes="(min-width: 60rem) 40rem, 100vw"
+      loading="eager"
+      fetchpriority="high"
+      data-zoom
+    />
+    <figcaption>The Dashboard, with sample data. Tap or click to enlarge.</figcaption>
+  </figure>
 </div>
 
 <style>
   .hero {
     display: grid;
-    gap: 3rem;
+    gap: 2.5rem;
     align-items: center;
-    padding-block: clamp(1.5rem, 5vw, 4rem) clamp(2rem, 6vw, 5rem);
+    padding-block: clamp(1rem, 4vw, 3.5rem) clamp(2rem, 5vw, 4rem);
   }
   @media (min-width: 60rem) {
     .hero {
-      grid-template-columns: 1fr 1.2fr;
+      grid-template-columns: 1fr 1.25fr;
+      gap: 3.5rem;
     }
   }
   .copy {
     display: flex;
     flex-direction: column;
-    gap: 1.25rem;
-    align-items: flex-start;
-  }
-  .eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.3rem 0.8rem;
-    border-radius: 999px;
-    font-size: var(--sl-text-xs);
-    font-weight: 500;
-    color: var(--sl-color-gray-2);
-    text-decoration: none;
-    border: 1px solid var(--sl-color-gray-5);
-    background: color-mix(in srgb, var(--sl-color-black) 70%, transparent);
-    backdrop-filter: blur(8px);
-    transition: border-color 0.15s;
-  }
-  .eyebrow:hover {
-    border-color: var(--sl-color-accent);
-    color: var(--sl-color-white);
-  }
-  @media (max-width: 30rem) {
-    .wide {
-      display: none;
-    }
-  }
-  .dot {
-    width: 0.5rem;
-    height: 0.5rem;
-    border-radius: 50%;
-    background: var(--pulse);
-    box-shadow: 0 0 0 0.25rem color-mix(in srgb, var(--pulse) 25%, transparent);
+    gap: 1.1rem;
   }
   h1 {
     margin: 0;
-    font-size: clamp(2.3rem, 1.4rem + 2.8vw, 3.5rem);
-    line-height: 1.05;
-    letter-spacing: -0.03em;
+    font-size: clamp(2rem, 1.4rem + 2.2vw, 3rem);
+    line-height: 1.12;
+    letter-spacing: -0.02em;
     font-weight: 700;
     color: var(--sl-color-white);
   }
-  h1 :global(em) {
-    font-style: normal;
-    background: linear-gradient(110deg, #4f8cff, #7c3aed 55%, #a78bfa);
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-  }
   .tagline {
     margin: 0;
-    font-size: clamp(1.05rem, 0.95rem + 0.4vw, 1.25rem);
+    font-size: clamp(1.05rem, 1rem + 0.25vw, 1.2rem);
     line-height: 1.6;
     color: var(--sl-color-gray-2);
     max-width: 34rem;
@@ -121,99 +76,57 @@ const { title, tagline, actions = [] } = Astro.locals.starlightRoute.entry.data.
     display: flex;
     flex-wrap: wrap;
     gap: 0.75rem;
-    margin-top: 0.5rem;
+    margin-top: 0.4rem;
   }
   .btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1.35rem;
-    border-radius: 999px;
+    justify-content: center;
+    min-height: 2.75rem;
+    padding: 0 1.25rem;
+    border-radius: var(--radius);
     font-weight: 600;
     text-decoration: none;
     color: var(--sl-color-white);
-    border: 1px solid var(--sl-color-gray-5);
-    transition:
-      transform 0.15s,
-      box-shadow 0.15s,
-      border-color 0.15s;
+    border: 1px solid var(--sl-color-gray-4);
   }
   .btn:hover {
-    transform: translateY(-1px);
-    border-color: var(--sl-color-gray-3);
+    border-color: var(--sl-color-gray-2);
   }
   .btn.primary {
     color: #fff;
-    border-color: transparent;
-    background: linear-gradient(120deg, #4f8cff, #6d4cf0 60%, #7c3aed);
-    box-shadow: 0 12px 32px -12px rgb(91 92 250 / 0.8);
+    background: var(--sl-color-accent);
+    border-color: var(--sl-color-accent);
   }
   .btn.primary:hover {
-    box-shadow: 0 16px 40px -12px rgb(91 92 250 / 0.95);
+    filter: brightness(1.1);
   }
-  .fine {
+  @media (max-width: 30rem) {
+    .btn {
+      flex: 1 1 100%;
+    }
+  }
+  .meta {
     margin: 0;
     font-size: var(--sl-text-sm);
     color: var(--sl-color-gray-3);
   }
+  .meta a {
+    color: inherit;
+  }
   .shot {
-    position: relative;
+    margin: 0;
   }
-  .shot::before {
-    content: "";
-    position: absolute;
-    inset: 8% 6% -4%;
-    background: radial-gradient(closest-side, rgb(124 58 237 / 0.55), rgb(79 140 255 / 0.25) 60%, transparent);
-    filter: blur(40px);
-    z-index: -1;
-  }
-  .window {
-    border-radius: 14px;
-    overflow: hidden;
-    border: 1px solid rgb(255 255 255 / 0.12);
-    background: #1b1d27;
-    box-shadow:
-      0 50px 100px -30px rgb(10 10 40 / 0.7),
-      0 0 0 1px rgb(0 0 0 / 0.2);
-  }
-  @media (min-width: 60rem) {
-    .window {
-      transform: perspective(1600px) rotateY(-6deg) rotateX(2deg);
-      transition: transform 0.4s ease;
-    }
-    .window:hover {
-      transform: none;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .window,
-    .btn {
-      transition: none;
-    }
-  }
-  .bar {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    height: 2rem;
-    padding-inline: 0.8rem;
-    background: #232634;
-    border-bottom: 1px solid rgb(255 255 255 / 0.06);
-  }
-  .bar i {
-    width: 0.65rem;
-    height: 0.65rem;
-    border-radius: 50%;
-    background: #3a3e52;
-  }
-  .bar span {
-    margin-inline-start: 0.5rem;
-    font-size: 0.75rem;
-    color: #8d93ad;
-  }
-  .window img {
+  .shot img {
     display: block;
     width: 100%;
     height: auto;
+    border-radius: var(--radius);
+    border: 1px solid var(--sl-color-gray-5);
+  }
+  figcaption {
+    margin-top: 0.6rem;
+    font-size: var(--sl-text-xs);
+    color: var(--sl-color-gray-3);
   }
 </style>

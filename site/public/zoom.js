@@ -1,21 +1,49 @@
-// Click a screenshot in a page to see it full size; Esc, a click or the
-// back of the dialog closes it.
+// Screenshots open full size. On a phone the full-size picture keeps a
+// readable width and scrolls sideways; Esc, the close button or a tap on
+// the picture closes it.
 (() => {
   const open = (img) => {
     const dialog = document.createElement("dialog");
     dialog.className = "zoom";
-    const big = img.cloneNode();
-    big.removeAttribute("width");
-    big.removeAttribute("height");
-    big.sizes = "100vw";
-    dialog.append(big);
-    dialog.addEventListener("click", () => dialog.close());
-    dialog.addEventListener("close", () => dialog.remove());
+    dialog.setAttribute("aria-label", img.alt || "Screenshot");
+
+    const scroller = document.createElement("div");
+    scroller.className = "scroller";
+    const big = document.createElement("img");
+    // The largest picture the page offers, not the one sized for the page.
+    const largest = (img.srcset || "").split(",").map((c) => c.trim().split(/\s+/)[0]).filter(Boolean).pop();
+    big.src = largest || img.currentSrc || img.src;
+    big.alt = img.alt;
+    scroller.append(big);
+
+    const close = document.createElement("button");
+    close.className = "close";
+    close.type = "button";
+    close.setAttribute("aria-label", "Close");
+    close.textContent = "×";
+
+    const hint = document.createElement("p");
+    hint.className = "hint";
+    hint.textContent = "Swipe to move around";
+
+    dialog.append(scroller, close, hint);
+    close.addEventListener("click", () => dialog.close());
+    big.addEventListener("click", () => {
+      if (matchMedia("(min-width: 50.01rem)").matches) dialog.close();
+    });
+    dialog.addEventListener("click", (e) => e.target === dialog && dialog.close());
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      img.focus({ preventScroll: true });
+    });
     document.body.append(dialog);
     dialog.showModal();
+    // Start a wide picture at its left edge, where the app's menu is.
+    scroller.scrollLeft = 0;
   };
+
   const init = () => {
-    for (const img of document.querySelectorAll(".sl-markdown-content img")) {
+    for (const img of document.querySelectorAll(".sl-markdown-content img, img[data-zoom]")) {
       if (img.closest("a")) continue;
       img.classList.add("zoomable");
       img.tabIndex = 0;
