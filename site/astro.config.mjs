@@ -11,6 +11,12 @@ export default defineConfig({
       favicon: "/favicon.svg",
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/likeBloodMoon/pctools" }],
       customCss: ["./src/styles/theme.css"],
+      components: {
+        Hero: "./src/components/Hero.astro",
+        SiteTitle: "./src/components/SiteTitle.astro",
+        Footer: "./src/components/Footer.astro",
+      },
+      head: [{ tag: "script", attrs: { src: "/zoom.js", defer: true } }],
       lastUpdated: false,
       sidebar: [
         { label: "Start", items: ["download", "pages", "safety"] },

@@ -9,7 +9,7 @@ const repo = join(site, "..");
 const out = join(site, "src/content/docs");
 const github = "https://github.com/likeBloodMoon/pctools/blob/main";
 
-// Page slug → source file. index.mdx and download.md are the site's own.
+// Page slug → source file. index.mdx and download.mdx are the site's own.
 const pages = {
   pages: "docs/pages.md",
   diagnose: "docs/diagnose.md",
@@ -66,24 +66,20 @@ function convert(text, from) {
   return `---\ntitle: ${JSON.stringify(title)}\ndescription: ${JSON.stringify(description)}\neditUrl: ${github.replace("/blob/", "/edit/")}/${from}\n---\n\n${body}\n`;
 }
 
-/** The README's Download section, as the Download page. */
-function download() {
-  const readme = readFileSync(join(repo, "README.md"), "utf8");
-  const section = readme.split(/^## /m).find((s) => s.startsWith("Download\n"));
-  const text = `# Download\n\n${section.replace(/^Download\n/, "")}`;
-  return convert(text, "README.md");
-}
-
 for (const file of readdirSync(out)) {
-  if (file !== "index.mdx") rmSync(join(out, file), { recursive: true, force: true });
+  if (!file.endsWith(".mdx")) rmSync(join(out, file), { recursive: true, force: true });
 }
 for (const [slug, file] of Object.entries(pages)) {
   writeFileSync(join(out, `${slug}.md`), convert(readFileSync(join(repo, file), "utf8"), file));
 }
-writeFileSync(join(out, "download.md"), download());
+
+// The version shown in the header and on the landing page.
+const version = readFileSync(join(repo, "Cargo.toml"), "utf8").match(/^version = "(.+)"$/m)[1];
+mkdirSync(join(site, "src/generated"), { recursive: true });
+writeFileSync(join(site, "src/generated/meta.json"), JSON.stringify({ version }) + "\n");
 
 mkdirSync(join(site, "src/assets/screens"), { recursive: true });
 cpSync(join(repo, "docs/images"), join(site, "src/assets/screens"), { recursive: true });
 cpSync(join(repo, "docs/json"), join(site, "public/json"), { recursive: true });
 cpSync(join(repo, "assets/pctools-256.png"), join(site, "public/pctools-256.png"));
-console.log(`synced ${Object.keys(pages).length + 1} pages`);
+console.log(`synced ${Object.keys(pages).length} pages, version ${version}`);

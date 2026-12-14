@@ -31,49 +31,27 @@
 /* Landing page: a soft glow of the icon's colours behind the hero. */
 [data-has-hero] .page {
   background:
-    radial-gradient(60rem 30rem at 80% -10%, color-mix(in srgb, #7c3aed 22%, transparent), transparent 70%),
-    radial-gradient(50rem 28rem at 10% 0%, color-mix(in srgb, #4f8cff 20%, transparent), transparent 70%);
+    radial-gradient(60rem 34rem at 85% -5%, color-mix(in srgb, #7c3aed 24%, transparent), transparent 70%),
+    radial-gradient(50rem 30rem at 5% 0%, color-mix(in srgb, #4f8cff 20%, transparent), transparent 70%);
 }
 [data-has-hero] header.header {
-  background: transparent;
-  backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--sl-color-bg-nav) 70%, transparent);
+  backdrop-filter: blur(14px);
 }
-.hero h1 {
-  background: linear-gradient(120deg, #4f8cff, #7c3aed 60%, #a78bfa);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+[data-has-hero] {
+  --sl-content-width: 74rem;
 }
-.hero img {
-  width: min(16rem, 60vw);
-  filter: drop-shadow(0 30px 60px rgb(124 58 237 / 0.45));
-}
-.hero .sl-link-button.primary {
-  background: linear-gradient(120deg, #4f8cff, #7c3aed);
-  border-color: transparent;
+
+/* Primary buttons in the icon's gradient everywhere. */
+.sl-link-button.primary {
   color: #fff;
-  box-shadow: 0 10px 30px -10px rgb(91 124 250 / 0.7);
+  border-color: transparent;
+  background: linear-gradient(120deg, #4f8cff, #6d4cf0 60%, #7c3aed);
+  box-shadow: 0 10px 28px -12px rgb(91 92 250 / 0.8);
 }
-.showcase {
-  margin: 0 0 2.5rem;
-  text-align: center;
-}
-.showcase img {
-  width: 100%;
-  border-radius: 16px;
-  border: 1px solid var(--sl-color-gray-5);
-  box-shadow: 0 40px 100px -30px rgb(30 30 90 / 0.6);
-}
-.showcase figcaption,
-.lead {
-  color: var(--sl-color-gray-3);
-  font-size: var(--sl-text-sm);
-  text-align: center;
-}
-.lead {
-  font-size: var(--sl-text-lg);
-  color: var(--sl-color-gray-2);
-  margin-bottom: 2rem !important;
+.sl-link-button.primary:hover {
+  color: #fff;
+  filter: brightness(1.08);
 }
 
 /* Screenshots inside pages get the same frame. */
@@ -82,38 +60,58 @@
   border: 1px solid var(--sl-color-gray-5);
   box-shadow: 0 16px 40px -18px rgb(0 0 0 / 0.45);
 }
-.sl-markdown-content table {
-  display: table;
-  width: 100%;
+@media (min-width: 50rem) {
+  .sl-markdown-content table {
+    display: table;
+    width: 100%;
+  }
 }
 
+/* Starlight's cards, all in the accent colour instead of a rainbow. */
 .card {
+  --sl-card-border: var(--sl-color-accent) !important;
+  --sl-card-bg: var(--sl-color-accent-low) !important;
   border-radius: 14px;
-  transition: border-color 0.15s, transform 0.15s;
 }
-.card:hover {
-  border-color: var(--sl-color-accent);
-  transform: translateY(-2px);
+
+/* Screenshots open full size. */
+img.zoomable {
+  cursor: zoom-in;
 }
-.pulse {
-  color: var(--pulse);
+img.zoomable:focus-visible {
+  outline: 2px solid var(--sl-color-accent);
+  outline-offset: 3px;
 }
-.shots {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: 1rem;
+dialog.zoom {
+  margin: auto;
+  padding: 0;
+  overflow: visible;
+  border: none;
+  background: transparent;
+  max-width: 96vw;
+  max-height: 94vh;
+  cursor: zoom-out;
 }
-.shots figure {
-  margin: 0;
+dialog.zoom::backdrop {
+  background: rgb(8 9 20 / 0.82);
+  backdrop-filter: blur(4px);
 }
-.shots img {
-  width: 100%;
+dialog.zoom img {
+  object-fit: contain;
+  display: block;
+  max-width: 96vw;
+  max-height: 94vh;
+  width: auto;
   height: auto;
   border-radius: 12px;
-  border: 1px solid var(--sl-color-gray-5);
 }
-.shots figcaption {
+
+/* Tables: a quiet header row and lines between rows. */
+.sl-markdown-content th {
+  background: var(--sl-color-gray-6);
   font-size: var(--sl-text-sm);
-  color: var(--sl-color-gray-3);
-  margin-top: 0.5rem;
+  text-transform: none;
+}
+.sl-markdown-content :is(th, td) {
+  padding: 0.6rem 0.9rem;
 }

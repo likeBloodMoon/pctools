@@ -6,3 +6,4 @@ src/content/docs/*.md
 src/assets/screens/
 public/json/
 public/pctools-256.png
+src/generated/

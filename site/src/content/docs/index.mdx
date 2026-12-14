@@ -1,90 +1,107 @@
 ---
 title: Windows maintenance and diagnostics
-description: Windows maintenance and diagnostics in one small native app. It tells you what is wrong with a PC and why, shows every change before it makes it, and can undo what it changed.
+description: PC Tools tells you what is wrong with a Windows PC and why, shows every change before it makes it, and can undo what it changed. One small native app, free and open source.
 template: splash
 hero:
-  title: Know what's wrong with your PC, and why.
+  title: Know what's wrong with your PC, <em>and why.</em>
   tagline: Windows maintenance and diagnostics in one small native app. It shows every change before it makes it, and can undo what it changed.
-  image:
-    file: ../../assets/logo.svg
-    alt: ""
   actions:
     - text: Download
       link: /download/
       icon: download
       variant: primary
-    - text: What each page does
+    - text: Take the tour
       link: /pages/
       icon: right-arrow
-      variant: minimal
-    - text: GitHub
-      link: https://github.com/likeBloodMoon/pctools
-      icon: github
-      variant: minimal
+      variant: secondary
 ---
 
-import { Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
-import { Image } from "astro:assets";
-import dashboard from "../../assets/screens/dashboard.png";
+import Stats from "../../components/Stats.astro";
+import Feature from "../../components/Feature.astro";
+import GetIt from "../../components/GetIt.astro";
 import guided from "../../assets/screens/guided-check.png";
 import stutter from "../../assets/screens/stutter.png";
+import network from "../../assets/screens/network.png";
+import tweaks from "../../assets/screens/tweaks.png";
 import identical from "../../assets/screens/identical-files.png";
 
-<figure class="showcase">
-  <Image src={dashboard} alt="The Dashboard, with a health score, four tiles and a list of what to look at" widths={[800, 1400, 2000]} sizes="(min-width: 72rem) 72rem, 100vw" loading="eager" />
-  <figcaption>The Dashboard, shown with sample data.</figcaption>
-</figure>
+<Stats />
 
-<p class="lead">One <code>.exe</code>, no installer. Nothing runs in the background, and it never goes online unless you ask it to.</p>
+<Feature
+  kicker="Diagnose"
+  title="Start from the problem you have"
+  image={guided}
+  alt="A guided check for Wi-Fi that keeps dropping"
+  href="/diagnose/"
+  points={[
+    "Slow starts, crashes, battery drain, failing updates, stutter, crackling sound and Wi-Fi drops",
+    "Every finding is marked <strong>likely</strong>, <strong>possible</strong> or <strong>a lead</strong>, with its evidence",
+    "Blue screens name the driver they point at, read straight from the crash dump",
+  ]}
+>
+  Windows records far more about its own problems than it shows. PC Tools reads those records and tells you what it found, worst first, with a button to where it's fixed.
+</Feature>
 
-<CardGrid>
-  <Card title="Health score with reasons" icon="star">
-    A score out of 100 and the findings that pulled it down, worst first, each with a button to where it's fixed. A healthy PC can score 100.
-  </Card>
-  <Card title="Start from the problem" icon="magnifier">
-    "It starts slowly", "Games stutter", "Wi-Fi keeps dropping": get what was found, marked likely, possible or a lead, with the evidence.
-  </Card>
-  <Card title="Cleanup with a preview" icon="list-format">
-    16 cleanup actions that show every file before anything is deleted, plus a fast storage scan and a byte-for-byte duplicate finder.
-  </Card>
-  <Card title="Every change can be undone" icon="random">
-    44 tweaks, startup apps and services, each journaled with its value before and after. History undoes them and says whether they helped.
-  </Card>
-  <Card title="Network that names the failing part" icon="rocket">
-    Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, and DNS.
-  </Card>
-  <Card title="Repair in the right order" icon="setting">
-    DISM, SFC and CHKDSK behind a restore point, plus Windows Update, app updates with winget and driver backup.
-  </Card>
-</CardGrid>
+<Feature
+  flip
+  kicker="Stutter"
+  title="Find what holds the PC up"
+  image={stutter}
+  alt="The Stutter check after a 15-second measurement"
+  href="/diagnose/"
+  points={[
+    "15 seconds of measuring while you play what stutters",
+    "Driver time per processor, timer delays, throttling and power limits",
+    "One sentence at the end: did something hold programs up or slow the processor down?",
+  ]}
+>
+  For sound that crackles and games or video that stutter. It needs no administrator rights and never names a driver it didn't measure.
+</Feature>
 
-## See it
+<Feature
+  kicker="Network"
+  title="Name the part of the connection that fails"
+  image={network}
+  alt="The Network page with a verdict and each check"
+  href="/network/"
+  points={[
+    "Adapter, router, internet, DNS and the web, all tested at the same time in about two seconds",
+    "A speed test that also grades lag under load",
+    "Wi-Fi signal and channels, and a DNS comparison with an undo for every change",
+  ]}
+>
+  The page opens with a verdict in one sentence, such as "Your router isn't answering" or "This network wants you to sign in".
+</Feature>
 
-<div class="shots">
-  <figure>
-    <a href="/diagnose/"><Image src={guided} widths={[480, 960]} sizes="(min-width: 50rem) 24rem, 100vw" alt="A guided check for Wi-Fi that keeps dropping" /></a>
-    <figcaption>**Guided checks** say what was found and how sure it is.</figcaption>
-  </figure>
-  <figure>
-    <a href="/diagnose/"><Image src={stutter} widths={[480, 960]} sizes="(min-width: 50rem) 24rem, 100vw" alt="The Stutter check after a 15-second measurement" /></a>
-    <figcaption>**Stutter** measures for 15 seconds what holds the PC up.</figcaption>
-  </figure>
-  <figure>
-    <a href="/storage/"><Image src={identical} widths={[480, 960]} sizes="(min-width: 50rem) 24rem, 100vw" alt="Identical files on the Storage page" /></a>
-    <figcaption>**Identical files** are compared byte for byte.</figcaption>
-  </figure>
-</div>
+<Feature
+  flip
+  kicker="Tweaks"
+  title="Change Windows, and change it back exactly"
+  image={tweaks}
+  alt="The Tweaks page with one tweak opened"
+  href="/tweaks/"
+  points={[
+    "44 settings for privacy, ads, AI features like Recall, Explorer, the taskbar and gaming",
+    "A preview of every registry value before it's written",
+    "Undo puts back what was there before, even deleting values that didn't exist",
+  ]}
+>
+  Anything that weakens security is left out on purpose: Defender, SmartScreen, the firewall, UAC, BitLocker and Windows Update. A test fails the build if a tweak ever touches them.
+</Feature>
 
-## Built to be trusted
+<Feature
+  kicker="Storage"
+  title="See where the space went"
+  image={identical}
+  alt="Identical files on the Storage page"
+  href="/storage/"
+  points={[
+    "A whole NTFS drive scanned in seconds as administrator",
+    "Identical files compared byte for byte, never by a hash guess",
+    "16 cleanups that list every file before anything is deleted",
+  ]}
+>
+  Free space per drive with a plain grade, the largest folders and files, and a forecast of when a drive fills up at its recent pace.
+</Feature>
 
-- Most of PC Tools only reads. Where it changes something, it shows a plan or a preview first.
-- Repairs make a restore point before they start, and stop if one can't be made.
-- Security settings are reported and never changed. No telemetry, no accounts.
-- Releases are [reproducible](/releasing/#checking-a-build), with SHA-256 hashes, build provenance and a software bill of materials.
-
-<CardGrid>
-  <LinkCard title="Safety and trust" description="The rules every version keeps, and the only places it reaches online." href="/safety/" />
-  <LinkCard title="Command line" description="pctools-cli for scripts and scheduled tasks, with a versioned JSON format." href="/command-line/" />
-  <LinkCard title="Roadmap" description="What each version added and what comes next." href="/roadmap/" />
-  <LinkCard title="Changelog" description="Every change, version by version." href="/changelog/" />
-</CardGrid>
+<GetIt />
