@@ -1,0 +1,119 @@
+/* The app icon's blue-to-violet, with its green pulse for highlights. */
+:root {
+  --sl-color-accent-low: #131a3d;
+  --sl-color-accent: #5b7cfa;
+  --sl-color-accent-high: #c9d5ff;
+  --sl-color-white: #ffffff;
+  --sl-color-gray-1: #eceef6;
+  --sl-color-gray-2: #c4c8d9;
+  --sl-color-gray-3: #8d93ad;
+  --sl-color-gray-4: #555b75;
+  --sl-color-gray-5: #353a52;
+  --sl-color-gray-6: #22263a;
+  --sl-color-black: #14172a;
+  --pulse: #34d399;
+}
+:root[data-theme="light"] {
+  --sl-color-accent-low: #dde4ff;
+  --sl-color-accent: #3b5bdb;
+  --sl-color-accent-high: #1c2a6b;
+  --sl-color-white: #14172a;
+  --sl-color-gray-1: #22263a;
+  --sl-color-gray-2: #353a52;
+  --sl-color-gray-3: #555b75;
+  --sl-color-gray-4: #8d93ad;
+  --sl-color-gray-5: #c4c8d9;
+  --sl-color-gray-6: #eceef6;
+  --sl-color-gray-7: #f6f7fb;
+  --sl-color-black: #ffffff;
+}
+
+/* Landing page: a soft glow of the icon's colours behind the hero. */
+[data-has-hero] .page {
+  background:
+    radial-gradient(60rem 30rem at 80% -10%, color-mix(in srgb, #7c3aed 22%, transparent), transparent 70%),
+    radial-gradient(50rem 28rem at 10% 0%, color-mix(in srgb, #4f8cff 20%, transparent), transparent 70%);
+}
+[data-has-hero] header.header {
+  background: transparent;
+  backdrop-filter: blur(12px);
+}
+.hero h1 {
+  background: linear-gradient(120deg, #4f8cff, #7c3aed 60%, #a78bfa);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.hero img {
+  width: min(16rem, 60vw);
+  filter: drop-shadow(0 30px 60px rgb(124 58 237 / 0.45));
+}
+.hero .sl-link-button.primary {
+  background: linear-gradient(120deg, #4f8cff, #7c3aed);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 10px 30px -10px rgb(91 124 250 / 0.7);
+}
+.showcase {
+  margin: 0 0 2.5rem;
+  text-align: center;
+}
+.showcase img {
+  width: 100%;
+  border-radius: 16px;
+  border: 1px solid var(--sl-color-gray-5);
+  box-shadow: 0 40px 100px -30px rgb(30 30 90 / 0.6);
+}
+.showcase figcaption,
+.lead {
+  color: var(--sl-color-gray-3);
+  font-size: var(--sl-text-sm);
+  text-align: center;
+}
+.lead {
+  font-size: var(--sl-text-lg);
+  color: var(--sl-color-gray-2);
+  margin-bottom: 2rem !important;
+}
+
+/* Screenshots inside pages get the same frame. */
+.sl-markdown-content img {
+  border-radius: 12px;
+  border: 1px solid var(--sl-color-gray-5);
+  box-shadow: 0 16px 40px -18px rgb(0 0 0 / 0.45);
+}
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+}
+
+.card {
+  border-radius: 14px;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.card:hover {
+  border-color: var(--sl-color-accent);
+  transform: translateY(-2px);
+}
+.pulse {
+  color: var(--pulse);
+}
+.shots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+}
+.shots figure {
+  margin: 0;
+}
+.shots img {
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid var(--sl-color-gray-5);
+}
+.shots figcaption {
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-3);
+  margin-top: 0.5rem;
+}

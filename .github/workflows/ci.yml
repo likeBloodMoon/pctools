@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    paths-ignore: ["**.md", "docs/**", "packaging/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "site/**", "packaging/**", "LICENSE"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**", "packaging/**", "LICENSE"]
+    paths-ignore: ["**.md", "docs/**", "site/**", "packaging/**", "LICENSE"]
 
 # A newer push to the same branch makes the older run pointless.
 concurrency:
