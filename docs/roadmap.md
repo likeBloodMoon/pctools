@@ -21,7 +21,7 @@ Riskier features come later, and each version stops for testing before the next 
 - Boot history: how long each start took, split into the part before the desktop and the part after, and which app, driver or service Windows found slowing it down.
 - Signed releases, packages for the common Windows package managers, and full keyboard and screen reader support.
 
-### v0.8: Explain
+### v0.8: Explain ✅
 
 - Whole-drive storage scans in seconds: as administrator on NTFS, PC Tools reads the drive's file table in one pass instead of opening every folder, and falls back to the folder walk anywhere else.
 - Sleep and battery diagnosis: overnight drain per hour, what kept the PC awake, and what woke it.
@@ -54,8 +54,8 @@ Riskier features come later, and each version stops for testing before the next 
 ### v1.0: Trust release
 
 - An outside security review of everything that runs as administrator or deletes files.
-- Reproducible builds and a software bill of materials with every release.
-- A stable, versioned JSON format for the command line.
+- Reproducible builds and a software bill of materials with every release. ✅
+- A stable, versioned JSON format for the command line. ✅
 - A technician mode: runs from a USB stick, leaves nothing behind, collects reports from several PCs, compares them, and writes a plain summary for the PC's owner.
 - A documentation site and a long-term support branch.
 

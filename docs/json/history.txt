@@ -1,0 +1,13 @@
+# The JSON of `history`, schema 1: one field per line, path and type.
+command string
+data[].action string
+data[].changes[].bytes number
+data[].changes[].target string
+data[].changes[].what string
+data[].detail string
+data[].seq number
+data[].time string
+data[].title string
+data[].version string
+pctools string
+schema number

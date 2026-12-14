@@ -26,6 +26,8 @@ Releases are built only by this repository's Release workflow, from the tagged s
 gh attestation verify pctools.exe --repo likeBloodMoon/pctools
 ```
 
+The build is reproducible: check out the tag and run `.\build\reproducible.ps1`, and the programs come out byte for byte the same as the release's, whatever folder you cloned into. Each release also lists every crate it is built from, with versions and licences, in `pctools-sbom.spdx.json`. [How to check a release.](../RELEASING.md#checking-a-build)
+
 Signing is being set up through a free open-source code signing program. Once it is, every release will be signed, and each signing will be approved by hand by the maintainer, [@likeBloodMoon](https://github.com/likeBloodMoon). The program's certificate will be named here.
 
 Found a security problem? See [SECURITY.md](../SECURITY.md).

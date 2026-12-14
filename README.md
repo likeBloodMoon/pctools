@@ -95,6 +95,7 @@ The full list, the places it can reach online and the code signing policy are in
 | [Software](docs/software.md) | Windows Update, app updates, built-in apps and drivers |
 | [History](docs/history.md) | The journal, Undo, "Did it help?" and what changed on the PC |
 | [Command line](docs/command-line.md) | Every `pctools-cli` command with examples |
+| [JSON for scripts](docs/json.md) | The `--json` format, what stays stable and every field |
 | [Safety and trust](docs/safety.md) | The safety rules, code signing and how it stays fast |
 | [Roadmap](docs/roadmap.md) | What each version added and what comes next |
 | [Building from source](docs/building.md) | Building and testing it yourself |
@@ -112,7 +113,7 @@ pctools-cli duplicates --path D:\Photos  # identical files, reported only
 pctools-cli --profile Quick --preview    # what a cleanup would delete, deleting nothing
 ```
 
-Every command, with `--json` output for scripts, is in [Command line](docs/command-line.md).
+Every command is in [Command line](docs/command-line.md). With `--json` each one prints a versioned document described in [JSON for scripts](docs/json.md).
 
 ## Building from source
 

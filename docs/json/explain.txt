@@ -1,0 +1,9 @@
+# The JSON of `explain`, schema 1: one field per line, path and type.
+command string
+data[].found string
+data[].id string
+data[].means string
+data[].title string
+data[].todo string
+pctools string
+schema number

@@ -1,0 +1,11 @@
+# The JSON of `repair-list`, schema 1: one field per line, path and type.
+command string
+data[].by_name_only bool
+data[].description string
+data[].id string
+data[].in_profiles[] empty
+data[].in_profiles[] string
+data[].needs_admin bool
+data[].title string
+pctools string
+schema number

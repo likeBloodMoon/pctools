@@ -1,4 +1,5 @@
-# Reproducible Windows builds: no build-machine paths in the binary, and a
-# PE timestamp that depends on the content, not the clock.
+# A PE timestamp that depends on the content, not the clock. The paths of
+# the checkout and the Cargo home are taken out by build/reproducible.ps1,
+# since they differ from PC to PC.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["--remap-path-prefix=D:\\a\\pctools\\pctools=.", "-C", "link-arg=/Brepro"]
+rustflags = ["-C", "link-arg=/Brepro"]

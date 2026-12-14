@@ -21,7 +21,7 @@ pctools-cli drivers                  # drivers with age and signer
 pctools-cli drivers backup D:\Drivers # needs admin
 pctools-cli drivers restore D:\Drivers --yes   # after a restore point
 
-pctools-cli health --json            # JSON on stdout
+pctools-cli health --json            # one JSON document on stdout, see JSON for scripts
 pctools-cli --profile Health --quiet # old-style flag; exit code only
 
 pctools-cli clean --list                     # every cleanup action
@@ -93,5 +93,7 @@ The exit codes are the same as in the PowerShell CLI, so existing scripts keep w
 | `1` | Finished with a warning (a check couldn't be read, an action needed admin rights) |
 | `2` | Failed |
 | `3010` | Succeeded, but a restart is required |
+
+With `--json` a failure is a JSON document too, with `error` in place of `data`. The format, what stays stable and the fields of each command are in [JSON for scripts](json.md).
 
 The window takes two optional arguments: `pctools.exe --theme light --page storage`.

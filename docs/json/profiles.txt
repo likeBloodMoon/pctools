@@ -1,0 +1,7 @@
+# The JSON of `profiles`, schema 1: one field per line, path and type.
+command string
+data[].actions[] string
+data[].built_in bool
+data[].name string
+pctools string
+schema number

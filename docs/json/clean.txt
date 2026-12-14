@@ -1,0 +1,17 @@
+# The JSON of `clean`, schema 1: one field per line, path and type.
+command string
+data.elevated bool
+data.mode string
+data.results[].action string
+data.results[].changes[].bytes number
+data.results[].changes[].target string
+data.results[].changes[].what string
+data.results[].detail string
+data.results[].duration_ms number
+data.results[].freed_bytes number
+data.results[].mode string
+data.results[].restart_required bool
+data.results[].status string
+data.total_bytes number
+pctools string
+schema number
