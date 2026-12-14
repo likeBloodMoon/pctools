@@ -1,80 +1,71 @@
-/* The app icon's blue-to-violet, with its green pulse for highlights. */
+/* One blue accent on neutral greys. Nothing glows. */
 :root {
-  --sl-color-accent-low: #131a3d;
-  --sl-color-accent: #5b7cfa;
-  --sl-color-accent-high: #c9d5ff;
+  --sl-color-accent-low: #15243f;
+  --sl-color-accent: #4c8dff;
+  --sl-color-accent-high: #b9d2ff;
   --sl-color-white: #ffffff;
-  --sl-color-gray-1: #eceef6;
-  --sl-color-gray-2: #c4c8d9;
-  --sl-color-gray-3: #8d93ad;
-  --sl-color-gray-4: #555b75;
-  --sl-color-gray-5: #353a52;
-  --sl-color-gray-6: #22263a;
-  --sl-color-black: #14172a;
-  --pulse: #34d399;
+  --sl-color-gray-1: #eceef1;
+  --sl-color-gray-2: #c5c9d0;
+  --sl-color-gray-3: #8e949e;
+  --sl-color-gray-4: #5b6069;
+  --sl-color-gray-5: #383c44;
+  --sl-color-gray-6: #24272d;
+  --sl-color-black: #17191d;
+  --radius: 8px;
 }
 :root[data-theme="light"] {
-  --sl-color-accent-low: #dde4ff;
-  --sl-color-accent: #3b5bdb;
-  --sl-color-accent-high: #1c2a6b;
-  --sl-color-white: #14172a;
-  --sl-color-gray-1: #22263a;
-  --sl-color-gray-2: #353a52;
-  --sl-color-gray-3: #555b75;
-  --sl-color-gray-4: #8d93ad;
-  --sl-color-gray-5: #c4c8d9;
-  --sl-color-gray-6: #eceef6;
-  --sl-color-gray-7: #f6f7fb;
+  --sl-color-accent-low: #e3edff;
+  --sl-color-accent: #1f63e0;
+  --sl-color-accent-high: #12357a;
+  --sl-color-white: #15171a;
+  --sl-color-gray-1: #24272d;
+  --sl-color-gray-2: #383c44;
+  --sl-color-gray-3: #5b6069;
+  --sl-color-gray-4: #8e949e;
+  --sl-color-gray-5: #d5d8dd;
+  --sl-color-gray-6: #eef0f3;
+  --sl-color-gray-7: #f7f8fa;
   --sl-color-black: #ffffff;
 }
 
-/* Landing page: a soft glow of the icon's colours behind the hero. */
-[data-has-hero] .page {
-  background:
-    radial-gradient(60rem 34rem at 85% -5%, color-mix(in srgb, #7c3aed 24%, transparent), transparent 70%),
-    radial-gradient(50rem 30rem at 5% 0%, color-mix(in srgb, #4f8cff 20%, transparent), transparent 70%);
-}
-[data-has-hero] header.header {
-  background: color-mix(in srgb, var(--sl-color-bg-nav) 70%, transparent);
-  backdrop-filter: blur(14px);
-}
 [data-has-hero] {
-  --sl-content-width: 74rem;
+  --sl-content-width: 72rem;
 }
 
-/* Primary buttons in the icon's gradient everywhere. */
+/* Buttons: solid, square-ish, no shadow. */
+.sl-link-button {
+  border-radius: var(--radius) !important;
+}
 .sl-link-button.primary {
   color: #fff;
-  border-color: transparent;
-  background: linear-gradient(120deg, #4f8cff, #6d4cf0 60%, #7c3aed);
-  box-shadow: 0 10px 28px -12px rgb(91 92 250 / 0.8);
+  background: var(--sl-color-accent);
+  border-color: var(--sl-color-accent);
+}
+:root[data-theme="light"] .sl-link-button.primary {
+  color: #fff;
 }
 .sl-link-button.primary:hover {
   color: #fff;
-  filter: brightness(1.08);
+  filter: brightness(1.1);
 }
 
-/* Screenshots inside pages get the same frame. */
-.sl-markdown-content img {
-  border-radius: 12px;
-  border: 1px solid var(--sl-color-gray-5);
-  box-shadow: 0 16px 40px -18px rgb(0 0 0 / 0.45);
-}
-@media (min-width: 50rem) {
-  .sl-markdown-content table {
-    display: table;
-    width: 100%;
-  }
-}
-
-/* Starlight's cards, all in the accent colour instead of a rainbow. */
+/* Cards and asides in the same quiet palette. */
 .card {
-  --sl-card-border: var(--sl-color-accent) !important;
-  --sl-card-bg: var(--sl-color-accent-low) !important;
-  border-radius: 14px;
+  --sl-card-border: var(--sl-color-gray-4) !important;
+  --sl-card-bg: var(--sl-color-gray-6) !important;
+  border-radius: var(--radius);
+}
+.starlight-aside--tip {
+  --sl-color-asides-text-accent: var(--sl-color-accent-high);
+  --sl-color-asides-border: var(--sl-color-accent);
+  background-color: var(--sl-color-accent-low);
 }
 
-/* Screenshots open full size. */
+/* Screenshots inside pages: a thin frame, and they open full size. */
+.sl-markdown-content img {
+  border-radius: var(--radius);
+  border: 1px solid var(--sl-color-gray-5);
+}
 img.zoomable {
   cursor: zoom-in;
 }
@@ -82,36 +73,103 @@ img.zoomable:focus-visible {
   outline: 2px solid var(--sl-color-accent);
   outline-offset: 3px;
 }
-dialog.zoom {
-  margin: auto;
-  padding: 0;
-  overflow: visible;
-  border: none;
-  background: transparent;
-  max-width: 96vw;
-  max-height: 94vh;
-  cursor: zoom-out;
-}
-dialog.zoom::backdrop {
-  background: rgb(8 9 20 / 0.82);
-  backdrop-filter: blur(4px);
-}
-dialog.zoom img {
-  object-fit: contain;
-  display: block;
-  max-width: 96vw;
-  max-height: 94vh;
-  width: auto;
-  height: auto;
-  border-radius: 12px;
-}
 
-/* Tables: a quiet header row and lines between rows. */
+/* Tables: a header row and lines between rows; wide ones scroll on phones. */
+@media (min-width: 50rem) {
+  .sl-markdown-content table {
+    display: table;
+    width: 100%;
+  }
+}
 .sl-markdown-content th {
   background: var(--sl-color-gray-6);
   font-size: var(--sl-text-sm);
-  text-transform: none;
 }
 .sl-markdown-content :is(th, td) {
   padding: 0.6rem 0.9rem;
+}
+
+/* The full-size view. On a phone the picture keeps a readable size and
+   scrolls sideways instead of shrinking to the screen. */
+dialog.zoom {
+  margin: auto;
+  padding: 0;
+  border: none;
+  background: transparent;
+  max-width: 100vw;
+  max-height: 100dvh;
+  overflow: visible;
+}
+dialog.zoom::backdrop {
+  background: rgb(10 11 14 / 0.88);
+}
+dialog.zoom .scroller {
+  max-width: 96vw;
+  max-height: 92dvh;
+  overflow: auto;
+  border-radius: var(--radius);
+  -webkit-overflow-scrolling: touch;
+}
+dialog.zoom img {
+  display: block;
+  max-width: 96vw;
+  max-height: 92dvh;
+  width: auto;
+  height: auto;
+  cursor: zoom-out;
+}
+dialog.zoom .close {
+  position: fixed;
+  top: max(0.75rem, env(safe-area-inset-top));
+  right: 0.75rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  background: rgb(23 25 29 / 0.9);
+  color: #fff;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+dialog.zoom .hint {
+  position: fixed;
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: var(--sl-text-xs);
+  color: #c5c9d0;
+}
+@media (max-width: 50rem) {
+  dialog.zoom .scroller {
+    max-width: 100vw;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  dialog.zoom img {
+    max-width: none;
+    max-height: none;
+    width: 1100px;
+  }
+}
+@media (min-width: 50.01rem) {
+  dialog.zoom .hint {
+    display: none;
+  }
+}
+
+/* Phones: bigger targets in the sidebar and table of contents. */
+@media (max-width: 50rem) {
+  .sidebar-content a {
+    padding-block: 0.45rem;
+  }
+  .sl-markdown-content pre {
+    font-size: 0.8rem;
+  }
+}
+
+/* The first feature follows the facts' own line. */
+.facts + .feature {
+  border-top: none;
 }

@@ -11,6 +11,8 @@ export default defineConfig({
       favicon: "/favicon.svg",
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/likeBloodMoon/pctools" }],
       customCss: ["./src/styles/theme.css"],
+      // Plain code boxes that wrap long lines, so phones need no sideways scrolling.
+      expressiveCode: { defaultProps: { wrap: true, frame: "code" } },
       components: {
         Hero: "./src/components/Hero.astro",
         SiteTitle: "./src/components/SiteTitle.astro",
