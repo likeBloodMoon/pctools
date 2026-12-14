@@ -14,7 +14,7 @@ It tells you what is wrong with a PC and why, shows you every change before it m
 ![Rust](https://img.shields.io/badge/built%20with-Rust-orange?logo=rust)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Download](#download) · [What it does](#what-it-does) · [Safety](#safety) · [Documentation](#documentation) · [Command line](#command-line) · [Roadmap](docs/roadmap.md)
+[Website](https://pctools-docs.vercel.app) · [Download](#download) · [What it does](#what-it-does) · [Safety](#safety) · [Documentation](#documentation) · [Command line](#command-line) · [Roadmap](docs/roadmap.md)
 
 <img src="docs/images/dashboard.png" alt="The Dashboard: a health score, four tiles and a list of what to look at" width="860">
 
@@ -82,6 +82,8 @@ The two hashes should match. If they don't, delete the file.
 The full list, the places it can reach online and the code signing policy are in [Safety and trust](docs/safety.md). Found a security problem? See [SECURITY.md](SECURITY.md).
 
 ## Documentation
+
+All of it is also on the [documentation site](https://pctools-docs.vercel.app), with search.
 
 | | |
 |---|---|

@@ -1,0 +1,41 @@
+---
+// Starlight's footer, then the project's links.
+import Default from "@astrojs/starlight/components/Footer.astro";
+---
+
+<Default />
+<div class="project">
+  <span>PC Tools is free software under the MIT licence.</span>
+  <nav>
+    <a href="https://github.com/likeBloodMoon/pctools">GitHub</a>
+    <a href="https://github.com/likeBloodMoon/pctools/releases">Releases</a>
+    <a href="https://github.com/likeBloodMoon/pctools/issues">Report a problem</a>
+    <a href="/security/">Security</a>
+  </nav>
+</div>
+
+<style>
+  .project {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    margin-top: 2.5rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--sl-color-hairline);
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+  }
+  a {
+    color: var(--sl-color-gray-2);
+    text-decoration: none;
+  }
+  a:hover {
+    color: var(--sl-color-accent-high);
+  }
+</style>

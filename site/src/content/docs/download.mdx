@@ -1,0 +1,91 @@
+---
+title: Download
+description: Get PC Tools for Windows 10 and 11, check the file, and run it.
+---
+
+import { Aside, Card, CardGrid, Steps, Tabs, TabItem, LinkButton } from "@astrojs/starlight/components";
+import meta from "../../generated/meta.json";
+
+export const latest = "https://github.com/likeBloodMoon/pctools/releases/latest/download";
+
+PC Tools is one `.exe` with no installer. Download it, double-click it, and it runs. Version **{meta.version}**, for 64-bit Windows 10 and 11.
+
+<CardGrid>
+  <Card title="pctools.exe" icon="laptop">
+    The app with a window. Start here.
+
+    <LinkButton href={`${latest}/pctools.exe`} icon="download">Download</LinkButton>
+  </Card>
+  <Card title="pctools-cli.exe" icon="seti:powershell">
+    The same engine for the terminal, scripts and scheduled tasks.
+
+    <LinkButton href={`${latest}/pctools-cli.exe`} icon="download" variant="secondary">Download</LinkButton>
+  </Card>
+</CardGrid>
+
+Both are also in one zip, next to the checksums, on the [releases page](https://github.com/likeBloodMoon/pctools/releases/latest).
+
+## Other ways to get it
+
+<Tabs syncKey="install">
+  <TabItem label="Scoop" icon="seti:powershell">
+    With [Scoop](https://scoop.sh) installed:
+
+    ```powershell
+    scoop install https://raw.githubusercontent.com/likeBloodMoon/pctools/main/packaging/scoop/pctools.json
+    ```
+  </TabItem>
+  <TabItem label="From source" icon="seti:rust">
+    With Rust from [rustup](https://rustup.rs):
+
+    ```powershell
+    git clone https://github.com/likeBloodMoon/pctools
+    cd pctools
+    .\build\reproducible.ps1
+    ```
+
+    The programs land in `target\release`, byte for byte the same as the release's. More in [Building from source](/building/).
+  </TabItem>
+</Tabs>
+
+## Check the file before you run it
+
+<Steps>
+
+1. Download `SHA256SUMS` from the same [release](https://github.com/likeBloodMoon/pctools/releases/latest).
+
+2. In PowerShell, in the folder with the download, work out its hash and show the published ones:
+
+   ```powershell
+   (Get-FileHash .\pctools.exe -Algorithm SHA256).Hash.ToLower()
+   Get-Content .\SHA256SUMS
+   ```
+
+3. The hash for `pctools.exe` should be in the list. If it isn't, delete the file.
+
+</Steps>
+
+With the [GitHub CLI](https://cli.github.com) you can also check that the file was built by this repository's release workflow:
+
+```powershell
+gh attestation verify pctools.exe --repo likeBloodMoon/pctools
+```
+
+<Aside type="tip" title="SmartScreen warning">
+  Windows SmartScreen may warn about the `.exe` until releases are code signed. Click **More info**, then **Run anyway**. Signing is planned once the project qualifies for a free open-source certificate.
+</Aside>
+
+<Aside type="caution">
+  Only download PC Tools from this project's GitHub releases. Any other site offering it is not this project.
+</Aside>
+
+## What next
+
+<CardGrid>
+  <Card title="Find your way around" icon="open-book">
+    What each page in the window shows, and how the score is worked out. [What each page shows →](/pages/)
+  </Card>
+  <Card title="Something is wrong?" icon="magnifier">
+    Start from the problem with a guided check. [Diagnose →](/diagnose/)
+  </Card>
+</CardGrid>

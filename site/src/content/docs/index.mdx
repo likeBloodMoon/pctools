@@ -1,0 +1,107 @@
+---
+title: Windows maintenance and diagnostics
+description: PC Tools tells you what is wrong with a Windows PC and why, shows every change before it makes it, and can undo what it changed. One small native app, free and open source.
+template: splash
+hero:
+  title: Know what's wrong with your PC, <em>and why.</em>
+  tagline: Windows maintenance and diagnostics in one small native app. It shows every change before it makes it, and can undo what it changed.
+  actions:
+    - text: Download
+      link: /download/
+      icon: download
+      variant: primary
+    - text: Take the tour
+      link: /pages/
+      icon: right-arrow
+      variant: secondary
+---
+
+import Stats from "../../components/Stats.astro";
+import Feature from "../../components/Feature.astro";
+import GetIt from "../../components/GetIt.astro";
+import guided from "../../assets/screens/guided-check.png";
+import stutter from "../../assets/screens/stutter.png";
+import network from "../../assets/screens/network.png";
+import tweaks from "../../assets/screens/tweaks.png";
+import identical from "../../assets/screens/identical-files.png";
+
+<Stats />
+
+<Feature
+  kicker="Diagnose"
+  title="Start from the problem you have"
+  image={guided}
+  alt="A guided check for Wi-Fi that keeps dropping"
+  href="/diagnose/"
+  points={[
+    "Slow starts, crashes, battery drain, failing updates, stutter, crackling sound and Wi-Fi drops",
+    "Every finding is marked <strong>likely</strong>, <strong>possible</strong> or <strong>a lead</strong>, with its evidence",
+    "Blue screens name the driver they point at, read straight from the crash dump",
+  ]}
+>
+  Windows records far more about its own problems than it shows. PC Tools reads those records and tells you what it found, worst first, with a button to where it's fixed.
+</Feature>
+
+<Feature
+  flip
+  kicker="Stutter"
+  title="Find what holds the PC up"
+  image={stutter}
+  alt="The Stutter check after a 15-second measurement"
+  href="/diagnose/"
+  points={[
+    "15 seconds of measuring while you play what stutters",
+    "Driver time per processor, timer delays, throttling and power limits",
+    "One sentence at the end: did something hold programs up or slow the processor down?",
+  ]}
+>
+  For sound that crackles and games or video that stutter. It needs no administrator rights and never names a driver it didn't measure.
+</Feature>
+
+<Feature
+  kicker="Network"
+  title="Name the part of the connection that fails"
+  image={network}
+  alt="The Network page with a verdict and each check"
+  href="/network/"
+  points={[
+    "Adapter, router, internet, DNS and the web, all tested at the same time in about two seconds",
+    "A speed test that also grades lag under load",
+    "Wi-Fi signal and channels, and a DNS comparison with an undo for every change",
+  ]}
+>
+  The page opens with a verdict in one sentence, such as "Your router isn't answering" or "This network wants you to sign in".
+</Feature>
+
+<Feature
+  flip
+  kicker="Tweaks"
+  title="Change Windows, and change it back exactly"
+  image={tweaks}
+  alt="The Tweaks page with one tweak opened"
+  href="/tweaks/"
+  points={[
+    "44 settings for privacy, ads, AI features like Recall, Explorer, the taskbar and gaming",
+    "A preview of every registry value before it's written",
+    "Undo puts back what was there before, even deleting values that didn't exist",
+  ]}
+>
+  Anything that weakens security is left out on purpose: Defender, SmartScreen, the firewall, UAC, BitLocker and Windows Update. A test fails the build if a tweak ever touches them.
+</Feature>
+
+<Feature
+  kicker="Storage"
+  title="See where the space went"
+  image={identical}
+  alt="Identical files on the Storage page"
+  href="/storage/"
+  points={[
+    "A whole NTFS drive scanned in seconds as administrator",
+    "Identical files compared byte for byte, never by a hash guess",
+    "16 cleanups that list every file before anything is deleted",
+  ]}
+>
+  Free space per drive with a plain grade, the largest folders and files, and a forecast of when a drive fills up at its recent pace.
+</Feature>
+
+<GetIt />
