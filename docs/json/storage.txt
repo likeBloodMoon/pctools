@@ -1,0 +1,20 @@
+# The JSON of `storage`, schema 1: one field per line, path and type.
+command string
+data.drives[] empty
+data.forecasts[] empty
+data.usage.cancelled bool
+data.usage.duration_ms number
+data.usage.growth null
+data.usage.largest_files[].file_count null
+data.usage.largest_files[].path string
+data.usage.largest_files[].size number
+data.usage.largest_folders[].file_count number
+data.usage.largest_folders[].path string
+data.usage.largest_folders[].size number
+data.usage.root string
+data.usage.skipped_folders number
+data.usage.source string
+data.usage.total_bytes number
+data.usage.total_files number
+pctools string
+schema number

@@ -8,13 +8,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, Subcommand};
 use serde::Serialize;
 
 use pctools_core::action::{ActionContext, ActionResult, Mode, Risk};
 use pctools_core::exit;
 use pctools_core::health::{ReportOptions, build_report};
 use pctools_core::journal::{self, Undo};
+use pctools_core::json;
 use pctools_core::log::Logger;
 use pctools_core::net::{self, NetProbe};
 use pctools_core::probe::SystemProbe;
@@ -34,9 +35,14 @@ use pctools_win::{WindowsNet, WindowsProbe};
     args_conflicts_with_subcommands = true
 )]
 struct Cli {
-    /// Print JSON on stdout instead of text.
+    /// Print one JSON document on stdout instead of text (schema 1, see
+    /// docs/json.md).
     #[arg(long, global = true)]
     json: bool,
+
+    /// The command as typed, "apps updates", for the JSON envelope.
+    #[arg(skip)]
+    name: String,
 
     /// Print nothing; only set the exit code.
     #[arg(long, short, global = true)]
@@ -434,18 +440,42 @@ enum NetCommand {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let matches = Cli::command().get_matches();
+    let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    cli.name = command_name(&cli, &matches);
     let logger = Logger::new();
     match run(&cli, &logger) {
         Ok(code) => to_exit(code),
         Err(error) => {
-            logger.error(format!("{error:#}"));
+            let words = format!("{error:#}");
+            logger.error(&words);
             if !cli.quiet {
-                eprintln!("error: {error:#}");
+                if cli.json {
+                    println!("{}", json::to_string(&json::Envelope::error(&cli.name, &words)));
+                }
+                eprintln!("error: {words}");
             }
             to_exit(exit::FAILED)
         }
     }
+}
+
+/// "storage", "net speed": the subcommands as typed, with the old-style
+/// flags named after what they run.
+fn command_name(cli: &Cli, matches: &ArgMatches) -> String {
+    if cli.diagnose {
+        return "net diagnose".into();
+    }
+    if cli.profile.as_ref().is_some_and(|p| !p.eq_ignore_ascii_case("health")) {
+        return "clean".into();
+    }
+    let mut parts = Vec::new();
+    let mut m = matches;
+    while let Some((name, sub)) = m.subcommand() {
+        parts.push(name);
+        m = sub;
+    }
+    if parts.is_empty() { "health".into() } else { parts.join(" ") }
 }
 
 fn to_exit(code: i32) -> ExitCode {
@@ -507,9 +537,11 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             std::fs::write(&path, pctools_core::report::render(&report, format))
                 .map_err(|e| anyhow::anyhow!("could not write {}: {e}", path.display()))?;
             logger.info(format!("Report saved to {}", path.display()));
-            if !cli.quiet {
-                println!("{}", path.display());
+            #[derive(Serialize)]
+            struct Saved {
+                path: PathBuf,
             }
+            emit(cli, &Saved { path }, |s| format!("{}\n", s.path.display()))?;
             Ok(exit::SUCCESS)
         }
         Command::Updates { what } => updates_command(cli, logger, what.as_ref().unwrap_or(&UpdateCommand::List)),
@@ -1065,18 +1097,21 @@ fn drivers_command(cli: &Cli, logger: &Logger, what: Option<&DriverCommand>) -> 
             anyhow::ensure!(pctools_win::is_elevated(), "backing up drivers needs administrator rights");
             let n = pctools_win::drivers::backup(dir).map_err(anyhow::Error::msg)?;
             logger.info(format!("Backed up {n} driver packages to {}", dir.display()));
-            println!("Saved {n} driver files (.inf) to {}.", dir.display());
+            say(cli, format!("Saved {n} driver files (.inf) to {}.", dir.display()))?;
             Ok(exit::SUCCESS)
         }
         Some(DriverCommand::Restore { dir, yes }) => {
             let infs = pctools_core::drivers::inf_files(dir);
             anyhow::ensure!(!infs.is_empty(), "no driver files (.inf) in {}", dir.display());
             if !yes {
-                println!(
-                    "Would make a restore point, then install {} driver packages from {}. Run again with --yes to do it.",
-                    infs.len(),
-                    dir.display()
-                );
+                say(
+                    cli,
+                    format!(
+                        "Would make a restore point, then install {} driver packages from {}. Run again with --yes to do it.",
+                        infs.len(),
+                        dir.display()
+                    ),
+                )?;
                 return Ok(exit::SUCCESS);
             }
             anyhow::ensure!(pctools_win::is_elevated(), "installing drivers needs administrator rights");
@@ -1084,7 +1119,7 @@ fn drivers_command(cli: &Cli, logger: &Logger, what: Option<&DriverCommand>) -> 
                 .map_err(|e| anyhow::anyhow!("no restore point, so nothing was installed: {e}"))?;
             let (restart, words) = pctools_win::drivers::restore(dir).map_err(anyhow::Error::msg)?;
             logger.info(format!("Restored drivers from {}: {words}", dir.display()));
-            println!("{words}");
+            say(cli, words)?;
             Ok(if restart { exit::RESTART_REQUIRED } else { exit::SUCCESS })
         }
     }
@@ -1309,11 +1344,14 @@ fn history_command(cli: &Cli, logger: &Logger, what: &HistoryCommand) -> Result<
                 );
             };
             if cli.preview {
-                println!(
-                    "Would undo #{number} ({}): {}.",
-                    pctools_core::journal::shown_title(&e.title),
-                    undo.describe()
-                );
+                say(
+                    cli,
+                    format!(
+                        "Would undo #{number} ({}): {}.",
+                        pctools_core::journal::shown_title(&e.title),
+                        undo.describe()
+                    ),
+                )?;
                 return Ok(exit::SUCCESS);
             }
             let undoer = pctools_win::journal::Undoer {
@@ -1389,18 +1427,14 @@ fn profiles_command(cli: &Cli, what: &ProfileCommand) -> Result<i32> {
             let chosen = runner::select(&registry, &ids, true)?;
             own.put(name, chosen.iter().map(|a| a.id().to_string()).collect())?;
             own.save(&path)?;
-            if !cli.quiet {
-                println!("Saved profile '{}' ({}).", name.trim(), ids.join(", "));
-            }
+            say(cli, format!("Saved profile '{}' ({}).", name.trim(), ids.join(", ")))?;
         }
         ProfileCommand::Delete { name } => {
             if !own.remove(name) {
                 anyhow::bail!("no profile of yours is called '{name}'");
             }
             own.save(&path)?;
-            if !cli.quiet {
-                println!("Deleted profile '{name}'.");
-            }
+            say(cli, format!("Deleted profile '{name}'."))?;
         }
     }
     Ok(exit::SUCCESS)
@@ -1442,7 +1476,7 @@ fn schedule_command(cli: &Cli, logger: &Logger, what: &ScheduleCommand) -> Resul
                 "without administrator rights, so system-wide parts are skipped"
             };
             if cli.preview {
-                println!("Would schedule: {}, {rights}.", s.describe());
+                say(cli, format!("Would schedule: {}, {rights}.", s.describe()))?;
                 return Ok(exit::SUCCESS);
             }
             let reports = pctools_win::documents_dir().unwrap_or_default().join("PC Tools");
@@ -1456,16 +1490,18 @@ fn schedule_command(cli: &Cli, logger: &Logger, what: &ScheduleCommand) -> Resul
                     profile: s.profile.clone(),
                 }),
             );
-            if !cli.quiet {
-                println!("Scheduled: {}, {rights}.", s.describe());
-            }
+            say(cli, format!("Scheduled: {}, {rights}.", s.describe()))?;
         }
         ScheduleCommand::Remove { profile } => {
             schedule::remove(profile).map_err(fail)?;
             logger.info(format!("Schedule removed: {profile}"));
             logger.note("schedule", &format!("Removed the schedule for {profile}"), "", None);
+            say(cli, format!("Removed the schedule for {profile}."))?;
         }
-        ScheduleCommand::Run { profile } => schedule::run_now(profile).map_err(fail)?,
+        ScheduleCommand::Run { profile } => {
+            schedule::run_now(profile).map_err(fail)?;
+            say(cli, format!("Started {profile}."))?;
+        }
     }
     Ok(exit::SUCCESS)
 }
@@ -1516,9 +1552,19 @@ fn emit<T: Serialize + ?Sized>(cli: &Cli, value: &T, render: impl Fn(&T) -> Stri
         return Ok(());
     }
     if cli.json {
-        println!("{}", serde_json::to_string_pretty(value)?);
+        println!("{}", json::to_string(&json::Envelope::data(&cli.name, value)));
     } else {
         print!("{}", render(value));
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+struct Said {
+    message: String,
+}
+
+/// A one-line result, as `{"message": …}` under --json.
+fn say(cli: &Cli, message: String) -> Result<()> {
+    emit(cli, &Said { message }, |s| format!("{}\n", s.message))
 }

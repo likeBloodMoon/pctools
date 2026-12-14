@@ -21,7 +21,8 @@ jobs:
         run: cargo test --workspace --locked
 
       - name: Build
-        run: cargo build --release --workspace --locked
+        shell: pwsh
+        run: ./build/reproducible.ps1
 
       - name: Stage and checksum
         shell: pwsh
@@ -40,6 +41,21 @@ jobs:
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: "out/pctools.exe, out/pctools-cli.exe, out/*.zip"
+
+      # Every crate in Cargo.lock, with its version and licence.
+      - name: Software bill of materials
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: out/pctools-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - uses: actions/attest-sbom@v2
+        with:
+          subject-path: "out/pctools.exe, out/pctools-cli.exe"
+          sbom-path: out/pctools-sbom.spdx.json
 
       - name: Release notes from the changelog
         shell: pwsh
@@ -64,8 +80,8 @@ jobs:
           $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag out/pctools.exe out/pctools-cli.exe out/*.zip out/SHA256SUMS --clobber
+            gh release upload $tag out/pctools.exe out/pctools-cli.exe out/*.zip out/SHA256SUMS out/pctools-sbom.spdx.json --clobber
           } else {
-            gh release create $tag out/pctools.exe out/pctools-cli.exe (Get-Item out/*.zip).FullName out/SHA256SUMS `
+            gh release create $tag out/pctools.exe out/pctools-cli.exe (Get-Item out/*.zip).FullName out/SHA256SUMS out/pctools-sbom.spdx.json `
               --title "PC Tools $tag" --notes-file out/NOTES.md
           }

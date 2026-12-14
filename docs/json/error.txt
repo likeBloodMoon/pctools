@@ -1,0 +1,5 @@
+# The JSON of `error`, schema 1: one field per line, path and type.
+command string
+error string
+pctools string
+schema number

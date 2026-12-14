@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **JSON you can build on.** `--json` now prints one document in the same envelope for every command: `schema`, `command`, `pctools` (the version) and `data`, or `error` with the reason when the command failed, so a script can tell a failure from a result without reading stderr. Commands that only confirmed something (saving a profile, adding a schedule, backing up drivers, `report`) used to print a line of text even with `--json`; they now answer with `data.message` or `data.path`. `report --format json` saves the same envelope. Schema 1 promises every field listed in `docs/json/`: fields may be added, and removing, renaming or retyping one raises the schema to 2. A test runs the commands and fails if a promised field is gone. This changes the shape of the old output: what was the whole document is now under `data`. See [JSON for scripts](docs/json.md).
+- **Reproducible from any folder.** Releases are built by `build/reproducible.ps1`, which writes the checkout's folder and the Cargo home into the programs as `.` and `/cargo`. Before, only a rebuild from the same folder as GitHub's runner matched the release byte for byte, and crates' paths named the Cargo home. A weekly workflow builds twice from two folders with two Cargo homes and fails if the programs differ.
+- **A software bill of materials** with each release: `pctools-sbom.spdx.json` lists every crate with its version and licence, attested to the two programs.
+
 ## 0.10.0
 
 This release also brings everything listed under 0.9.0 and 0.8.0 below, which were not released on their own.

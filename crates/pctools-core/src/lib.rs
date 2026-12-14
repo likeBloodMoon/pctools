@@ -23,6 +23,7 @@ pub mod guide;
 pub mod health;
 pub mod help;
 pub mod journal;
+pub mod json;
 pub mod latency;
 pub mod log;
 pub mod model;

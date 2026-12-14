@@ -29,6 +29,17 @@ fn cli_in(sandbox: &std::path::Path) -> Command {
     c
 }
 
+/// The `data` of the one JSON document on stdout, after checking its
+/// envelope.
+fn data(stdout: &[u8]) -> serde_json::Value {
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(stdout).unwrap_or_else(|e| panic!("one JSON document on stdout ({e}): {}", String::from_utf8_lossy(stdout)));
+    assert_eq!(doc["schema"], 1, "{doc}");
+    assert_eq!(doc["pctools"], env!("CARGO_PKG_VERSION"));
+    assert!(doc["command"].is_string(), "{doc}");
+    doc["data"].take()
+}
+
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pctools-cli-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -61,7 +72,7 @@ fn storage_scan_as_json() {
         out.status,
         String::from_utf8_lossy(&out.stderr)
     );
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON on stdout");
+    let json: serde_json::Value = data(&out.stdout);
     let usage = &json["usage"];
     assert_eq!(usage["total_files"], 2);
     assert_eq!(usage["total_bytes"], 3 * 1024 * 1024 + 5);
@@ -102,7 +113,7 @@ fn duplicates_as_json_and_text() {
 
     let out = cli().args(["duplicates", "--json", "--path"]).arg(&dir).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON on stdout");
+    let json: serde_json::Value = data(&out.stdout);
     for key in [
         "root",
         "minimum_size",
@@ -153,7 +164,7 @@ fn duplicates_as_json_and_text() {
         .arg(&dir)
         .output()
         .unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     assert_eq!(json["groups"].as_array().unwrap().len(), 0);
     assert_eq!(json["group_count"], 1);
     assert_eq!(json["wasted"], 2 * bytes.len());
@@ -197,7 +208,7 @@ fn duplicates_as_json_and_text() {
         .arg(&dir)
         .output()
         .unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     assert_eq!(json["group_count"], 1, "--include-system looks there");
 
     let out = cli()
@@ -222,7 +233,7 @@ fn health_report_on_windows() {
     let out = cli().args(["health", "--json"]).output().unwrap();
     println!("pctools-cli health took {:?}", started.elapsed());
     assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     let score = json["score"].as_u64().unwrap();
     assert!(score <= 100);
     assert!(json["system"]["operating_system"].as_str().unwrap().contains("Windows"));
@@ -235,7 +246,7 @@ fn health_report_on_windows() {
     for sub in ["security", "system", "startup"] {
         let out = cli().args([sub, "--json"]).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{sub}: {}", String::from_utf8_lossy(&out.stderr));
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap_or_else(|e| panic!("{sub} JSON: {e}"));
+        assert!(data(&out.stdout).is_object(), "{sub}");
     }
 }
 
@@ -246,7 +257,7 @@ fn windows_and_hardware_checks_on_windows() {
     let out = cli().args(["windows", "--json"]).output().unwrap();
     println!("pctools-cli windows took {:?}", started.elapsed());
     assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     println!("{}", serde_json::to_string_pretty(&json).unwrap());
     // These read on every Windows; activation and exclusions may need rights
     // or a licence the runner lacks, so they only have to answer.
@@ -259,7 +270,7 @@ fn windows_and_hardware_checks_on_windows() {
     assert!(json["memory"]["Ok"]["total"].as_u64().unwrap() > 1 << 30);
     // The checks are in the health report too.
     let out = cli().args(["health", "--json"]).output().unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     assert!(json["checks"]["support"].is_object());
 }
 
@@ -273,7 +284,7 @@ fn audit_receipts_and_drivers_on_windows() {
             "{args:?}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let json: serde_json::Value = data(&out.stdout);
         println!(
             "{args:?}: {}",
             serde_json::to_string(&json).unwrap().chars().take(600).collect::<String>()
@@ -288,7 +299,7 @@ fn audit_receipts_and_drivers_on_windows() {
     assert!(String::from_utf8_lossy(&out.stdout).starts_with("Would make a restore point"));
     let _ = std::fs::remove_dir_all(&dir);
     let out = cli().args(["windows", "--json"]).output().unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     assert!(json["backup"].get("Ok").is_some(), "{}", json["backup"]);
 }
 
@@ -319,26 +330,26 @@ fn clean_preview_then_apply() {
         .output()
         .unwrap();
     assert_eq!(preview.status.code(), Some(0), "{}", String::from_utf8_lossy(&preview.stderr));
-    let json: serde_json::Value = serde_json::from_slice(&preview.stdout).unwrap();
+    let json: serde_json::Value = data(&preview.stdout);
     assert_eq!(json["mode"], "Preview");
     assert_eq!(json["total_bytes"], 8192);
     assert!(local.join("Local/npm-cache/_cacache/a").exists(), "preview deleted something");
 
     let run = cli_in(&local).args(["clean", "dev-caches", "--json"]).output().unwrap();
     assert_eq!(run.status.code(), Some(0));
-    let json: serde_json::Value = serde_json::from_slice(&run.stdout).unwrap();
+    let json: serde_json::Value = data(&run.stdout);
     assert_eq!(json["total_bytes"], 8192);
     assert!(!local.join("Local/npm-cache/_cacache/a").exists());
     assert!(local.join("Local/npm-cache").exists(), "the cache folder itself stays");
 
     let again = cli_in(&local).args(["clean", "dev-caches", "--json"]).output().unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
+    let json: serde_json::Value = data(&again.stdout);
     assert_eq!(json["results"][0]["status"], "Skipped");
 
     // The journal has the one real change (not the preview, not the skip),
     // marked permanent.
     let history = cli_in(&local).args(["history", "--json"]).output().unwrap();
-    let list: serde_json::Value = serde_json::from_slice(&history.stdout).unwrap();
+    let list: serde_json::Value = data(&history.stdout);
     let list = list.as_array().unwrap();
     assert_eq!(list.len(), 1, "{list:?}");
     assert_eq!(list[0]["action"], "dev-caches");
@@ -402,7 +413,7 @@ fn clean_needs_names_and_rejects_unknown_ones() {
 #[test]
 fn clean_list_shows_every_action() {
     let out = cli().args(["clean", "--list", "--json"]).output().unwrap();
-    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let list: serde_json::Value = data(&out.stdout);
     let list = list.as_array().unwrap();
     assert_eq!(list.len(), 16);
     let prefetch = list.iter().find(|a| a["id"] == "prefetch").unwrap();
@@ -417,7 +428,7 @@ fn profile_preview_runs_every_action_and_deletes_nothing() {
         .args(["--profile", "Storage", "--preview", "--json"])
         .output()
         .unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let json: serde_json::Value = data(&out.stdout);
     assert_eq!(json["results"].as_array().unwrap().len(), 8);
     assert!(json["results"].as_array().unwrap().iter().all(|r| r["mode"] == "Preview"));
     assert!(local.join("Local/npm-cache/_cacache/a").exists());
@@ -433,7 +444,7 @@ fn irreversible_actions_need_yes() {
     // A preview needs no confirmation.
     let out = cli().args(["clean", "prefetch", "--preview", "--json"]).output().unwrap();
     assert!(out.status.code().unwrap() <= 2);
-    assert!(serde_json::from_slice::<serde_json::Value>(&out.stdout).is_ok());
+    data(&out.stdout);
     let out = cli().args(["net", "set", "network-reset"]).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stderr).contains("--yes"));
 }
@@ -448,7 +459,7 @@ fn net_set_knows_only_network_settings() {
 #[test]
 fn diagnose_always_gives_a_verdict() {
     let out = cli().args(["--diagnose", "--json"]).output().unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let json: serde_json::Value = data(&out.stdout);
     assert!(json["verdict"]["title"].as_str().is_some_and(|t| !t.is_empty()));
     assert_eq!(out.status.code(), Some(if json["verdict"]["healthy"] == true { 0 } else { 2 }));
 }
@@ -456,7 +467,7 @@ fn diagnose_always_gives_a_verdict() {
 #[test]
 fn tweaks_and_services_by_id_only() {
     let out = cli().args(["tweaks", "list", "--json"]).output().unwrap();
-    let rows: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let rows: serde_json::Value = data(&out.stdout);
     assert!(rows.as_array().unwrap().len() >= 30);
     assert!(rows.as_array().unwrap().iter().any(|r| r["id"] == "file-extensions"));
     // The text says applied or not, as the window does, not [on]/[off].
@@ -474,27 +485,20 @@ fn tweaks_and_services_by_id_only() {
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("not on the list"));
     let out = cli().args(["services", "list", "--json"]).output().unwrap();
-    assert!(
-        serde_json::from_slice::<serde_json::Value>(&out.stdout)
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["id"] == "telemetry")
-    );
+    assert!(data(&out.stdout).as_array().unwrap().iter().any(|r| r["id"] == "telemetry"));
 }
 
 #[test]
 fn repair_list_and_preview_change_nothing() {
     let out = cli().args(["repair", "--list", "--json"]).output().unwrap();
-    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let list: serde_json::Value = data(&out.stdout);
     assert_eq!(list.as_array().unwrap().len(), 11);
     let local = fake_local("repair");
     let out = cli_in(&local)
         .args(["--profile", "Repair", "--preview", "--json"])
         .output()
         .unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let json: serde_json::Value = data(&out.stdout);
     let results = json["results"].as_array().unwrap();
     assert_eq!(results.len(), 3);
     assert!(results.iter().all(|r| r["mode"] == "Preview"));
@@ -530,13 +534,13 @@ fn own_profiles_save_run_and_delete() {
     assert_eq!(run(&["profiles", "save", "quick", "temp"]).status.code(), Some(2));
     assert_eq!(run(&["profiles", "save", "Typo", "tmep"]).status.code(), Some(2));
 
-    let list: serde_json::Value = serde_json::from_slice(&run(&["profiles", "--json"]).stdout).unwrap();
+    let list: serde_json::Value = data(&run(&["profiles", "--json"]).stdout);
     let mine = list.as_array().unwrap().iter().find(|p| p["name"] == "My clean").unwrap();
     assert_eq!(mine["built_in"], false);
     assert_eq!(mine["actions"], serde_json::json!(["temp", "dev-caches"]));
 
     let out = run(&["--profile", "my clean", "--preview", "--json"]);
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let json: serde_json::Value = data(&out.stdout);
     assert_eq!(json["results"].as_array().unwrap().len(), 2);
     assert!(local.join("Local/npm-cache/_cacache/a").exists(), "a preview deletes nothing");
 
@@ -599,7 +603,7 @@ fn latency_measures_on_windows_only() {
         return;
     }
     assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     println!("{}", serde_json::to_string_pretty(&json).unwrap());
     assert_eq!(json["planned_secs"], 3);
     assert_eq!(json["stopped"], false);
@@ -642,7 +646,7 @@ fn check_leads_with_what_it_established() {
     // Stutter measures first; elsewhere it says the measurement couldn't run.
     let out = cli().args(["check", "stutter", "--seconds", "3", "--json"]).output().unwrap();
     assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     println!("{}", serde_json::to_string_pretty(&json).unwrap());
     let steps = json.as_array().unwrap();
     assert!(steps[0]["confidence"].is_null() && steps[0]["go"].is_null());
@@ -662,7 +666,7 @@ fn check_leads_with_what_it_established() {
         return;
     }
     assert!(matches!(out.status.code(), Some(0 | 1)), "{}", String::from_utf8_lossy(&out.stderr));
-    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json: serde_json::Value = data(&out.stdout);
     println!("{}", serde_json::to_string_pretty(&json).unwrap());
     if std::env::var_os("GITHUB_ACTIONS").is_some() {
         assert_eq!(json[0]["title"], "This PC has no Wi-Fi adapter");
@@ -677,4 +681,42 @@ fn check_leads_with_what_it_established() {
         assert!(text.contains("[info] possible: This is a virtual machine"), "{text}");
         assert!(text.contains("-> pctools-cli latency"), "{text}");
     }
+}
+
+/// Schema 1 promises every field in `docs/json/`. A field may be added;
+/// one that is removed, renamed or retyped fails here. `PCTOOLS_BLESS=1`
+/// rewrites the files after an addition.
+#[test]
+fn json_keeps_its_shape() {
+    let local = fake_local("shape");
+    let dir = temp_dir("shape");
+    std::fs::write(dir.join("big/copy.bin"), vec![0u8; 3 * 1024 * 1024]).unwrap();
+    let run = |args: &[&str]| {
+        let out = cli_in(&local).args(args).arg("--json").output().unwrap();
+        serde_json::from_slice::<serde_json::Value>(&out.stdout)
+            .unwrap_or_else(|e| panic!("{args:?}: {e}: {}", String::from_utf8_lossy(&out.stderr)))
+    };
+    let path = dir.to_str().unwrap();
+    run(&["profiles", "save", "Mine", "temp", "dev-caches"]);
+    run(&["clean", "dev-caches"]);
+    let docs = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/json");
+    let mut broken = Vec::new();
+    for (file, args) in [
+        ("clean", &["clean", "dev-caches", "temp", "--preview"][..]),
+        ("clean-list", &["clean", "--list"]),
+        ("repair-list", &["repair", "--list"]),
+        ("explain", &["explain"]),
+        ("storage", &["storage", "--min-size-mb", "1", "--path", path]),
+        ("duplicates", &["duplicates", "--min-size-mb", "1", "--path", path]),
+        ("profiles", &["profiles"]),
+        ("history", &["history"]),
+        ("profiles-save", &["profiles", "save", "Mine", "temp"]),
+        ("error", &["duplicates", "--path", "definitely-not-a-folder-xyz"]),
+    ] {
+        if let Err(e) = pctools_core::json::check(&docs.join(format!("{file}.txt")), &run(args)) {
+            broken.push(e);
+        }
+    }
+    assert!(broken.is_empty(), "{}", broken.join("\n\n"));
+    std::fs::remove_dir_all(dir).unwrap();
 }

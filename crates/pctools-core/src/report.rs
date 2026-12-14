@@ -37,7 +37,7 @@ impl Format {
 pub fn render(report: &HealthReport, format: Format) -> String {
     match format {
         Format::Html => html(report),
-        Format::Json => serde_json::to_string_pretty(report).unwrap_or_default(),
+        Format::Json => crate::json::to_string(&crate::json::Envelope::data("report", report)),
         Format::Csv => csv(report),
     }
 }
@@ -413,7 +413,8 @@ mod tests {
     fn json_and_names() {
         let r = report();
         let j: serde_json::Value = serde_json::from_str(&render(&r, Format::Json)).unwrap();
-        assert_eq!(j["computer_name"], "DESK<1>");
+        assert_eq!((j["schema"].as_u64(), j["command"].as_str()), (Some(1), Some("report")));
+        assert_eq!(j["data"]["computer_name"], "DESK<1>");
         assert!(file_name(&r, Format::Csv).starts_with("PC Tools DESK1 "));
         assert_eq!(Format::from_path(Path::new("a/b.CSV")), Some(Format::Csv));
         assert_eq!(Format::from_path(Path::new("report")), Some(Format::Html));

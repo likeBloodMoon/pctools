@@ -1,0 +1,80 @@
+name: Reproducible build
+
+# Builds the release twice, from two folders with two Cargo homes, and
+# fails unless both programs come out byte for byte the same. Also makes
+# the software bill of materials the Release workflow attaches.
+on:
+  schedule:
+    - cron: "41 4 * * 3"
+  workflow_dispatch:
+  push:
+    paths:
+      - .cargo/config.toml
+      - build/**
+      - rust-toolchain.toml
+      - Cargo.lock
+      - Cargo.toml
+      - .github/workflows/reproducible.yml
+      - .github/workflows/release.yml
+
+jobs:
+  twice:
+    name: Windows (two builds, one result)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+
+      - name: First build, here
+        shell: pwsh
+        run: ./build/reproducible.ps1
+
+      - name: Second build, another folder and Cargo home
+        shell: pwsh
+        run: |
+          $other = "C:\elsewhere\pc tools"
+          New-Item -ItemType Directory -Force $other | Out-Null
+          git ls-files | ForEach-Object {
+            $to = Join-Path $other $_
+            New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+            Copy-Item $_ $to
+          }
+          $env:CARGO_HOME = "C:\other-cargo-home"
+          New-Item -ItemType Directory -Force $env:CARGO_HOME | Out-Null
+          & "$other\build\reproducible.ps1"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Compare
+        shell: pwsh
+        run: |
+          $same = $true
+          foreach ($exe in "pctools.exe", "pctools-cli.exe") {
+            $a = (Get-FileHash "target\release\$exe").Hash
+            $b = (Get-FileHash "C:\elsewhere\pc tools\target\release\$exe").Hash
+            "$exe  $a  $b"
+            if ($a -eq $b) { continue }
+            $same = $false
+            # Where they differ, as text, which is usually a path.
+            $x = [IO.File]::ReadAllBytes("target\release\$exe")
+            $y = [IO.File]::ReadAllBytes("C:\elsewhere\pc tools\target\release\$exe")
+            "  sizes $($x.Length) and $($y.Length)"
+            $shown = 0
+            for ($i = 0; $i -lt [Math]::Min($x.Length, $y.Length) -and $shown -lt 5; $i++) {
+              if ($x[$i] -eq $y[$i]) { continue }
+              $from = [Math]::Max(0, $i - 60)
+              $len = [Math]::Min(120, $x.Length - $from)
+              "  at $i : " + [Text.Encoding]::ASCII.GetString($x, $from, $len) + "  |  " + [Text.Encoding]::ASCII.GetString($y, $from, $len)
+              $shown++
+              $i += 400
+            }
+          }
+          if (-not $same) { throw "the two builds differ" }
+
+      - name: Software bill of materials
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: pctools.spdx.json
+          upload-release-assets: false

@@ -1,0 +1,5 @@
+# The JSON of `profiles-save`, schema 1: one field per line, path and type.
+command string
+data.message string
+pctools string
+schema number

@@ -1907,3 +1907,19 @@ pub fn duplicates() -> pctools_core::duplicates::Duplicates {
         duration_ms: 38_420,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use pctools_core::health::{ReportOptions, build_report};
+    use pctools_core::json::{Envelope, check};
+
+    /// `pctools-cli health --json` prints this report. The demo PC fills
+    /// every section, so docs/json/health.txt holds each field schema 1
+    /// promises.
+    #[test]
+    fn health_json_keeps_its_shape() {
+        let report = build_report(&super::DemoProbe, &ReportOptions { days: 7 });
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/json/health.txt");
+        check(&file, &Envelope::data("health", &report)).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
