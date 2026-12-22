@@ -150,6 +150,7 @@ fn the_owners_page_says_what_was_done_and_hides_what_was_undone() {
     }
     assert!(h.contains("Bring the &lt;charger&gt;") && h.contains("Free some space"));
     // Not read, so nothing is claimed about it.
+    assert!(!h.contains("enough free space"), "C: is at 4%");
     assert!(!h.contains("virus") && !h.contains("crashed") && !h.contains("healthy"));
 
     let h = owner_html(&report("PC", 95, &[]), &Read::default(), "", None);

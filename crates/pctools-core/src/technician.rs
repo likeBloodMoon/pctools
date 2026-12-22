@@ -387,7 +387,8 @@ pub fn owner_html(r: &HealthReport, journal: &Read, note: &str, earlier: Option<
     }
 
     let mut fine = Vec::new();
-    if !r.disk_space.is_empty() && !r.findings.iter().any(|f| f.help() == "health/low-space") {
+    let roomy = |d: &crate::model::DiskSpace| d.pressure == crate::model::Pressure::Comfortable;
+    if !r.disk_space.is_empty() && r.disk_space.iter().all(roomy) {
         fine.push("There is enough free space on every drive.");
     }
     if !r.disk_health.is_empty() && r.disk_health.iter().all(|d| d.verdict == crate::model::DiskVerdict::Healthy) {
