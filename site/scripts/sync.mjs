@@ -20,6 +20,7 @@ const pages = {
   repair: "docs/repair.md",
   software: "docs/software.md",
   history: "docs/history.md",
+  technician: "docs/technician.md",
   "command-line": "docs/command-line.md",
   json: "docs/json.md",
   safety: "docs/safety.md",
@@ -73,10 +74,14 @@ for (const [slug, file] of Object.entries(pages)) {
   writeFileSync(join(out, `${slug}.md`), convert(readFileSync(join(repo, file), "utf8"), file));
 }
 
-// The version shown in the header and on the landing page.
-const version = readFileSync(join(repo, "Cargo.toml"), "utf8").match(/^version = "(.+)"$/m)[1];
+// The version to download is the one the Scoop manifest points at, which
+// is updated once a release is out. `next` is the version the docs already
+// describe, while it isn't released yet.
+const { version } = JSON.parse(readFileSync(join(repo, "packaging/scoop/pctools.json"), "utf8"));
+const source = readFileSync(join(repo, "Cargo.toml"), "utf8").match(/^version = "(.+)"$/m)[1];
+const next = source === version ? null : source;
 mkdirSync(join(site, "src/generated"), { recursive: true });
-writeFileSync(join(site, "src/generated/meta.json"), JSON.stringify({ version }) + "\n");
+writeFileSync(join(site, "src/generated/meta.json"), JSON.stringify({ version, next }) + "\n");
 
 mkdirSync(join(site, "src/assets/screens"), { recursive: true });
 cpSync(join(repo, "docs/images"), join(site, "src/assets/screens"), { recursive: true });

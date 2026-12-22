@@ -1,6 +1,6 @@
 //! End-to-end: run the real binary and check its output and exit codes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The CLI with every per-user folder pointed at an empty sandbox, so no
@@ -718,5 +718,66 @@ fn json_keeps_its_shape() {
         }
     }
     assert!(broken.is_empty(), "{}", broken.join("\n\n"));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A stick keeps everything: the PC's own data folder is never made.
+#[test]
+fn a_stick_leaves_nothing_on_the_pc() {
+    let dir = std::env::temp_dir().join(format!("pctools-stick-{}", std::process::id()));
+    let (stick, profile, temp) = (dir.join("stick"), dir.join("profile"), dir.join("temp"));
+    std::fs::create_dir_all(&temp).unwrap();
+    std::fs::create_dir_all(&stick).unwrap();
+    std::fs::create_dir_all(&profile).unwrap();
+    let run = |exe: &Path, args: &[&str]| {
+        let out = Command::new(exe)
+            .args(args)
+            .env("LOCALAPPDATA", &profile)
+            .env("COMPUTERNAME", "BENCH-PC")
+            .env("TEMP", &temp)
+            .env("TMP", &temp)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+        assert_ne!(out.status.code(), Some(2), "{args:?}: {text}");
+        text
+    };
+    let installed = Path::new(env!("CARGO_BIN_EXE_pctools-cli"));
+    run(installed, &["technician", "set-up", stick.to_str().unwrap()]);
+    // Setting it up is an ordinary run, which logs in the ordinary place.
+    std::fs::remove_dir_all(&profile).unwrap();
+    std::fs::create_dir_all(&profile).unwrap();
+
+    let exe = stick.join(installed.file_name().unwrap());
+    if cfg!(windows) {
+        println!("{}", run(&exe, &["technician", "collect", "--note", "Call me"]));
+        run(&exe, &["technician", "collect"]);
+    }
+    run(&exe, &["clean", "temp", "--preview"]);
+    run(&exe, &["history"]);
+    run(&exe, &["snapshot", "list"]);
+    std::fs::create_dir_all(stick.join("PC Tools data/Reports")).unwrap();
+    println!("{}", run(&exe, &["technician", "compare"]));
+
+    let names = |d: &Path| -> Vec<String> {
+        let list = std::fs::read_dir(d).map(|l| l.flatten().map(|e| e.file_name().to_string_lossy().into_owned()));
+        list.map(Iterator::collect).unwrap_or_default()
+    };
+    assert_eq!(names(&profile), Vec::<String>::new(), "something was written to the PC");
+    let data = stick.join("PC Tools data");
+    let reports = names(&data.join("Reports"));
+    let kept = |end: &str| reports.iter().filter(|n| n.ends_with(end)).count();
+    let visits = if cfg!(windows) { 2 } else { 0 };
+    assert_eq!((kept(".json"), kept("summary.html")), (visits, visits), "{reports:?}");
+    let pcs = names(&data.join("PCs"));
+    assert!(pcs.len() == 1 && pcs[0].starts_with("BENCH-PC-"), "{pcs:?}");
+
+    // A schedule would outlive the stick.
+    let out = Command::new(&exe)
+        .args(["schedule", "add", "Quick", "--every", "daily"])
+        .env("LOCALAPPDATA", &profile)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("runs from a stick"), "{out:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }

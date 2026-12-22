@@ -28,6 +28,7 @@ mod settings;
 mod sleeptab;
 mod software;
 mod steps_view;
+mod technician;
 mod theme;
 mod tweaks;
 mod ui;
@@ -38,6 +39,8 @@ mod work;
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    // Before anything is read or written: it may all belong on a stick.
+    let stick = pctools_win::technician::start();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let remembered = settings::Settings::load();
     let options = app::LaunchOptions::from_args(&args, &remembered);
@@ -59,6 +62,12 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "PC Tools",
         native,
-        Box::new(move |cc| Ok(Box::new(app::PcToolsApp::new(cc, options)))),
+        Box::new(move |cc| {
+            Ok(Box::new({
+                let mut app = app::PcToolsApp::new(cc, options);
+                app.status = stick.err();
+                app
+            }))
+        }),
     )
 }

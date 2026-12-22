@@ -259,10 +259,38 @@ enum Command {
         #[arg(long)]
         points: bool,
     },
+    /// Several PCs from one USB stick: check each, leave its owner a page
+    /// to read, compare them all.
+    Technician {
+        #[command(subcommand)]
+        what: TechnicianCommand,
+    },
     /// Network diagnosis, speed test, DNS and settings.
     Net {
         #[command(subcommand)]
         what: NetCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum TechnicianCommand {
+    /// Copy PC Tools to a stick. Started from there, it keeps everything on
+    /// the stick and nothing on the PC.
+    SetUp { folder: PathBuf },
+    /// Check this PC and save its report, with a page for its owner.
+    Collect {
+        /// A note for the owner's page.
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Every PC checked so far, the one that needs the most work first.
+    Compare {
+        /// Folder with the reports. Defaults to the stick's, or to
+        /// Documents\PC Tools.
+        dir: Option<PathBuf>,
+        /// Also write the comparison as a page.
+        #[arg(long, value_name = "FILE")]
+        html: Option<PathBuf>,
     },
 }
 
@@ -443,6 +471,10 @@ fn main() -> ExitCode {
     let matches = Cli::command().get_matches();
     let mut cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     cli.name = command_name(&cli, &matches);
+    // Before anything is read or written: it may all belong on a stick.
+    if let Err(e) = pctools_win::technician::start() {
+        eprintln!("warning: {e}");
+    }
     let logger = Logger::new();
     match run(&cli, &logger) {
         Ok(code) => to_exit(code),
@@ -544,6 +576,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
             emit(cli, &Saved { path }, |s| format!("{}\n", s.path.display()))?;
             Ok(exit::SUCCESS)
         }
+        Command::Technician { what } => technician(cli, logger, what),
         Command::Updates { what } => updates_command(cli, logger, what.as_ref().unwrap_or(&UpdateCommand::List)),
         Command::Apps { what } => apps_command(cli, logger, what),
         Command::Crashes { days } => {
@@ -1479,7 +1512,7 @@ fn schedule_command(cli: &Cli, logger: &Logger, what: &ScheduleCommand) -> Resul
                 say(cli, format!("Would schedule: {}, {rights}.", s.describe()))?;
                 return Ok(exit::SUCCESS);
             }
-            let reports = pctools_win::documents_dir().unwrap_or_default().join("PC Tools");
+            let reports = pctools_win::output_dir();
             schedule::create(&s, &schedule::cli_path().map_err(fail)?, &reports).map_err(fail)?;
             logger.info(format!("Scheduled: {}", s.describe()));
             logger.note(
@@ -1501,6 +1534,43 @@ fn schedule_command(cli: &Cli, logger: &Logger, what: &ScheduleCommand) -> Resul
         ScheduleCommand::Run { profile } => {
             schedule::run_now(profile).map_err(fail)?;
             say(cli, format!("Started {profile}."))?;
+        }
+    }
+    Ok(exit::SUCCESS)
+}
+
+fn technician(cli: &Cli, logger: &Logger, what: &TechnicianCommand) -> Result<i32> {
+    use pctools_core::technician as tech;
+    let fail = |e: String| anyhow::anyhow!(e);
+    match what {
+        TechnicianCommand::SetUp { folder } => {
+            let at = pctools_win::technician::set_up(folder).map_err(fail)?;
+            logger.info(format!("Stick set up in {}", at.display()));
+            say(
+                cli,
+                format!("Ready. Start PC Tools from {} on the PC you want to check.", at.display()),
+            )?;
+        }
+        TechnicianCommand::Collect { note } => {
+            let report = build_report(&WindowsProbe, &ReportOptions::default());
+            let journal = logger.journal().map(|j| j.read()).unwrap_or_default();
+            let saved = tech::collect(&pctools_win::output_dir(), &report, &journal, note).map_err(fail)?;
+            logger.info(format!("Report collected: {}", saved.report.display()));
+            emit(cli, &saved, |s| {
+                format!(
+                    "Report:           {}\nFor the owner:    {}\n",
+                    s.report.display(),
+                    s.summary.display()
+                )
+            })?;
+        }
+        TechnicianCommand::Compare { dir, html } => {
+            let dir = dir.clone().unwrap_or_else(pctools_win::output_dir);
+            let found = tech::read_dir(&dir).map_err(fail)?;
+            if let Some(file) = html {
+                std::fs::write(file, tech::comparison_html(&found)).with_context(|| format!("could not write {}", file.display()))?;
+            }
+            emit(cli, &found, text::comparison)?;
         }
     }
     Ok(exit::SUCCESS)

@@ -24,7 +24,7 @@ export default defineConfig({
         { label: "Start", items: ["download", "pages", "safety"] },
         {
           label: "Using PC Tools",
-          items: ["diagnose", "storage", "cleanup", "network", "tweaks", "repair", "software", "history"],
+          items: ["diagnose", "storage", "cleanup", "network", "tweaks", "repair", "software", "history", "technician"],
         },
         { label: "Scripts", items: ["command-line", { label: "JSON for scripts", slug: "json" }] },
         { label: "Project", items: ["roadmap", "changelog", "building", "releasing", "security"] },

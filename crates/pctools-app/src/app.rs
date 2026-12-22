@@ -29,10 +29,12 @@ pub enum Page {
     Tweaks,
     History,
     Log,
+    /// In the sidebar only when PC Tools runs from a stick.
+    Technician,
 }
 
 impl Page {
-    pub const ALL: [Page; 11] = [
+    pub const ALL: [Page; 12] = [
         Page::Dashboard,
         Page::Storage,
         Page::Health,
@@ -44,6 +46,7 @@ impl Page {
         Page::Software,
         Page::History,
         Page::Log,
+        Page::Technician,
     ];
 
     pub fn title(self) -> &'static str {
@@ -59,6 +62,7 @@ impl Page {
             Page::Tweaks => "Tweaks",
             Page::History => "History",
             Page::Log => "Log",
+            Page::Technician => "Technician",
         }
     }
 
@@ -75,6 +79,7 @@ impl Page {
             Page::Tweaks => icon::SLIDERS_HORIZONTAL,
             Page::History => icon::CLOCK_COUNTER_CLOCKWISE,
             Page::Log => icon::SCROLL,
+            Page::Technician => icon::USB,
         }
     }
 
@@ -136,6 +141,7 @@ pub struct PcToolsApp {
     pub repair: crate::repair::RepairPage,
     pub software: crate::software::SoftwarePage,
     pub history: crate::history::HistoryPage,
+    pub technician: crate::technician::TechnicianPage,
     pub diagnose: crate::diagnose::DiagnosePage,
     pub winspace: crate::winspace::WinSpace,
     pub drives: crate::drives::Drives,
@@ -207,6 +213,7 @@ impl PcToolsApp {
             repair: crate::repair::RepairPage::new(),
             software: crate::software::SoftwarePage::new(),
             history: crate::history::HistoryPage::default(),
+            technician: crate::technician::TechnicianPage::default(),
             diagnose: crate::diagnose::DiagnosePage::default(),
             winspace: crate::winspace::WinSpace::default(),
             drives: crate::drives::Drives::default(),
@@ -285,6 +292,7 @@ impl PcToolsApp {
             Page::Software => self.software.busy(),
             Page::History => self.history.busy(),
             Page::Log => false,
+            Page::Technician => self.technician.busy(),
         };
         if busy {
             return ui::NavMark::Busy;
@@ -418,6 +426,9 @@ impl PcToolsApp {
         let pal = p();
         let mut selected = None;
         for page in Page::ALL {
+            if page == Page::Technician && pctools_core::stick().is_none() && self.page != page {
+                continue;
+            }
             if page == Page::History {
                 ui.add_space(4.0);
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
@@ -633,6 +644,7 @@ impl PcToolsApp {
             || self.repair.busy()
             || self.software.busy()
             || self.history.busy()
+            || self.technician.busy()
             || self.maintenance.schedules.busy()
         {
             // Keep spinners and counters moving at 30 frames a second; a
@@ -739,6 +751,10 @@ impl PcToolsApp {
                                             }
                                         }
                                         Page::Log => pages::log(self, ui),
+                                        Page::Technician => {
+                                            let logger = Arc::clone(&self.logger);
+                                            crate::technician::page(&mut self.technician, ui, &logger);
+                                        }
                                         Page::Maintenance => {
                                             let logger = Arc::clone(&self.logger);
                                             if crate::maintenance::page(&mut self.maintenance, ui, self.is_admin, &logger) {

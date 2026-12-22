@@ -634,6 +634,41 @@ pub mod net {
     }
 }
 
+/// Three PCs a technician has checked, one of them twice.
+pub fn technician() -> pctools_core::technician::Comparison {
+    use pctools_core::technician::{Comparison, Visit, from_visits};
+    let gb = 1024_u64.pow(3);
+    let visit = |computer: &str, days: i64, score: u8, free: u64, findings: &[(&str, &str, &str)]| {
+        let findings: Vec<_> = findings
+            .iter()
+            .map(|(s, a, m)| format!(r#"{{"severity":"{s}","area":"{a}","message":"{m}"}}"#))
+            .collect();
+        let report = format!(
+            r#"{{"computer_name":"{computer}","score":{score},"generated":"{}",
+            "system":{{"operating_system":"Windows 11 Home","display_version":"25H2","memory_bytes":{}}},
+            "disk_space":[{{"drive":"C:","free":{},"size":{}}}],"findings":[{}]}}"#,
+            (chrono::Local::now() - chrono::Duration::days(days)).to_rfc3339(),
+            16 * gb,
+            free * gb,
+            476 * gb,
+            findings.join(",")
+        );
+        Visit::parse(std::path::Path::new("demo.json"), &report).expect("a demo report")
+    };
+    let full = ("Critical", "Storage", "C: is almost full");
+    let start = ("Warning", "Startup", "14 programs start with Windows");
+    let restart = ("Warning", "Windows", "A restart is pending");
+    Comparison {
+        pcs: from_visits(vec![
+            visit("RECEPTION", 1, 58, 9, &[full, start]),
+            visit("OFFICE-2", 9, 64, 21, &[full, start, restart]),
+            visit("OFFICE-2", 0, 91, 188, &[]),
+            visit("WORKSHOP", 0, 79, 140, &[restart]),
+        ]),
+        skipped: Vec::new(),
+    }
+}
+
 /// A registry in memory for the Tweaks page, seeded so the page shows a mix
 /// of on, off and half-applied tweaks.
 pub mod reg {

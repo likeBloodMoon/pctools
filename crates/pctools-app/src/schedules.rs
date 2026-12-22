@@ -247,7 +247,7 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                             profile: plan.profile.clone(),
                         });
                         s.change(ui.ctx(), logger, true, undo, move || {
-                            let reports = pctools_win::documents_dir().unwrap_or_default().join("PC Tools");
+                            let reports = pctools_win::output_dir();
                             let cli = pctools_win::schedule::cli_path()?;
                             pctools_win::schedule::create(&plan, &cli, &reports).map(|_| format!("Scheduled: {}", plan.describe()))
                         });

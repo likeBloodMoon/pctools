@@ -36,6 +36,9 @@ pub fn cli_path() -> Result<PathBuf, String> {
 
 /// Creates or replaces the task for `s.profile`.
 pub fn create(s: &Schedule, program: &Path, report_dir: &Path) -> Result<(), String> {
+    if pctools_core::stick().is_some() {
+        return Err("PC Tools runs from a stick here, so there would be nothing for Windows to start once it is unplugged. Put PC Tools on the PC to schedule it.".into());
+    }
     let xml = s.task_xml(program, report_dir, chrono::Local::now().date_naive());
     // Task Scheduler reads the file as UTF-16, as the XML says.
     let mut bytes = vec![0xFF, 0xFE];

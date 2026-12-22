@@ -10,6 +10,12 @@ export const latest = "https://github.com/likeBloodMoon/pctools/releases/latest/
 
 PC Tools is one `.exe` with no installer. Download it, double-click it, and it runs. Version **{meta.version}**, for 64-bit Windows 10 and 11.
 
+{meta.next && (
+  <Aside type="note" title={`${meta.next} is on its way`}>
+    These pages already describe version {meta.next}. Until it is released, a few things in them aren't in the download yet: see [what's new](/changelog/).
+  </Aside>
+)}
+
 <CardGrid>
   <Card title="pctools.exe" icon="laptop">
     The app with a window. Start here.

@@ -108,6 +108,7 @@ fn page_words(p: Page) -> &'static str {
         Page::Software => "updates winget apps",
         Page::History => "undo journal changes snapshot",
         Page::Log => "log session",
+        Page::Technician => "usb stick portable several pcs compare customer owner summary collect reports",
     }
 }
 

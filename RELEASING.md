@@ -1,11 +1,11 @@
 # Releasing
 
-1. Update `version` in `Cargo.toml`, add the version's section to `CHANGELOG.md`, and update `packaging/scoop/pctools.json`.
+1. Update `version` in `Cargo.toml`, and add the version's section to `CHANGELOG.md`. Leave `packaging/scoop/pctools.json` for step 6.
 2. Wait for CI to pass on `main`.
 3. Tag and push: `git tag v0.7.0 && git push origin v0.7.0`. The Release workflow tests, builds with the pinned toolchain and `--locked`, writes `SHA256SUMS`, attaches a build provenance attestation and publishes the release.
 4. Before announcing it, upload both `.exe` files to Microsoft's [Security Intelligence portal](https://www.microsoft.com/wdsi/filesubmission) as a software developer, so Defender learns them.
 5. winget: `wingetcreate update likeBloodMoon.PCTools --version 0.7.0 --urls https://github.com/likeBloodMoon/pctools/releases/download/v0.7.0/pctools-0.7.0-x64.zip --submit` (the first time, `wingetcreate new` with the same URL, as a portable package).
-6. Scoop: copy the hash for the zip from `SHA256SUMS` into `packaging/scoop/pctools.json`.
+6. Scoop: put the new version, its URL and the zip's hash from `SHA256SUMS` into `packaging/scoop/pctools.json`. The website shows this file's version as the one to download, so this step also switches the site over.
 
 ## Checking a build
 

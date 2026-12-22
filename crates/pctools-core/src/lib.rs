@@ -39,15 +39,31 @@ pub mod sleep;
 pub mod snapshot;
 pub mod software;
 pub mod steps;
+pub mod technician;
 pub mod tweaks;
 pub mod usage;
 pub mod winspace;
 
 pub use format::format_bytes;
 
+static STICK: std::sync::OnceLock<technician::Stick> = std::sync::OnceLock::new();
+
+/// Keeps everything on `stick` from now on. Called once, at the start.
+pub fn use_stick(stick: technician::Stick) {
+    let _ = STICK.set(stick);
+}
+
+/// The stick PC Tools runs from, in technician mode.
+pub fn stick() -> Option<&'static technician::Stick> {
+    STICK.get()
+}
+
 /// Where PC Tools keeps its backups, profiles and logs:
-/// `%LOCALAPPDATA%\PCTools`.
+/// `%LOCALAPPDATA%\PCTools`, or this PC's folder on the stick.
 pub fn data_dir() -> std::path::PathBuf {
+    if let Some(s) = stick() {
+        return s.this_pc.clone();
+    }
     std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)

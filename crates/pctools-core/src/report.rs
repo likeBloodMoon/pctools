@@ -146,7 +146,7 @@ fn csv(r: &HealthReport) -> String {
     out
 }
 
-fn esc(s: &str) -> String {
+pub(crate) fn esc(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
@@ -161,7 +161,7 @@ fn esc(s: &str) -> String {
     out
 }
 
-const STYLE: &str = "
+pub(crate) const STYLE: &str = "
 :root{color-scheme:light dark;--bg:#f3f3f3;--card:#fff;--text:#1a1a1a;--dim:#616161;--line:#e5e5e5;
 --good:#0f7b0f;--caution:#9d5d00;--bad:#c42b1c;--accent:#005fb8}
 @media(prefers-color-scheme:dark){:root{--bg:#202020;--card:#2b2b2b;--text:#fff;--dim:#c5c5c5;--line:#3a3a3a;

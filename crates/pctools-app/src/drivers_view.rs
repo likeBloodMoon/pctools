@@ -26,7 +26,11 @@ pub struct DriversView {
 
 /// Where backups go: Documents\PC Tools\Driver backups\<date>.
 fn backups_root() -> Option<PathBuf> {
-    pctools_win::documents_dir().map(|d| d.join("PC Tools").join("Driver backups"))
+    match pctools_core::stick() {
+        // Drivers belong to one PC, so they stay in its folder.
+        Some(s) => Some(s.this_pc.join("Driver backups")),
+        None => pctools_win::documents_dir().map(|d| d.join("PC Tools").join("Driver backups")),
+    }
 }
 
 fn backups() -> Vec<PathBuf> {

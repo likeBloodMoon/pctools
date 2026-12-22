@@ -15,6 +15,7 @@
 | **Repair** | DISM, SFC and CHKDSK in the right order, behind a restore point. [More.](repair.md) |
 | **Software** | Windows Update, app updates with winget, built-in apps to remove, and drivers with their age and signer, backed up and restored through Windows' own pnputil. [More.](software.md) |
 | **History** | Every change PC Tools made, with Undo; "Did it help?", which measures a cleanup in free space and a startup change in start time, before and after; and what changed on the PC from any cause. [More.](history.md) |
+| **Technician** | For several PCs from one USB stick: a report of each, a page for its owner, and a comparison. In the sidebar when PC Tools runs from a stick; elsewhere Ctrl+K opens it. [More.](technician.md) |
 | **Log** | Everything the session did, also saved to `%LOCALAPPDATA%\PCTools\logs`. |
 
 Press **Ctrl+K** anywhere, or click Search in the sidebar, to find any page, tab, tweak or help page by name and go straight there.

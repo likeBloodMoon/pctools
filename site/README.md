@@ -1,6 +1,6 @@
 # Documentation site
 
-The site at https://pctools-docs.vercel.app, built with Astro Starlight. Its pages come from `docs/`, `CHANGELOG.md`, `RELEASING.md`, `SECURITY.md` and the README's Download section: `scripts/sync.mjs` copies them in before each build and points their links at the site's pages, so edit the Markdown in those places, not here. Only the landing page, `src/content/docs/index.mdx`, lives here.
+The site at https://pctools-docs.vercel.app, built with Astro Starlight. Its pages come from `docs/`, `CHANGELOG.md`, `RELEASING.md`, `SECURITY.md` and the README's Download section: `scripts/sync.mjs` copies them in before each build and points their links at the site's pages, so edit the Markdown in those places, not here. The version shown is the one in `packaging/scoop/pctools.json`, the latest release. Only the landing page, `src/content/docs/index.mdx`, lives here.
 
 ```sh
 cd site

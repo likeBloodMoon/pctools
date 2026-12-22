@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/likeBloodMoon/pctools/releases/download/v0.10.0/pctools-0.10.0-x64.zip",
-            "hash": "replace-with-sha256-from-SHA256SUMS"
+            "hash": "a7b8667280b9203e041c3a5c4b702e70392bd1244860eff3441d87e42f8eb8ff"
         }
     },
     "bin": "pctools-cli.exe",

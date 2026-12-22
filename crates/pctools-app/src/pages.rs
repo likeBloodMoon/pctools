@@ -49,7 +49,7 @@ fn export_row(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport) {
         ui.label(RichText::new("Save this report").color(p().text2));
         for (format, label) in [(Format::Html, "HTML"), (Format::Csv, "CSV"), (Format::Json, "JSON")] {
             if ui::button(ui, if format == Format::Html { icon::FILE_HTML } else { "" }, label).clicked() {
-                let dir = pctools_win::documents_dir().unwrap_or_default().join("PC Tools");
+                let dir = pctools_win::output_dir();
                 let path = dir.join(file_name(report, format));
                 app.saved_report = Some(
                     std::fs::create_dir_all(&dir)

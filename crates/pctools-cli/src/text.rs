@@ -388,6 +388,45 @@ pub fn startup(items: &[StartupItem]) -> String {
     out
 }
 
+pub fn comparison(c: &pctools_core::technician::Comparison) -> String {
+    use pctools_core::format::{count, date_time, format_bytes};
+    use pctools_core::health::Severity;
+    if c.pcs.is_empty() {
+        return "No PC Tools reports there. Save one with 'pctools-cli technician collect'.\n".into();
+    }
+    let mut out = format!(
+        "{:<18} {:>5} {:>5} {:>9} {:>9}  {:<26} {}\n",
+        "PC", "Score", "First", "Critical", "Warnings", "Fullest drive", "Checked"
+    );
+    for p in &c.pcs {
+        let v = p.latest();
+        let first = if p.visits.len() > 1 {
+            p.first().score.to_string()
+        } else {
+            "-".into()
+        };
+        let drive = match &v.fullest {
+            Some((d, free, size)) => format!("{d} {} of {}", format_bytes(*free), format_bytes(*size)),
+            None => "not read".into(),
+        };
+        out.push_str(&format!(
+            "{:<18} {:>5} {first:>5} {:>9} {:>9}  {drive:<26} {}\n",
+            p.computer,
+            v.score,
+            v.count(Severity::Critical),
+            v.count(Severity::Warning),
+            date_time(&v.generated)
+        ));
+    }
+    if !c.skipped.is_empty() {
+        out.push_str(&format!("\n{} left out:\n", count(c.skipped.len() as u64, "file")));
+        for (f, why) in &c.skipped {
+            out.push_str(&format!("  {}: {why}\n", f.file_name().unwrap_or_default().to_string_lossy()));
+        }
+    }
+    out
+}
+
 pub fn tweak_list(rows: &[crate::TweakRow]) -> String {
     let mut out = String::new();
     let mut category = None;

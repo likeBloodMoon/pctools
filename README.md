@@ -35,6 +35,7 @@ You download one `.exe` and run it. There is no installer, nothing runs in the b
 - **Network.** Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, and DNS.
 - **Tweaks.** 67 Windows settings for privacy, ads, AI features, the right-click menu, Bluetooth sound and more, each with a preview and an exact undo, plus startup apps and optional services.
 - **Repair and software.** DISM, SFC and CHKDSK in the right order behind a restore point; Windows Update, app updates with winget, built-in app removal, and driver backup.
+- **Several PCs.** Runs from a USB stick without leaving its files behind, saves a report of each PC, writes a plain page for its owner, and compares them all.
 - **History.** Every change PC Tools made, with Undo, and whether a cleanup or startup change actually helped.
 
 <table>
@@ -96,6 +97,7 @@ All of it is also on the [documentation site](https://pctools-docs.vercel.app), 
 | [Repair](docs/repair.md) | DISM, SFC, CHKDSK and the common fixes |
 | [Software](docs/software.md) | Windows Update, app updates, built-in apps and drivers |
 | [History](docs/history.md) | The journal, Undo, "Did it help?" and what changed on the PC |
+| [Technician mode](docs/technician.md) | Several PCs from one USB stick: reports, a page for the owner, a comparison |
 | [Command line](docs/command-line.md) | Every `pctools-cli` command with examples |
 | [JSON for scripts](docs/json.md) | The `--json` format, what stays stable and every field |
 | [Safety and trust](docs/safety.md) | The safety rules, code signing and how it stays fast |

@@ -74,6 +74,10 @@ pctools-cli schedule add Health --every monthly --day 1 --at 9:00
 pctools-cli schedule list
 pctools-cli schedule remove Weekly
 
+pctools-cli technician set-up E:\            # PC Tools on a USB stick, for several PCs
+pctools-cli technician collect --note "New SSD next time."
+pctools-cli technician compare               # every PC checked, worst first
+
 pctools-cli crashes                          # the last 30 days, with leads
 pctools-cli crashes --days 90
 pctools-cli boot                             # start times and what slowed them

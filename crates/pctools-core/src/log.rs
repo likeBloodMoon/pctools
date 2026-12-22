@@ -143,10 +143,7 @@ fn append(path: &PathBuf, line: &str) -> std::io::Result<()> {
 }
 
 fn default_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .map(|base| base.join("PCTools").join("logs"))
+    Some(crate::data_dir().join("logs"))
 }
 
 #[cfg(test)]

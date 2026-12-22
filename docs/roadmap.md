@@ -51,13 +51,18 @@ Riskier features come later, and each version stops for testing before the next 
 - A latency and throttling check for audio crackle and stutter. ✅
 - Guided checks for stutter, audio problems and Wi-Fi drops. ✅
 
+### v0.11: Technician
+
+- 23 more settings on Tweaks, with groups for the right-click menu (Copy to folder, Move to folder, hiding entries) and for sound and Bluetooth (absolute volume). ✅
+- A technician mode: runs from a USB stick, leaves none of its files behind, collects reports from several PCs, compares them, and writes a plain summary for the PC's owner. ✅
+
 ### v1.0: Trust release
 
 - An outside security review of everything that runs as administrator or deletes files.
 - Reproducible builds and a software bill of materials with every release. ✅
 - A stable, versioned JSON format for the command line. ✅
-- A technician mode: runs from a USB stick, leaves nothing behind, collects reports from several PCs, compares them, and writes a plain summary for the PC's owner.
-- A documentation site and a long-term support branch.
+- A documentation site. ✅
+- A long-term support branch.
 
 ### After 1.0
 
