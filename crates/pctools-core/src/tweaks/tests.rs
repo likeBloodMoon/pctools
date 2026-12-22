@@ -33,6 +33,12 @@ impl Registry for Fake {
     fn key_exists(&self, hive: Hive, key: &str) -> bool {
         self.keys.lock().unwrap().contains(&(hive, k(key)))
     }
+    fn key_is_empty(&self, hive: Hive, key: &str) -> bool {
+        let (key, under) = (k(key), format!("{}\\", k(key)));
+        self.key_exists(hive, &key)
+            && !self.keys.lock().unwrap().iter().any(|(h, x)| *h == hive && x.starts_with(&under))
+            && !self.values.lock().unwrap().keys().any(|(h, x, _)| *h == hive && *x == key)
+    }
     fn set(&self, hive: Hive, key: &str, name: &str, value: &Value) -> Result<(), String> {
         let parts: Vec<&str> = key.split('\\').collect();
         for n in 1..=parts.len() {
@@ -119,6 +125,61 @@ fn keys_created_by_a_tweak_are_removed_by_its_undo() {
     assert_eq!(b.0[t.id][0].created.as_deref(), Some(r"Software\Classes\CLSID"));
     assert_eq!(set(&reg, t, false, Mode::Apply, false, &mut b).status, Status::Success);
     assert_eq!(snapshot(&reg), before);
+}
+
+#[test]
+fn undo_keeps_what_others_put_in_a_key_it_created() {
+    let reg = Fake::default();
+    reg.put(Hive::User, r"Software\Classes", "x", Value::Dword(1));
+    let mut b = Backups::default();
+    let (copy, mv) = (find("copy-to-folder").unwrap(), find("move-to-folder").unwrap());
+
+    // The first one creates the parents both of them live under.
+    for t in [copy, mv] {
+        assert_eq!(set(&reg, t, true, Mode::Apply, false, &mut b).status, Status::Success);
+    }
+    let other = r"Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\Another program";
+    reg.put(Hive::User, other, "", Value::Str("{1}".into()));
+
+    let r = set(&reg, copy, false, Mode::Apply, false, &mut b);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert_eq!(state(&reg, copy).unwrap(), State::Off);
+    assert!(!reg.key_exists(Hive::User, copy.settings[0].key), "its own key goes");
+    assert_eq!(state(&reg, mv).unwrap(), State::On, "the other tweak is untouched");
+    assert!(reg.key_exists(Hive::User, other), "so is another program's entry");
+
+    // With nothing else in them, the shared parents go too.
+    reg.delete_key(Hive::User, other).unwrap();
+    assert_eq!(set(&reg, mv, false, Mode::Apply, false, &mut b).status, Status::Success);
+    assert!(!reg.key_exists(Hive::User, r"Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers"));
+    assert!(reg.key_exists(Hive::User, r"Software\Classes"));
+}
+
+#[test]
+fn tweaks_applied_together_come_off_without_a_trace_in_any_order() {
+    let reg = Fake::default();
+    reg.put(Hive::User, r"Software\Classes", "x", Value::Dword(1));
+    reg.put(Hive::Machine, "SYSTEM", "x", Value::Dword(1));
+    let before = snapshot(&reg);
+    for reverse in [false, true] {
+        let mut b = Backups::default();
+        for t in TWEAKS {
+            let r = set(&reg, t, true, Mode::Apply, true, &mut b);
+            assert_eq!(r.status, Status::Success, "{}: {}", t.id, r.detail);
+        }
+        let mut order: Vec<_> = TWEAKS.iter().collect();
+        if reverse {
+            order.reverse();
+        }
+        for (n, t) in order.iter().enumerate() {
+            let r = set(&reg, t, false, Mode::Apply, true, &mut b);
+            assert_eq!(r.status, Status::Success, "{}: {}", t.id, r.detail);
+            for other in &order[n + 1..] {
+                assert_eq!(state(&reg, other).unwrap(), State::On, "{} undid {}", t.id, other.id);
+            }
+        }
+        assert_eq!(snapshot(&reg), before, "reverse: {reverse}");
+    }
 }
 
 #[test]

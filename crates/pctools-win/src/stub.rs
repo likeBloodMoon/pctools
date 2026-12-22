@@ -125,6 +125,9 @@ impl pctools_core::tweaks::Registry for WinRegistry {
     fn key_exists(&self, _: pctools_core::tweaks::Hive, _: &str) -> bool {
         false
     }
+    fn key_is_empty(&self, _: pctools_core::tweaks::Hive, _: &str) -> bool {
+        false
+    }
     fn set(&self, _: pctools_core::tweaks::Hive, _: &str, _: &str, _: &pctools_core::tweaks::Value) -> Result<(), String> {
         Err(MESSAGE.into())
     }

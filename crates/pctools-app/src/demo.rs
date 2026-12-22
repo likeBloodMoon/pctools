@@ -704,6 +704,10 @@ pub mod reg {
                 .keys()
                 .any(|(h, x, _)| *h == hive && (*x == key || x.starts_with(&format!("{key}\\"))))
         }
+        // Keys exist here only through their values, so none is ever empty.
+        fn key_is_empty(&self, _: Hive, _: &str) -> bool {
+            false
+        }
         fn set(&self, hive: Hive, key: &str, name: &str, value: &Value) -> Result<(), String> {
             self.map().lock().unwrap().insert((hive, k(key), k(name)), value.clone());
             Ok(())

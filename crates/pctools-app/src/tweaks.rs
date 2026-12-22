@@ -53,6 +53,10 @@ pub struct TweaksPage {
     seen: bool,
     /// The run in `job` changes something, rather than previews it.
     applying: bool,
+    /// Only this group is listed.
+    group: Option<Category>,
+    /// Only tweaks with these words are listed.
+    filter: String,
     /// Tweaks whose rows are open to their details.
     pub(crate) open: BTreeSet<&'static str>,
     /// A tweak to scroll into view once its row is drawn.
@@ -96,6 +100,8 @@ impl TweaksPage {
             explorer_dirty: false,
             seen: true,
             applying: false,
+            group: None,
+            filter: String::new(),
             open: BTreeSet::new(),
             reveal: None,
             records: None,
@@ -192,9 +198,28 @@ impl TweaksPage {
     /// Opens a tweak's row and scrolls to it.
     pub fn show_tweak(&mut self, id: &'static str) {
         self.tab = Tab::Tweaks;
+        self.group = None;
+        self.filter.clear();
         self.open.insert(id);
         self.reveal = Some(id);
     }
+}
+
+#[cfg(test)]
+impl TweaksPage {
+    pub fn show_group(&mut self, group: Option<Category>, filter: &str) {
+        self.tab = Tab::Tweaks;
+        self.pending = None;
+        self.open.clear();
+        self.group = group;
+        self.filter = filter.into();
+    }
+}
+
+/// Whether every word is somewhere in the tweak's title, description or id.
+fn has_words(tw: &tweaks::Tweak, words: &str) -> bool {
+    let text = format!("{} {} {}", tw.title, tw.description, tw.id).to_lowercase();
+    words.to_lowercase().split_whitespace().all(|w| text.contains(w))
 }
 
 pub fn page(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) {
@@ -291,14 +316,43 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
         return;
     };
     let applied = states.iter().filter(|(_, s)| matches!(s, Ok(State::On))).count();
-    ui::secondary(ui, &format!("{applied} of {} applied", TWEAKS.len()));
     // On a wide window a switch far from its title is hard to pair with
     // it: the list keeps to a narrower column of its own.
     ui.scope(|ui| {
         ui.set_max_width(ui.available_width().min(1000.0));
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("tweak-group")
+                .icon(ui::combo_caret)
+                .selected_text(t.group.map_or("All groups", Category::label))
+                .width(200.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut t.group, None, "All groups");
+                    for c in Category::ALL {
+                        ui.selectable_value(&mut t.group, Some(c), c.label());
+                    }
+                });
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut t.filter)
+                    .hint_text("Filter, such as \"bluetooth\"")
+                    .align(egui::Align2::LEFT_CENTER)
+                    .desired_width(240.0)
+                    .margin(egui::vec2(8.0, 6.0)),
+            );
+            edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "Filter the settings"));
+            ui.label(RichText::new(format!("{applied} of {} applied", TWEAKS.len())).color(pal.text2));
+        });
+        let listed = |tw: &tweaks::Tweak| t.group.is_none_or(|g| g == tw.category) && has_words(tw, &t.filter);
+        let shown: Vec<_> = TWEAKS.iter().filter(|tw| listed(tw)).collect();
+        if shown.is_empty() {
+            ui.add_space(12.0);
+            ui::secondary(ui, "No setting matches.");
+        }
         for category in Category::ALL {
+            if !shown.iter().any(|tw| tw.category == category) {
+                continue;
+            }
             ui::section(ui, category.label());
-            for tw in TWEAKS.iter().filter(|tw| tw.category == category) {
+            for &tw in shown.iter().filter(|tw| tw.category == category) {
                 let state = states
                     .iter()
                     .find(|(id, _)| *id == tw.id)

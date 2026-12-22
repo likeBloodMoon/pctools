@@ -3,7 +3,8 @@
 //! the same switch in Settings.
 //!
 //! Left out on purpose: the Widgets taskbar button and other values the
-//! UserChoice Protection Driver (UCPD) blocks, the old Copilot policy that
+//! UserChoice Protection Driver (UCPD) blocks, "Take ownership" in the
+//! right-click menu (it changes permissions with no way back), the old Copilot policy that
 //! Microsoft has deprecated, Edge policies (they make Edge say it is
 //! "managed by your organization"), and anything that weakens security.
 
@@ -11,6 +12,10 @@ use super::{After, Category, Hive, Setting, Tweak, Want};
 
 const ADV: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
 const CDM: &str = r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
+const BLOCKED: &str = r"Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked";
+const COPY_TO: &str = "{C2FBB630-2971-11D1-A18C-00C04FD75D13}";
+const MOVE_TO: &str = "{C2FBB631-2971-11D1-A18C-00C04FD75D13}";
+const PHOTO_VIEWER: &str = r"SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations";
 const AI_USER: &str = r"Software\Policies\Microsoft\Windows\WindowsAI";
 const AI_MACHINE: &str = r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI";
 
@@ -435,6 +440,200 @@ pub const TWEAKS: &[Tweak] = &[
             NoKey(r"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"),
         )],
     ),
+    tweak(
+        "compact-view",
+        "Compact view",
+        "Less space between files in File Explorer, so more of them fit.",
+        Category::Explorer,
+        After::Now,
+        &[user(ADV, "UseCompactMode", Dword(1), Absent)],
+    ),
+    tweak(
+        "no-item-checkboxes",
+        "No check boxes on files",
+        "Files are selected with Ctrl and Shift, without the box that appears beside each one.",
+        Category::Explorer,
+        After::Explorer,
+        &[user(ADV, "AutoCheckSelect", Dword(0), Absent)],
+    ),
+    tweak(
+        "no-folder-guessing",
+        "Same layout for every folder",
+        "Explorer stops looking through a folder's files to choose a layout for pictures, music or documents. Big folders such as Downloads can open sooner. Layouts Explorer already remembers for a folder stay.",
+        Category::Explorer,
+        After::Explorer,
+        &[user(
+            r"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell",
+            "FolderType",
+            Str("NotSpecified"),
+            Absent,
+        )],
+    ),
+    tweak(
+        "no-shortcut-suffix",
+        "No \"- Shortcut\" in new shortcuts",
+        "A new shortcut gets the name of what it opens. Shortcuts you already have keep theirs.",
+        Category::Explorer,
+        After::Now,
+        &[user(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\NamingTemplates",
+            "ShortcutNameTemplate",
+            Str("\"%s.lnk\""),
+            Absent,
+        )],
+    ),
+    tweak(
+        "copy-details",
+        "Copying shows its details",
+        "The copy window opens with the speed graph, the file name and what is left, without clicking More details.",
+        Category::Explorer,
+        After::Now,
+        &[user(
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\OperationStatusManager",
+            "EnthusiastMode",
+            Dword(1),
+            Absent,
+        )],
+    ),
+    // ------------------------------------------------ right-click menu ---
+    tweak(
+        "copy-to-folder",
+        "Add \"Copy to folder\"",
+        "Right-click files or folders and pick where a copy goes. On Windows 11 it is under \"Show more options\" unless the full menu is on. In a few older programs, opening an attachment can bring up its window by mistake.",
+        Category::Menu,
+        After::Now,
+        &[user(
+            r"Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\{C2FBB630-2971-11D1-A18C-00C04FD75D13}",
+            "",
+            Str(COPY_TO),
+            NoKey(r"Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\{C2FBB630-2971-11D1-A18C-00C04FD75D13}"),
+        )],
+    ),
+    tweak(
+        "move-to-folder",
+        "Add \"Move to folder\"",
+        "Right-click files or folders and pick where they move to. On Windows 11 it is under \"Show more options\" unless the full menu is on. In a few older programs, opening an attachment can bring up its window by mistake.",
+        Category::Menu,
+        After::Now,
+        &[user(
+            r"Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\{C2FBB631-2971-11D1-A18C-00C04FD75D13}",
+            "",
+            Str(MOVE_TO),
+            NoKey(r"Software\Classes\AllFilesystemObjects\shellex\ContextMenuHandlers\{C2FBB631-2971-11D1-A18C-00C04FD75D13}"),
+        )],
+    ),
+    tweak(
+        "command-prompt-here",
+        "Add \"Open Command Prompt here\"",
+        "Right-click a folder, a drive or the empty space in a folder to open Command Prompt there. On Windows 11 it is under \"Show more options\" unless the full menu is on.",
+        Category::Menu,
+        After::Now,
+        &[
+            user(
+                r"Software\Classes\Directory\shell\PCTools.Cmd",
+                "",
+                Str("Open Command Prompt here"),
+                NoKey(r"Software\Classes\Directory\shell\PCTools.Cmd"),
+            ),
+            user(
+                r"Software\Classes\Directory\shell\PCTools.Cmd",
+                "Icon",
+                Str("cmd.exe"),
+                NoKey(r"Software\Classes\Directory\shell\PCTools.Cmd"),
+            ),
+            user(
+                r"Software\Classes\Directory\shell\PCTools.Cmd\command",
+                "",
+                Str("cmd.exe /s /k pushd \"%V\""),
+                NoKey(r"Software\Classes\Directory\shell\PCTools.Cmd"),
+            ),
+            user(
+                r"Software\Classes\Directory\Background\shell\PCTools.Cmd",
+                "",
+                Str("Open Command Prompt here"),
+                NoKey(r"Software\Classes\Directory\Background\shell\PCTools.Cmd"),
+            ),
+            user(
+                r"Software\Classes\Directory\Background\shell\PCTools.Cmd",
+                "Icon",
+                Str("cmd.exe"),
+                NoKey(r"Software\Classes\Directory\Background\shell\PCTools.Cmd"),
+            ),
+            user(
+                r"Software\Classes\Directory\Background\shell\PCTools.Cmd\command",
+                "",
+                Str("cmd.exe /s /k pushd \"%V\""),
+                NoKey(r"Software\Classes\Directory\Background\shell\PCTools.Cmd"),
+            ),
+            user(
+                r"Software\Classes\Drive\shell\PCTools.Cmd",
+                "",
+                Str("Open Command Prompt here"),
+                NoKey(r"Software\Classes\Drive\shell\PCTools.Cmd"),
+            ),
+            user(
+                r"Software\Classes\Drive\shell\PCTools.Cmd",
+                "Icon",
+                Str("cmd.exe"),
+                NoKey(r"Software\Classes\Drive\shell\PCTools.Cmd"),
+            ),
+            user(
+                r"Software\Classes\Drive\shell\PCTools.Cmd\command",
+                "",
+                Str("cmd.exe /s /k pushd \"%V\""),
+                NoKey(r"Software\Classes\Drive\shell\PCTools.Cmd"),
+            ),
+        ],
+    ),
+    tweak(
+        "hide-ask-copilot",
+        "Hide \"Ask Copilot\"",
+        "Removes the entry the Copilot app adds when you right-click a file. The app itself stays.",
+        Category::Menu,
+        After::Explorer,
+        &[user(BLOCKED, "{CB3B0003-8088-4EDE-8769-8B354AB2FF8C}", Str(""), Absent)],
+    ),
+    tweak(
+        "hide-edit-with",
+        "Hide \"Edit with\" Notepad, Paint and Clipchamp",
+        "Removes the three entries from the right-click menu. The apps stay, and Open with still lists them.",
+        Category::Menu,
+        After::Explorer,
+        &[
+            user(BLOCKED, "{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}", Str(""), Absent),
+            user(BLOCKED, "{2430F218-B743-4FD6-97BF-5C76541B4AE9}", Str(""), Absent),
+            user(BLOCKED, "{8BCF599D-B158-450F-B4C2-430932F2AF2F}", Str(""), Absent),
+        ],
+    ),
+    tweak(
+        "hide-cast-to-device",
+        "Hide \"Cast to Device\"",
+        "Removes the entry that sends music, pictures and videos to a TV. Casting from Quick Settings (Windows key + K) still works.",
+        Category::Menu,
+        After::Explorer,
+        &[user(BLOCKED, "{7AD84985-87B4-4a16-BE58-8B72A5B390F7}", Str(""), Absent)],
+    ),
+    tweak(
+        "hide-give-access",
+        "Hide \"Give access to\"",
+        "Removes the network sharing entry. Folders already shared stay shared, and a folder's Properties can still share it.",
+        Category::Menu,
+        After::Explorer,
+        &[user(BLOCKED, "{f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}", Str(""), Absent)],
+    ),
+    tweak(
+        "no-store-lookup",
+        "No Store search for unknown files",
+        "Opening a file nothing is set up for goes straight to your own programs, without offering to look in the Microsoft Store.",
+        Category::Menu,
+        After::SignOut,
+        &[user(
+            r"Software\Policies\Microsoft\Windows\Explorer",
+            "NoUseStoreOpenWith",
+            Dword(1),
+            Absent,
+        )],
+    ),
     // ---------------------------------------------------- taskbar, Start ---
     tweak(
         "taskbar-left",
@@ -515,6 +714,65 @@ pub const TWEAKS: &[Tweak] = &[
         After::Explorer,
         &[user(ADV, "IsBatteryPercentageEnabled", Dword(1), Absent)],
     ),
+    tweak(
+        "taskbar-labels",
+        "Never combine taskbar buttons",
+        "Every window gets its own taskbar button with its name, as long as there is room. Needs Windows 10, or Windows 11 23H2 or later.",
+        Category::Taskbar,
+        After::Explorer,
+        &[
+            user(ADV, "TaskbarGlomLevel", Dword(2), Absent),
+            user(ADV, "MMTaskbarGlomLevel", Dword(2), Absent),
+        ],
+    ),
+    tweak(
+        "clock-seconds",
+        "Seconds on the taskbar clock",
+        "The clock counts seconds, which uses a little more battery on a laptop.",
+        Category::Taskbar,
+        After::Explorer,
+        &[user(ADV, "ShowSecondsInSystemClock", Dword(1), Absent)],
+    ),
+    // ---------------------------------------------- sound and Bluetooth ---
+    tweak(
+        "absolute-volume",
+        "Turn off Bluetooth absolute volume",
+        "Windows and your headphones or speaker keep a volume of their own, instead of one slider moving both. Try it when Bluetooth sound is far too loud, too quiet or stuck at one level.",
+        Category::Sound,
+        After::Restart,
+        &[machine(
+            r"SYSTEM\CurrentControlSet\Control\Bluetooth\Audio\AVRCP\CT",
+            "DisableAbsoluteVolume",
+            Dword(1),
+            Absent,
+        )],
+    ),
+    tweak(
+        "no-call-ducking",
+        "Keep the volume up during calls",
+        "Windows no longer turns music and games down when a call starts.",
+        Category::Sound,
+        After::SignOut,
+        &[user(
+            r"Software\Microsoft\Multimedia\Audio",
+            "UserDuckingPreference",
+            Dword(3),
+            Absent,
+        )],
+    ),
+    tweak(
+        "no-startup-sound",
+        "No startup sound",
+        "Windows starts silently.",
+        Category::Sound,
+        After::Restart,
+        &[machine(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System",
+            "DisableStartupSound",
+            Dword(1),
+            Absent,
+        )],
+    ),
     // ------------------------------------------------- gaming and input ---
     tweak(
         "background-recording",
@@ -551,6 +809,19 @@ pub const TWEAKS: &[Tweak] = &[
         Category::Gaming,
         After::SignOut,
         &[user(r"Control Panel\Accessibility\StickyKeys", "Flags", Str("506"), Str("510"))],
+    ),
+    tweak(
+        "print-screen",
+        "Print Screen just copies the screen",
+        "The Print Screen key copies the whole screen as before, instead of opening the Snipping Tool. Windows key + Shift + S still opens it.",
+        Category::Gaming,
+        After::SignOut,
+        &[user(
+            r"Control Panel\Keyboard",
+            "PrintScreenKeyForSnippingEnabled",
+            Dword(0),
+            Absent,
+        )],
     ),
     // ----------------------------------------------------- look and feel ---
     tweak(
@@ -608,6 +879,35 @@ pub const TWEAKS: &[Tweak] = &[
             ),
         ],
     ),
+    tweak(
+        "no-snap-flyout",
+        "No layouts on the maximize button",
+        "Resting the pointer on a window's maximize button no longer opens the snap layouts. Windows key + Z still does.",
+        Category::Look,
+        After::Explorer,
+        &[user(ADV, "EnableSnapAssistFlyout", Dword(0), Absent)],
+    ),
+    tweak(
+        "wallpaper-quality",
+        "Wallpaper in full quality",
+        "Windows recompresses a JPEG wallpaper to save space. This keeps it at the best quality, from the next time you set one.",
+        Category::Look,
+        After::SignOut,
+        &[user(r"Control Panel\Desktop", "JPEGImportQuality", Dword(100), Absent)],
+    ),
+    tweak(
+        "clear-sign-in",
+        "No blur on the sign-in screen",
+        "The picture behind the sign-in box stays sharp.",
+        Category::Look,
+        After::SignOut,
+        &[machine(
+            r"SOFTWARE\Policies\Microsoft\Windows\System",
+            "DisableAcrylicBackgroundOnLogon",
+            Dword(1),
+            Absent,
+        )],
+    ),
     // ----------------------------------------------------------- system ---
     tweak(
         "no-fast-startup",
@@ -660,6 +960,20 @@ pub const TWEAKS: &[Tweak] = &[
             Dword(1),
             Absent,
         )],
+    ),
+    tweak(
+        "photo-viewer",
+        "Bring back Windows Photo Viewer",
+        "Offers the Windows 7 picture viewer, which is still part of Windows, under Open with and in Default apps for JPG, PNG, BMP and GIF. An animated GIF shows its first frame only.",
+        Category::System,
+        After::Now,
+        &[
+            machine(PHOTO_VIEWER, ".jpg", Str("PhotoViewer.FileAssoc.Tiff"), Absent),
+            machine(PHOTO_VIEWER, ".jpeg", Str("PhotoViewer.FileAssoc.Tiff"), Absent),
+            machine(PHOTO_VIEWER, ".png", Str("PhotoViewer.FileAssoc.Tiff"), Absent),
+            machine(PHOTO_VIEWER, ".bmp", Str("PhotoViewer.FileAssoc.Tiff"), Absent),
+            machine(PHOTO_VIEWER, ".gif", Str("PhotoViewer.FileAssoc.Tiff"), Absent),
+        ],
     ),
 ];
 

@@ -66,6 +66,55 @@ fn every_tweak_turns_on_and_back_off_exactly() {
 }
 
 #[test]
+fn tweaks_that_share_a_key_come_off_separately() {
+    if !destructive() {
+        return;
+    }
+    let menu: Vec<_> = TWEAKS
+        .iter()
+        .filter(|t| t.category == tweaks::Category::Menu && tweaks::state(&REG, t).unwrap() == State::Off)
+        .collect();
+    let before: Vec<_> = menu.iter().map(|t| snapshot(t)).collect();
+    let mut b = Backups::default();
+    for t in &menu {
+        let r = tweaks::set(&REG, t, true, Mode::Apply, false, &mut b);
+        assert_eq!(r.status, Status::Success, "{}: {}", t.id, r.detail);
+    }
+    for (n, t) in menu.iter().enumerate() {
+        let r = tweaks::set(&REG, t, false, Mode::Apply, false, &mut b);
+        assert_eq!(r.status, Status::Success, "{}: {}", t.id, r.detail);
+        for other in &menu[n + 1..] {
+            assert_eq!(tweaks::state(&REG, other).unwrap(), State::On, "{} undid {}", t.id, other.id);
+        }
+    }
+    let after: Vec<_> = menu.iter().map(|t| snapshot(t)).collect();
+    assert_eq!(after, before);
+}
+
+/// Prints the name Windows gives each menu entry the tweaks add or hide.
+/// Entries of Store apps are registered per package and have none here.
+#[test]
+fn shell_extensions_the_menu_tweaks_name() {
+    let classes = winreg::RegKey::predef(winreg::enums::HKEY_CLASSES_ROOT);
+    for t in TWEAKS.iter().filter(|t| t.category == tweaks::Category::Menu) {
+        for s in t.settings {
+            let id = if s.name.starts_with('{') {
+                s.name
+            } else {
+                s.key.rsplit('\\').next().unwrap()
+            };
+            if id.starts_with('{') {
+                let name: Option<String> = classes.open_subkey(format!("CLSID\\{id}")).and_then(|k| k.get_value("")).ok();
+                println!("{:<24} {id} {name:?}", t.id);
+                if t.id.ends_with("-to-folder") {
+                    assert!(name.is_some(), "{} is not in Windows", t.id);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_service_is_disabled_and_restored() {
     for s in pctools_core::services::OPTIONAL {
         println!("{:<18} {:?}", s.id, servicectl::states(s));

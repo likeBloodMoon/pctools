@@ -47,6 +47,13 @@ impl Registry for WinRegistry {
         root(hive).open_subkey_with_flags(key, KEY_READ).is_ok()
     }
 
+    fn key_is_empty(&self, hive: Hive, key: &str) -> bool {
+        root(hive)
+            .open_subkey_with_flags(key, KEY_READ)
+            .and_then(|k| k.query_info())
+            .is_ok_and(|i| i.sub_keys == 0 && i.values == 0)
+    }
+
     fn set(&self, hive: Hive, key: &str, name: &str, value: &Value) -> Result<(), String> {
         let (k, _) = root(hive).create_subkey_with_flags(key, KEY_WRITE).map_err(|e| e.to_string())?;
         match value {

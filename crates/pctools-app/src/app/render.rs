@@ -201,7 +201,15 @@ fn render() {
     // Tabs and opened rows that the pages above don't show.
     type Setup = fn(&mut PcToolsApp, &egui::Context);
     use crate::latency_view::Shot;
-    let tabs: [(&str, Setup); 20] = [
+    let tabs: [(&str, Setup); 22] = [
+        ("tweaks-menu", |a, _| {
+            a.page = Page::Tweaks;
+            a.tweaks.show_group(Some(pctools_core::tweaks::Category::Menu), "");
+        }),
+        ("tweaks-filter", |a, _| {
+            a.page = Page::Tweaks;
+            a.tweaks.show_group(None, "bluetooth");
+        }),
         ("autostart", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_tab(crate::diagnose::Tab::Autostart);

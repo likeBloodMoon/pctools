@@ -4,7 +4,7 @@
 //!
 //! Turning a tweak off puts back exactly what was there before PC Tools
 //! first turned it on, including deleting values and keys that did not
-//! exist. Those earlier values are saved in `tweaks-backup.json`. A tweak
+//! exist. A key it created goes only once nothing else has put anything in it. Those earlier values are saved in `tweaks-backup.json`. A tweak
 //! that was turned on some other way has no saved values; turning it off
 //! then writes Windows' defaults.
 //!
@@ -109,19 +109,23 @@ pub enum Category {
     Ads,
     Ai,
     Explorer,
+    Menu,
     Taskbar,
+    Sound,
     Gaming,
     Look,
     System,
 }
 
 impl Category {
-    pub const ALL: [Category; 8] = [
+    pub const ALL: [Category; 10] = [
         Category::Privacy,
         Category::Ads,
         Category::Ai,
         Category::Explorer,
+        Category::Menu,
         Category::Taskbar,
+        Category::Sound,
         Category::Gaming,
         Category::Look,
         Category::System,
@@ -133,7 +137,9 @@ impl Category {
             Category::Ads => "Ads and suggestions",
             Category::Ai => "AI features",
             Category::Explorer => "File Explorer",
+            Category::Menu => "Right-click menu",
             Category::Taskbar => "Taskbar and Start",
+            Category::Sound => "Sound and Bluetooth",
             Category::Gaming => "Gaming and input",
             Category::Look => "Look and feel",
             Category::System => "System",
@@ -195,6 +201,8 @@ impl Tweak {
 pub trait Registry: Sync {
     fn get(&self, hive: Hive, key: &str, name: &str) -> Result<Option<Value>, String>;
     fn key_exists(&self, hive: Hive, key: &str) -> bool;
+    /// The key exists and holds no values and no keys.
+    fn key_is_empty(&self, hive: Hive, key: &str) -> bool;
     /// Creates the key (and its parents) if needed.
     fn set(&self, hive: Hive, key: &str, name: &str, value: &Value) -> Result<(), String>;
     /// Succeeds if the value is already gone.
@@ -237,7 +245,8 @@ pub struct Saved {
     pub key: String,
     pub name: String,
     pub value: Option<Value>,
-    /// The highest key on the path that did not exist yet; undo deletes it.
+    /// The highest key on the path that did not exist yet. Undo deletes the
+    /// keys from there down, as far as they are empty.
     pub created: Option<String>,
 }
 
@@ -271,13 +280,45 @@ fn first_missing(reg: &dyn Registry, hive: Hive, key: &str) -> Option<String> {
     (1..=parts.len()).map(|n| parts[..n].join("\\")).find(|k| !reg.key_exists(hive, k))
 }
 
+/// The highest key on `s`'s path that a tweak still applied had to create.
+/// Tweaks that share such a key each remember it, so whichever is switched
+/// off last removes it.
+fn created_by_us(backups: &Backups, s: &Setting) -> Option<String> {
+    let path = format!("{}\\", s.key.to_lowercase());
+    let saved = backups.0.values().flatten().filter(|v| v.hive == s.hive);
+    saved
+        .filter_map(|v| v.created.as_ref())
+        .filter(|top| path.starts_with(&format!("{}\\", top.to_lowercase())))
+        .min_by_key(|top| top.len())
+        .cloned()
+}
+
 fn shown(v: &Option<Value>) -> String {
     v.as_ref().map(Value::to_string).unwrap_or_else(|| "not set".into())
+}
+
+/// Removes `key` and its parents up to `top`, stopping at the first one that
+/// holds anything: another tweak or another program may use the same parents.
+fn prune(reg: &dyn Registry, hive: Hive, key: &str, top: &str) -> Result<(), String> {
+    let mut key = key;
+    while key.len() >= top.len() {
+        if reg.key_exists(hive, key) {
+            if !reg.key_is_empty(hive, key) {
+                break;
+            }
+            reg.delete_key(hive, key)?;
+        }
+        let Some((parent, _)) = key.rsplit_once('\\') else { break };
+        key = parent;
+    }
+    Ok(())
 }
 
 enum Step<'a> {
     Write(&'a Setting, Value),
     Delete(&'a Setting),
+    /// Deletes the value, then the keys created for it (from this one down).
+    Prune(&'a Setting, String),
     DeleteKey(Hive, String),
 }
 
@@ -315,8 +356,8 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
             // Off with a backup: exactly what was there.
             (Some(list), _) => match list.iter().find(|v| v.hive == s.hive && v.key == s.key && v.name == s.name) {
                 Some(v) => match (&v.value, &v.created) {
-                    (_, Some(created)) => (None, Step::DeleteKey(s.hive, created.clone())),
-                    (Some(value), None) => (Some(value.clone()), Step::Write(s, value.clone())),
+                    (Some(value), _) => (Some(value.clone()), Step::Write(s, value.clone())),
+                    (None, Some(created)) => (None, Step::Prune(s, created.clone())),
                     (None, None) => (None, Step::Delete(s)),
                 },
                 None => continue,
@@ -328,7 +369,8 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
                 (Some(value.clone()), Step::Write(s, value))
             }
         };
-        if before == after && !matches!(step, Step::DeleteKey(..)) {
+        let keys_left = matches!(&step, Step::Prune(_, top) if reg.key_exists(s.hive, top));
+        if before == after && !keys_left && !matches!(step, Step::DeleteKey(..)) {
             continue;
         }
         if let Step::DeleteKey(hive, key) = &step {
@@ -384,7 +426,7 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
                 key: s.key.into(),
                 name: s.name.into(),
                 value: reg.get(s.hive, s.key, s.name).unwrap_or(None),
-                created: first_missing(reg, s.hive, s.key),
+                created: created_by_us(backups, s).or_else(|| first_missing(reg, s.hive, s.key)),
             })
             .collect();
         backups.0.insert(tweak.id.into(), list);
@@ -395,6 +437,9 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
         let r = match step {
             Step::Write(s, v) => reg.set(s.hive, s.key, s.name, v),
             Step::Delete(s) => reg.delete_value(s.hive, s.key, s.name),
+            Step::Prune(s, top) => reg
+                .delete_value(s.hive, s.key, s.name)
+                .and_then(|()| prune(reg, s.hive, s.key, top)),
             Step::DeleteKey(hive, key) => reg.delete_key(*hive, key),
         };
         if let Err(e) = r {
@@ -404,7 +449,7 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
     // Read every change back: Windows can refuse a write without an error.
     let took = steps.iter().all(|step| match step {
         Step::Write(s, v) => reg.get(s.hive, s.key, s.name).ok().flatten().as_ref() == Some(v),
-        Step::Delete(s) => reg.get(s.hive, s.key, s.name).ok().flatten().is_none(),
+        Step::Delete(s) | Step::Prune(s, _) => reg.get(s.hive, s.key, s.name).ok().flatten().is_none(),
         Step::DeleteKey(hive, key) => !reg.key_exists(*hive, key),
     });
     if let Some(e) = failed.first() {

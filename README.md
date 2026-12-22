@@ -33,7 +33,7 @@ You download one `.exe` and run it. There is no installer, nothing runs in the b
 - **Storage.** Free space per drive, a fast scan for the largest folders and files, and files with identical bytes.
 - **Cleanup with a preview.** 16 cleanup actions that show every file before anything is deleted.
 - **Network.** Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, and DNS.
-- **Tweaks.** 44 Windows settings for privacy, ads, AI features and more, each with a preview and an exact undo, plus startup apps and optional services.
+- **Tweaks.** 67 Windows settings for privacy, ads, AI features, the right-click menu, Bluetooth sound and more, each with a preview and an exact undo, plus startup apps and optional services.
 - **Repair and software.** DISM, SFC and CHKDSK in the right order behind a restore point; Windows Update, app updates with winget, built-in app removal, and driver backup.
 - **History.** Every change PC Tools made, with Undo, and whether a cleanup or startup change actually helped.
 
@@ -92,7 +92,7 @@ All of it is also on the [documentation site](https://pctools-docs.vercel.app), 
 | [Storage](docs/storage.md) | Identical files: how they are compared and what is skipped |
 | [Cleanup, profiles and reports](docs/cleanup.md) | The 16 cleanup actions, your own profiles, schedules and health reports |
 | [Network](docs/network.md) | The connection check, speed test, Wi-Fi and DNS |
-| [Tweaks](docs/tweaks.md) | The 44 settings, startup apps and services, and how undo works |
+| [Tweaks](docs/tweaks.md) | The 67 settings, startup apps and services, and how undo works |
 | [Repair](docs/repair.md) | DISM, SFC, CHKDSK and the common fixes |
 | [Software](docs/software.md) | Windows Update, app updates, built-in apps and drivers |
 | [History](docs/history.md) | The journal, Undo, "Did it help?" and what changed on the PC |
