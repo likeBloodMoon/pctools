@@ -12,6 +12,13 @@ use pctools_win::{WinRegistry, WindowsProbe, is_elevated};
 
 const REG: WinRegistry = WinRegistry;
 
+/// Tests run side by side but share one real registry, so the ones that
+/// change tweaks take turns. (The app never runs two changes at once.)
+fn my_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn destructive() -> bool {
     std::env::var("PCTOOLS_DESTRUCTIVE_TESTS").as_deref() == Ok("1")
 }
@@ -42,6 +49,7 @@ fn snapshot(t: &tweaks::Tweak) -> Vec<String> {
 
 #[test]
 fn every_tweak_turns_on_and_back_off_exactly() {
+    let _turn = my_turn();
     if !destructive() {
         println!("skipped: set PCTOOLS_DESTRUCTIVE_TESTS=1 to run");
         return;
@@ -67,6 +75,7 @@ fn every_tweak_turns_on_and_back_off_exactly() {
 
 #[test]
 fn tweaks_that_share_a_key_come_off_separately() {
+    let _turn = my_turn();
     if !destructive() {
         return;
     }
@@ -186,6 +195,7 @@ fn a_startup_entry_switches_off_and_on_like_task_manager() {
 
 #[test]
 fn undo_from_the_journal_puts_a_tweak_back_exactly() {
+    let _turn = my_turn();
     use pctools_core::journal::{self, Journal};
     use pctools_core::log::Logger;
     if !destructive() {
