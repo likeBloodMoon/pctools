@@ -2174,6 +2174,10 @@ mod tests {
             })
             .collect();
         let path = std::env::var("PCTOOLS_SAMPLES").unwrap();
-        std::fs::write(path, pctools_core::json::to_string(&pctools_core::json::Envelope::data("samples", &all)) + "\n").unwrap();
+        std::fs::write(
+            path,
+            pctools_core::json::to_string(&pctools_core::json::Envelope::data("samples", &all)) + "\n",
+        )
+        .unwrap();
     }
 }
