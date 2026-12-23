@@ -6,8 +6,9 @@
 
 - Nothing is deleted without a preview. In the window, **Clean now** only exists for a finished preview of exactly what is ticked; a preview you stopped halfway doesn't count.
 - Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers, a network reset) are never part of a profile. In the window you also have to tick "I understand this cannot be undone", and on the command line you have to add `--yes`.
-- Every change goes into the journal with its value before and after. Tweaks, services, startup apps, DNS, removed apps and schedules can be undone from History, and only while nothing else has changed them since.
+- Every change goes into the journal with its value before and after. Tweaks, services, startup apps, DNS, removed apps, quarantined leftovers and schedules can be undone from History, and only while nothing else has changed them since.
 - Repairs and resets take a restore point first and stop if one can't be created, unless you choose otherwise in a separate tick box or with `--no-restore-point`.
+- Uninstalling a program can't be undone, and the plan says so. What it leaves behind goes to [quarantine](#quarantine), not away.
 - Service changes and app removal work from allowlists, each with a refusal list that wins: services that break Windows, and apps you need to get anything back (the Store, App Installer) or to stay safe.
 - Security settings are reported and never changed. A maintenance tool that turns off your antivirus looks exactly like malware.
 - No telemetry, no accounts, nothing running in the background. PC Tools only goes online when you ask it to, and these are all the places it can reach:
@@ -16,7 +17,18 @@
   - the Software page: Microsoft, through Windows Update and winget
   - a Store page you open to get an app back
 - Windows tools such as DISM, netsh and ipconfig are started from `System32` by full path, never by bare name, so a file with the same name sitting next to `pctools.exe` can't run in their place.
-- Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB. In [technician mode](technician.md) the log, the journal and everything else PC Tools keeps stay on the USB stick.
+- Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB. In [technician mode](technician.md) the log, the journal and everything else PC Tools keeps stay on the USB stick. Quarantined leftovers are the exception: they stay on the PC they came from.
+
+## Quarantine
+
+Leftovers of an uninstalled program are moved to `%LOCALAPPDATA%\PCTools\Quarantine`, or to `PCTools.Quarantine` on their own drive, with a list of where each came from. These rules hold however a leftover was found, and they are checked when it is offered, right before it is moved, and again before it is put back:
+
+- Never Windows, Program Files itself, the shared folders in it, a whole drive or a folder at the top of one.
+- Never your Documents, Desktop, Downloads, Pictures, Music, Videos, Saved Games or OneDrive, also when you moved them to another drive.
+- Never another account's files, or anything another installed program uses.
+- Links are followed first, so one that leads into Windows is refused. So is a shortened name such as `PROGRA~1`, which could stand for anything.
+- A registry key is saved before it is removed. Before it is read back, the file is checked to write only inside that same key.
+- Putting back never overwrites something that exists by then. It stays in quarantine and you are told.
 
 ## Code signing policy
 

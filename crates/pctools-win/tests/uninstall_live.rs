@@ -244,7 +244,9 @@ fn edge_goes_and_comes_back() {
     let mut edge = own.or(all.iter().find(|p| p.name == "Microsoft Edge")).unwrap().clone();
     if !had_entry {
         edge.key = "Microsoft Edge".into();
-        edge.uninstall_string = Some(format!(r#""{x86}\Microsoft\Edge\Application\1\Installer\setup.exe" --uninstall"#));
+        edge.uninstall_string = Some(format!(
+            r#""{x86}\Microsoft\Edge\Application\1\Installer\setup.exe" --uninstall --msedge"#
+        ));
         edge.no_remove = true;
         edge.installer = pctools_core::uninstall::Installer::Unknown;
         edge.source = pctools_core::uninstall::Source::Machine32;

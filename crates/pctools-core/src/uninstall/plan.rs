@@ -41,6 +41,11 @@ pub fn plan(app: &Program, quiet: bool, nsis: bool) -> Plan {
         // one removes the wrong thing, or runs their command with your rights.
         return Plan::Blocked("Installed for another account; sign in there to remove it");
     }
+    // Before the mark below: Edge's entry often carries it, and that is what
+    // the recipe is for.
+    if let Some(recipe) = Recipe::for_app(app) {
+        return Plan::Recipe(recipe);
+    }
     if app.no_remove {
         return Plan::Blocked("Its installer marked it as not removable");
     }
@@ -52,9 +57,6 @@ pub fn plan(app: &Program, quiet: bool, nsis: bool) -> Plan {
                 full_name: app.key.clone(),
             }
         };
-    }
-    if let Some(recipe) = Recipe::for_app(app) {
-        return Plan::Recipe(recipe);
     }
     if app.broken {
         return Plan::EntryOnly;
@@ -238,6 +240,8 @@ mod tests {
             Some(&format!("{setup} --uninstall --msedge --system-level")),
         );
         edge.source = Source::Machine32;
+        assert_eq!(plan(&edge, true, false), Plan::Recipe(Recipe::Edge));
+        edge.no_remove = true;
         assert_eq!(plan(&edge, true, false), Plan::Recipe(Recipe::Edge));
     }
 
