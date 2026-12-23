@@ -9,6 +9,12 @@ use pctools_core::probe::SystemProbe;
 
 pub struct DemoProbe;
 
+/// Drawing pictures for the documentation: they say "sample data" beside
+/// the version instead of under a banner.
+pub fn for_pictures() -> bool {
+    enabled() && std::env::var_os("PCTOOLS_SHOTS").is_some()
+}
+
 pub fn enabled() -> bool {
     cfg!(debug_assertions) && std::env::var("PCTOOLS_DEMO").as_deref() == Ok("1")
 }

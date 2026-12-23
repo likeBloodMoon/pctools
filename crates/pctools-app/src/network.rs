@@ -196,7 +196,7 @@ fn verdict(n: &mut Network, ui: &mut Ui) {
                 ui::caption(ui, &format!("Checked in {:.1} s", d.duration_ms as f64 / 1000.0));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                again = ui::button(ui, icon::ARROWS_CLOCKWISE, "Check again").clicked();
+                again = ui::button(ui, "Check again").clicked();
             });
         });
         ui.add_space(10.0);
@@ -430,9 +430,9 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
                     Phase::Done => "Finishing",
                 };
                 ui::working(ui, phase);
-                stop = ui::button(ui, icon::STOP, "Stop").clicked();
+                stop = ui::button(ui, "Stop").clicked();
             } else {
-                start = ui::primary_button(ui, icon::GAUGE, "Run speed test").clicked();
+                start = ui::primary_button(ui, "Run speed test").clicked();
                 ui.add(
                     egui::Label::new(
                         RichText::new(
@@ -475,28 +475,14 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
         let steady = |mbps: f64| if mbps > 0.0 { "Steady speed after ramp-up" } else { "Not measured" };
         let tiles = [
             (
-                icon::DOWNLOAD_SIMPLE,
                 "Download",
                 measured(r.download_mbps),
                 steady(r.download_mbps).to_string(),
                 Level::Neutral,
             ),
+            ("Upload", measured(r.upload_mbps), steady(r.upload_mbps).to_string(), Level::Neutral),
+            ("Ping", ms(r.idle_ms), "To 1.1.1.1 with the line idle".to_string(), Level::Neutral),
             (
-                icon::UPLOAD_SIMPLE,
-                "Upload",
-                measured(r.upload_mbps),
-                steady(r.upload_mbps).to_string(),
-                Level::Neutral,
-            ),
-            (
-                icon::TIMER,
-                "Ping",
-                ms(r.idle_ms),
-                "To 1.1.1.1 with the line idle".to_string(),
-                Level::Neutral,
-            ),
-            (
-                icon::WAVE_SINE,
                 "Lag under load",
                 r.grade.map(|g| g.label()).unwrap_or("–").to_string(),
                 r.added_ms
@@ -512,8 +498,8 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
                 ui.add_space(4.0);
             }
             ui.columns(per_row, |cols| {
-                for (col, (glyph, label, value, detail, level)) in cols.iter_mut().zip(row) {
-                    ui::stat_tile(col, glyph, label, value, detail, *level);
+                for (col, (label, value, detail, level)) in cols.iter_mut().zip(row) {
+                    ui::stat_tile(col, label, value, detail, *level);
                 }
             });
         }
@@ -597,7 +583,7 @@ fn wifi_section(n: &mut Network, ui: &mut Ui) {
             ui.add_space(4.0);
             ui::info_bar(ui, Level::Info, "", tip);
         }
-        if status.location_blocked && ui::button(ui, icon::MAP_PIN, "Open location settings").clicked() {
+        if status.location_blocked && ui::button(ui, "Open location settings").clicked() {
             widgets::open_settings("ms-settings:privacy-location");
         }
         if !status.networks.is_empty() {
@@ -673,7 +659,7 @@ fn quality(n: &mut Network, ui: &mut Ui) {
             ui::working(ui, &format!("Pinging the router and the internet side by side… {secs:.0} of 15 s"));
         } else {
             ui.horizontal(|ui| {
-                start = ui::button(ui, icon::PULSE, "Test for 15 seconds").clicked();
+                start = ui::button(ui, "Test for 15 seconds").clicked();
                 ui.add(
                     egui::Label::new(
                         RichText::new("Pings the router and the internet at the same time, then says where the loss and lag start.")
@@ -729,7 +715,7 @@ fn dns_section(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
             ui::working(ui, &format!("Asking six DNS servers the same questions… {secs:.0} s"));
         } else {
             ui.horizontal(|ui| {
-                bench = ui::button(ui, icon::LIGHTNING, "Compare DNS servers").clicked();
+                bench = ui::button(ui, "Compare DNS servers").clicked();
                 ui.add(
                     egui::Label::new(
                         RichText::new(
@@ -895,18 +881,12 @@ fn setting_row(
     } else {
         (id, action)
     };
-    let (glyph, tint) = match id {
-        "network-reset" => (icon::ARROW_COUNTER_CLOCKWISE, p().caution),
-        "dns-restore" => (icon::CLOCK_COUNTER_CLOCKWISE, p().text),
-        "dns-automatic" => (icon::WIFI_HIGH, p().text),
-        _ => (icon::GLOBE, p().text),
-    };
     let title = if id.starts_with(CLOUDFLARE[0].0) {
         "Use Cloudflare DNS"
     } else {
         action.title()
     };
-    ui::settings_row_tinted(ui, glyph, tint, title, action.description(), |ui| {
+    ui::settings_row(ui, title, action.description(), |ui| {
         if id.starts_with(CLOUDFLARE[0].0) {
             ui.label(RichText::new("1.1.1.1 for Families").small().color(p().text2));
             let before = n.cloudflare_filter;
@@ -931,7 +911,7 @@ fn setting_row(
         }
         // Seeing what it would do needs no rights; Apply, under it, does.
         let busy = n.setting_job.is_running();
-        if ui::button_enabled(ui, !busy, icon::EYE, "Preview").clicked() {
+        if ui::button_enabled(ui, !busy, "Preview").clicked() {
             *preview = Some(id);
         }
     });
@@ -972,8 +952,8 @@ fn tools(n: &mut Network, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Route to").color(pal.text2));
             ui.add(egui::TextEdit::singleline(&mut n.trace_target).desired_width(160.0));
-            run_trace = ui::button_enabled(ui, !n.trace.is_running(), icon::PATH, "Trace route").clicked();
-            run_mtu = ui::button_enabled(ui, !n.mtu.is_running(), icon::RULER, "Largest packet size").clicked();
+            run_trace = ui::button_enabled(ui, !n.trace.is_running(), "Trace route").clicked();
+            run_mtu = ui::button_enabled(ui, !n.mtu.is_running(), "Largest packet size").clicked();
         });
         if n.trace.is_running() {
             ui::working(ui, "Tracing every hop at once…");

@@ -186,12 +186,10 @@ fn cleanup_details(ui: &mut Ui, action: &dyn Action, preview: Option<&ActionResu
         }
         let tiles = [
             (
-                icon::SHIELD,
                 "Rights",
                 if action.needs_admin() { "Administrator" } else { "Your account" }.to_string(),
             ),
             (
-                icon::ARROW_COUNTER_CLOCKWISE,
                 "Undo",
                 if action.risk() == Risk::ByNameOnly {
                     "Can't be undone"
@@ -201,7 +199,7 @@ fn cleanup_details(ui: &mut Ui, action: &dyn Action, preview: Option<&ActionResu
                 .to_string(),
             ),
         ];
-        ui::fact_tiles(ui, &tiles);
+        ui::fact_line(ui, &tiles);
         if let Some(r) = preview.filter(|r| !r.changes.is_empty()) {
             ui.add_space(12.0);
             ui.label(
@@ -267,28 +265,6 @@ fn status_level(status: Status) -> Level {
     }
 }
 
-fn action_icon(id: &str) -> &'static str {
-    match id {
-        "temp" => icon::CLOCK_COUNTER_CLOCKWISE,
-        "recycle-bin" => icon::TRASH,
-        "browser-cache" => icon::GLOBE,
-        "dns-cache" => icon::ADDRESS_BOOK,
-        "app-caches" => icon::APP_WINDOW,
-        "shader-cache" => icon::GAME_CONTROLLER,
-        "thumbnail-cache" => icon::IMAGES,
-        "crash-dumps" => icon::BUG,
-        "windows-logs" => icon::SCROLL,
-        "windows-update-cache" => icon::CLOUD_ARROW_DOWN,
-        "delivery-optimization" => icon::SHARE_NETWORK,
-        "dev-caches" => icon::CODE,
-        "component-store" => icon::STACK,
-        "prefetch" => icon::LIGHTNING,
-        "windows-old" => icon::CLOCK_COUNTER_CLOCKWISE,
-        "upgrade-leftovers" => icon::PACKAGE,
-        _ => icon::BROOM,
-    }
-}
-
 /// Returns true when a real cleanup just finished, so the caller can
 /// refresh the health report (disk space has changed).
 pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger>) -> bool {
@@ -306,7 +282,7 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
         let registry = Arc::clone(&m.registry);
         let fits = |ids: &[&str]| ids.iter().all(|id| registry.iter().any(|a| a.id() == *id));
         for profile in PROFILES.iter().filter(|p| fits(p.actions)) {
-            if ui::button_enabled(ui, !running, "", profile.name)
+            if ui::button_enabled(ui, !running, profile.name)
                 .on_hover_text(profile.description)
                 .clicked()
             {
@@ -319,7 +295,7 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             if !fits(&ids) {
                 continue;
             }
-            let r = ui::button_enabled(ui, !running, icon::USER, &profile.name)
+            let r = ui::button_enabled(ui, !running, &profile.name)
                 .on_hover_text(format!("Yours: {}. Right-click to delete.", profile.actions.join(", ")));
             if r.clicked() {
                 m.select_profile(&profile.name);
@@ -340,7 +316,7 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     ui.horizontal(|ui| {
         ui.add(egui::TextEdit::singleline(&mut m.new_name).hint_text("Name").desired_width(160.0));
         let ok = !m.new_name.trim().is_empty() && !m.selected.is_empty();
-        if ui::button_enabled(ui, ok && !running, icon::FLOPPY_DISK, "Save selection as a profile").clicked() {
+        if ui::button_enabled(ui, ok && !running, "Save selection as a profile").clicked() {
             m.save_profile();
         }
         if let Some(e) = &m.save_error {
@@ -377,7 +353,7 @@ pub fn page(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             ui.push_id(id, |ui| {
                 let open = m.open.contains(id);
                 ui::revealed(ui, &[id], |ui| {
-                    ui::settings_row(ui, action_icon(id), action.title(), &description, |ui| {
+                    ui::settings_row(ui, action.title(), &description, |ui| {
                         if blocked {
                             ui::admin_badge(ui);
                         }
@@ -490,7 +466,7 @@ pub fn footer(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Log
                     )
                 },
                 |ui| {
-                    if ui::button(ui, icon::STOP, "Stop")
+                    if ui::button(ui, "Stop")
                         .on_hover_text("Stops after the file being deleted now.")
                         .clicked()
                     {
@@ -502,7 +478,7 @@ pub fn footer(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Log
         }
         let Some(preview) = m.valid_preview() else {
             ui.horizontal(|ui| {
-                if ui::primary_enabled(ui, !m.selected.is_empty(), icon::MAGNIFYING_GLASS, "Preview").clicked() {
+                if ui::primary_enabled(ui, !m.selected.is_empty(), "Preview").clicked() {
                     m.accept_irreversible = false;
                     m.start(Mode::Preview, is_admin, logger, ui.ctx());
                 }
@@ -586,11 +562,11 @@ pub fn footer(m: &mut Maintenance, ui: &mut Ui, is_admin: bool, logger: &Arc<Log
             let allowed = (by_name.is_empty() || accept) && crate::work::free(ui.ctx());
             // Clean now is the main action only when it would do something.
             clean = if total > 0 || !still.is_empty() {
-                ui::primary_enabled(ui, allowed, icon::BROOM, "Clean now").clicked()
+                ui::primary_enabled(ui, allowed, "Clean now").clicked()
             } else {
-                ui::button_enabled(ui, false, icon::BROOM, "Clean now").clicked()
+                ui::button_enabled(ui, false, "Clean now").clicked()
             };
-            again = ui::button(ui, icon::ARROWS_CLOCKWISE, "Preview again").clicked();
+            again = ui::button(ui, "Preview again").clicked();
         });
         crate::work::note(ui);
         m.accept_irreversible = accept;

@@ -3,156 +3,82 @@ title: Windows maintenance and diagnostics
 description: PC Tools tells you what is wrong with a Windows PC and why, shows every change before it makes it, and can undo what it changed. One small native app, free and open source.
 template: splash
 hero:
-  title: Find out what's wrong with a Windows PC, and fix it safely.
-  tagline: PC Tools reads what Windows records about its own problems and explains it in plain words. Every change is previewed before it's made, and can be undone afterwards.
+  title: Find out what's wrong with a Windows PC.
+  tagline: Windows writes down most of what goes wrong with it, in places nobody looks. PC Tools reads those records, tells you what they say in plain words, and shows you the evidence.
   actions:
-    - text: Download
+    - text: Download PC Tools
       link: /download/
       variant: primary
-    - text: Read the documentation
+    - text: See what each page does
       link: /pages/
       variant: secondary
 ---
 
-import Stats from "../../components/Stats.astro";
-import Feature from "../../components/Feature.astro";
+import Part from "../../components/Part.astro";
+import Shot from "../../components/Shot.astro";
+import Latest from "../../components/Latest.astro";
 import GetIt from "../../components/GetIt.astro";
-import guided from "../../assets/screens/guided-check.png";
-import stutter from "../../assets/screens/stutter.png";
-import network from "../../assets/screens/network.png";
-import tweaks from "../../assets/screens/tweaks.png";
-import identical from "../../assets/screens/identical-files.png";
-import technician from "../../assets/screens/technician.png";
+import dashboard from "../../assets/screens/dashboard.png";
+import dashboardLight from "../../assets/screens/dashboard-light.png";
 import uninstall from "../../assets/screens/uninstall.png";
-import privacy from "../../assets/screens/privacy.png";
+import uninstallLight from "../../assets/screens/uninstall-light.png";
 
-<Stats />
+<Part title="What's wrong with it?">
 
-<Feature
-  title="Diagnose: start from the problem"
-  link="More about Diagnose"
-  image={guided}
-  alt="A guided check for Wi-Fi that keeps dropping"
-  href="/diagnose/"
-  points={[
-    "Slow starts, crashes, battery drain, failing updates, stutter, crackling sound and Wi-Fi drops",
-    "Every finding is marked <strong>likely</strong>, <strong>possible</strong> or <strong>a lead</strong>, with its evidence",
-    "Blue screens name the driver they point at, read straight from the crash dump",
-  ]}
->
-  Windows records far more about its own problems than it shows. PC Tools reads those records and tells you what it found, worst first, with a button to where it's fixed.
-</Feature>
+Pick the one you came with. Each [guided check](/diagnose/) lists what it found, worst first, and also what it can't see.
 
-<Feature
-  flip
-  title="Stutter and crackling sound"
-  link="More about the Stutter check"
-  image={stutter}
-  alt="The Stutter check after a 15-second measurement"
-  href="/diagnose/"
-  points={[
-    "15 seconds of measuring while you play what stutters",
-    "Driver time per processor, timer delays, throttling and power limits",
-    "One sentence at the end: did something hold programs up or slow the processor down?",
-  ]}
->
-  For sound that crackles and games or video that stutter. It needs no administrator rights and never names a driver it didn't measure.
-</Feature>
+| The problem | What PC Tools reads |
+|---|---|
+| It starts slowly | Windows' own timing of each start, and the apps, drivers and services it blamed |
+| It crashes or freezes | Crash dumps and the event log, for the driver they point at |
+| The battery drains | Battery wear, how much it loses asleep, and what wakes it |
+| Updates fail | The update history, with each error code in words |
+| Games or video stutter | A 15-second measurement while you play |
+| Sound crackles or cuts out | The same measurement, and the sound devices and their drivers |
+| Wi-Fi keeps dropping | Each disconnect Windows logged, the signal and the channel |
 
-<Feature
-  title="Network: which part is failing"
-  link="More about Network"
-  image={network}
-  alt="The Network page with a verdict and each check"
-  href="/network/"
-  points={[
-    "Adapter, router, internet, DNS and the web, all tested at the same time in about two seconds",
-    "A speed test that also grades lag under load",
-    "Wi-Fi signal and channels, and a DNS comparison with an undo for every change",
-  ]}
->
-  The page opens with a verdict in one sentence, such as "Your router isn't answering" or "This network wants you to sign in".
-</Feature>
+<Shot
+  dark={dashboard}
+  light={dashboardLight}
+  alt="The Dashboard: a score of 50, one finding needing attention now and four worth looking at, each with a button to where it is dealt with"
+  caption="Not sure what's wrong? The Dashboard checks the whole PC and starts with the worst. Sample data; click to enlarge."
+/>
 
-<Feature
-  flip
-  title="Tweaks you can undo exactly"
-  link="More about Tweaks"
-  image={tweaks}
-  alt="The Tweaks page with one tweak opened"
-  href="/tweaks/"
-  points={[
-    "67 settings for privacy, ads, AI features like Recall, Explorer, the right-click menu, the taskbar, sound and gaming",
-    "A preview of every registry value before it's written",
-    "Undo puts back what was there before, even deleting values that didn't exist",
-  ]}
->
-  Anything that weakens security is left out on purpose: Defender, SmartScreen, the firewall, UAC, BitLocker and Windows Update. A test fails the build if a tweak ever touches them.
-</Feature>
+</Part>
 
-<Feature
-  title="Storage and cleanup"
-  link="More about Storage"
-  image={identical}
-  alt="Identical files on the Storage page"
-  href="/storage/"
-  points={[
-    "A whole NTFS drive scanned in seconds as administrator",
-    "Identical files compared byte for byte, never by a hash guess",
-    "16 cleanups that list every file before anything is deleted",
-  ]}
->
-  Free space per drive with a plain grade, the largest folders and files, and a forecast of when a drive fills up at its recent pace.
-</Feature>
+<Part title="What it changes, and how you get it back">
 
-<Feature
-  flip
-  title="Several PCs from one USB stick"
-  since="0.11.0"
-  link="More about Technician mode"
-  image={technician}
-  alt="The Technician page with three checked PCs"
-  href="/technician/"
-  points={[
-    "Reports, history and undo values stay on the stick, not on the PC",
-    "A page for the PC's owner: what was done and what still needs attention",
-    "Every PC side by side, the one that needs the most work first",
-  ]}
->
-  For the office, the family, or anyone who gets asked to have a look at a PC.
-</Feature>
+Reading changes nothing. Before anything does change, you see exactly what, and nothing happens until you confirm it.
 
-<Feature
-  title="Uninstall, and nothing left behind"
-  since="0.11.0"
-  link="More about uninstalling"
-  image={uninstall}
-  alt="The Uninstall tab with what a removed program left behind"
-  href="/software/"
-  points={[
-    "Waits until the program's own uninstaller is really done",
-    "Every leftover says why it was matched, and only the sure ones start out ticked",
-    "Leftovers go to quarantine, where one click puts them back",
-  ]}
->
-  Every desktop and Store program with its size and when you last opened it, so the forgotten ones are easy to spot.
-</Feature>
+| | You see first | Getting it back |
+|---|---|---|
+| [Tweaks](/tweaks/), 67 of them | Every registry value | Undo restores the old values, and deletes those that weren't there |
+| [DNS servers](/network/) | The servers and the adapter | Undo restores what was set |
+| [Repairs](/repair/) | Each step | A restore point, made before the first step |
+| [Built-in apps](/software/) | What you lose without each | Its page in the Microsoft Store |
+| [Cleanups](/cleanup/), 16 of them | Every file | You can't. That is why there is a preview |
 
-<Feature
-  flip
-  title="See what can watch you"
-  since="0.11.0"
-  link="More about the privacy overview"
-  image={privacy}
-  alt="The Privacy tab with the camera in use and four browser extensions"
-  href="/diagnose/#privacy"
-  points={[
-    "Which apps last used the camera, the microphone and the location, and what is using them now",
-    "Every browser extension and what it may do, in plain words",
-    "Extensions another program added, or that didn't come from the store, come first",
-  ]}
->
-  It only reads what Windows and your browsers already wrote down. Nothing leaves the PC.
-</Feature>
+It never switches off Defender, SmartScreen, the firewall, User Account Control, BitLocker or Windows Update. It has no account and no telemetry, and nothing keeps running once you close it, except a cleanup you schedule yourself. [Every address it can contact is listed.](/safety/)
 
-<GetIt />
+</Part>
+
+<Latest version="0.11.0">
+
+**[Uninstall](/software/)** runs a program's own uninstaller, waits until it is really gone, and lists what it left behind with the reason each thing was matched. What you tick goes to a quarantine you can put back.
+
+<Shot
+  dark={uninstall}
+  light={uninstallLight}
+  alt="The Uninstall tab: a removed program and four things it left behind, two of them ticked"
+  caption="Only what is certainly the program's own starts out ticked. Sample data."
+/>
+
+**[Technician mode](/technician/)** runs from a USB stick for several PCs. The reports stay on the stick, and each owner gets a page they can read.
+
+**[Privacy](/diagnose/#privacy)** shows which apps last used the camera, the microphone and your location, and what each browser extension is allowed to do.
+
+</Latest>
+
+<Part title="Download">
+  <GetIt />
+</Part>

@@ -48,7 +48,7 @@ pub fn show(ui: &mut Ui, id_salt: &str, steps: &Steps) {
                 Stroke::new(1.6, pal.text2),
             ));
             ui.label(RichText::new(if open { "Hide details" } else { "Show details" }).color(pal.text));
-            ui.label(RichText::new(summary).small().color(crate::ui::faint(ui)));
+            ui.label(RichText::new(summary).small().color(crate::ui::faint()));
         })
         .response;
     let header = crate::ui::click_over(ui, &header).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -113,7 +113,7 @@ fn row(ui: &mut Ui, id: egui::Id, step: &Step, now: u64, last: bool) {
                             RichText::new(clock(step.duration_ms(now)))
                                 .small()
                                 .monospace()
-                                .color(crate::ui::faint(ui)),
+                                .color(crate::ui::faint()),
                         );
                     });
                 });

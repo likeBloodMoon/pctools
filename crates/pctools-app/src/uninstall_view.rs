@@ -453,7 +453,7 @@ pub fn footer(v: &mut UninstallView, ui: &mut Ui) {
         .sum();
     ui.horizontal(|ui| {
         let ok = !chosen.is_empty() && !v.busy();
-        if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Preview uninstall").clicked() {
+        if ui::primary_enabled(ui, ok, "Preview uninstall").clicked() {
             v.propose(chosen.clone());
         }
         let size = if bytes > 0 {
@@ -527,17 +527,10 @@ fn running_card(v: &mut UninstallView, ui: &mut Ui) {
             if v.run.is_running() {
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     let stopping = v.stop.load(Ordering::Relaxed);
-                    if ui::button_enabled(
-                        ui,
-                        !stopping,
-                        icon::STOP,
-                        if stopping { "Stopping…" } else { "Stop after this one" },
-                    )
-                    .clicked()
-                    {
+                    if ui::button_enabled(ui, !stopping, if stopping { "Stopping…" } else { "Stop after this one" }).clicked() {
                         v.stop.store(true, Ordering::Relaxed);
                     }
-                    if ui::button(ui, icon::SKIP_FORWARD, "Stop waiting")
+                    if ui::button(ui, "Stop waiting")
                         .on_hover_text("Moves on from an uninstaller that hangs. Nothing is closed.")
                         .clicked()
                     {
@@ -600,8 +593,8 @@ fn plan_card(v: &mut UninstallView, ui: &mut Ui, is_admin: bool, logger: &Arc<Lo
                 format!("Uninstall {runs}")
             };
             let ok = runs > 0 && crate::work::free(ui.ctx());
-            start = ui::primary_enabled(ui, ok, if forced { icon::MAGNIFYING_GLASS } else { icon::TRASH }, &label).clicked();
-            cancel = ui::button(ui, icon::X, "Cancel").clicked();
+            start = ui::primary_enabled(ui, ok, &label).clicked();
+            cancel = ui::button(ui, "Cancel").clicked();
         });
         if !forced {
             ui::caption(
@@ -681,9 +674,9 @@ fn done_cards(v: &mut UninstallView, ui: &mut Ui, logger: &Arc<Logger>) {
         ui.horizontal(|ui| {
             if any {
                 let ok = picked > 0 && crate::work::free(ui.ctx());
-                go = ui::primary_enabled(ui, ok, icon::ARCHIVE, &format!("Move {picked} to quarantine")).clicked();
+                go = ui::primary_enabled(ui, ok, &format!("Move {picked} to quarantine")).clicked();
             }
-            close = ui::button(ui, icon::CHECK, if any { "Leave the rest" } else { "Done" }).clicked();
+            close = ui::button(ui, if any { "Leave the rest" } else { "Done" }).clicked();
         });
         if any {
             ui::caption(
@@ -722,7 +715,11 @@ fn leftover_row(ui: &mut Ui, l: &Leftover, on: &mut bool) {
                 "Listed so you know about it. PC Tools doesn't move this kind."
             });
         }
-        ui::fixed(ui, 64.0, Align::Min, |ui| ui::badge(ui, label, color));
+        // Level with the path beside it.
+        ui.allocate_ui(egui::vec2(64.0, 18.0), |ui| {
+            ui.set_width(64.0);
+            ui::badge(ui, label, color)
+        });
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.add(egui::Label::new(RichText::new(&l.path).monospace().size(12.5).color(pal.text)).wrap());
@@ -775,7 +772,7 @@ fn list_rows(v: &mut UninstallView, ui: &mut Ui) {
                 .align(egui::Align2::LEFT_CENTER)
                 .desired_width(220.0),
         );
-        again = ui::button_enabled(ui, !busy, icon::ARROWS_CLOCKWISE, "Check again").clicked();
+        again = ui::button_enabled(ui, !busy, "Check again").clicked();
     });
     ui.add_space(8.0);
     let rows = v.rows(&list);
@@ -837,7 +834,7 @@ fn program_row(v: &mut UninstallView, ui: &mut Ui, i: usize, q: &Program, busy: 
     let glyph = if texture.is_some() { " " } else { icon::APP_WINDOW };
     let mut on = v.picked.contains(&key);
     let open = v.open.contains(&key);
-    let row = ui::settings_row(ui, glyph, &q.name, &parts.join(" · "), |ui| {
+    let row = ui::settings_row_tinted(ui, glyph, p().text2, &q.name, &parts.join(" · "), |ui| {
         if !facts.running.is_empty() {
             ui::badge(ui, "Running", pal.accent_text);
         }
@@ -871,7 +868,7 @@ fn program_row(v: &mut UninstallView, ui: &mut Ui, i: usize, q: &Program, busy: 
         ui.painter().image(texture, rect, uv, Color32::WHITE);
     }
     if open {
-        ui::row_details(ui, |ui| {
+        ui::row_details_from(ui, ui::AFTER_ICON, |ui| {
             let mut rows: Vec<(&str, String)> = vec![("Installed for", uninstall::installed_for(q))];
             let mut add = |label, text: Option<String>| rows.extend(text.map(|t| (label, t)));
             add("Folder", q.install_location.clone());
@@ -895,7 +892,7 @@ fn program_row(v: &mut UninstallView, ui: &mut Ui, i: usize, q: &Program, busy: 
             ui::facts(ui, &format!("{key}-facts"), &rows);
             if let Some(dir) = q.install_location.as_ref().filter(|d| std::path::Path::new(d).is_dir()) {
                 ui.add_space(8.0);
-                if ui::button(ui, icon::FOLDER_OPEN, "Open its folder").clicked() {
+                if ui::button(ui, "Open its folder").clicked() {
                     crate::widgets::open_folder(std::path::Path::new(dir));
                 }
             }
@@ -935,7 +932,7 @@ fn not_listed(v: &mut UninstallView, ui: &mut Ui) {
                 .desired_width(420.0),
         );
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        look = ui::button_enabled(ui, !v.folder.trim().is_empty() && !v.busy(), icon::MAGNIFYING_GLASS, "Look").clicked() || enter;
+        look = ui::button_enabled(ui, !v.folder.trim().is_empty() && !v.busy(), "Look").clicked() || enter;
     });
     if look && !v.folder.trim().is_empty() && !v.busy() {
         match forced::prepare(&v.folder, &list, &uninstall::roots()) {
@@ -994,14 +991,14 @@ fn quarantine(v: &mut UninstallView, ui: &mut Ui, is_admin: bool, logger: &Arc<L
         }
         let free = !v.run.is_running() && !v.moving.is_running() && crate::work::free(ui.ctx());
         ui.push_id(&sid, |ui| {
-            ui::settings_row(ui, icon::ARCHIVE, &s.app, &text.join(" · "), |ui| {
-                if denied > 0 && ui::button_enabled(ui, free && is_admin, icon::SHIELD_STAR, "Move the rest").clicked() {
+            ui::settings_row(ui, &s.app, &text.join(" · "), |ui| {
+                if denied > 0 && ui::button_enabled(ui, free && is_admin, "Move the rest").clicked() {
                     act = Some((sid.clone(), uninstall::finish, "Cleared up after"));
                 }
-                if ui::button_enabled(ui, free, icon::ARROW_COUNTER_CLOCKWISE, "Put back").clicked() {
+                if ui::button_enabled(ui, free, "Put back").clicked() {
                     act = Some((sid.clone(), uninstall::put_back, "Put back"));
                 }
-                if ui::button_enabled(ui, free, icon::TRASH, "Delete…").clicked() {
+                if ui::button_enabled(ui, free, "Delete…").clicked() {
                     v.confirm = Some(sid.clone());
                 }
             });
@@ -1010,11 +1007,11 @@ fn quarantine(v: &mut UninstallView, ui: &mut Ui, is_admin: bool, logger: &Arc<L
                     ui.label(RichText::new("Its files and settings are deleted for good and can't be put back.").color(p().text));
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui::primary_enabled(ui, free, icon::TRASH, "Delete for good").clicked() {
+                        if ui::primary_enabled(ui, free, "Delete for good").clicked() {
                             act = Some((sid.clone(), uninstall::delete, "Deleted for good"));
                             v.confirm = None;
                         }
-                        if ui::button(ui, icon::X, "Cancel").clicked() {
+                        if ui::button(ui, "Cancel").clicked() {
                             v.confirm = None;
                         }
                     });

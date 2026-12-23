@@ -99,6 +99,7 @@ All of it is also on the [documentation site](https://pctools-docs.vercel.app), 
 | [Software](docs/software.md) | Windows Update, app updates, the uninstaller, built-in apps and drivers |
 | [History](docs/history.md) | The journal, Undo, "Did it help?" and what changed on the PC |
 | [Technician mode](docs/technician.md) | Several PCs from one USB stick: reports, a page for the owner, a comparison |
+| [Design](docs/design.md) | How the app and the website should look, and why |
 | [Command line](docs/command-line.md) | Every `pctools-cli` command with examples |
 | [JSON for scripts](docs/json.md) | The `--json` format, what stays stable and every field |
 | [Safety and trust](docs/safety.md) | The safety rules, code signing and how it stays fast |

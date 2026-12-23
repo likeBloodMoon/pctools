@@ -1,52 +1,134 @@
-/* One blue accent on neutral greys. Nothing glows. */
+/* The direction is in docs/design.md: ink on white or the reverse, blue
+   for links, and one highlighter stroke for evidence. */
 :root {
+  --sl-font: "Atkinson Hyperlegible Next Variable";
+  --sl-font-mono: "Atkinson Hyperlegible Mono Variable";
   --sl-color-accent-low: #15243f;
-  --sl-color-accent: #4c8dff;
-  --sl-color-accent-high: #b9d2ff;
+  --sl-color-accent: #3d7bf0;
+  --sl-color-accent-high: #a9c7ff;
   --sl-color-white: #ffffff;
-  --sl-color-gray-1: #eceef1;
-  --sl-color-gray-2: #c5c9d0;
-  --sl-color-gray-3: #8e949e;
-  --sl-color-gray-4: #5b6069;
-  --sl-color-gray-5: #383c44;
-  --sl-color-gray-6: #24272d;
-  --sl-color-black: #17191d;
-  --radius: 8px;
+  --sl-color-gray-1: #ececec;
+  --sl-color-gray-2: #cccccc;
+  --sl-color-gray-3: #a0a0a0;
+  --sl-color-gray-4: #606060;
+  --sl-color-gray-5: #3a3a3a;
+  --sl-color-gray-6: #242424;
+  --sl-color-black: #161616;
+  --radius: 4px;
+  --label-column: 13rem;
+  --marker: #ffe04a;
 }
 :root[data-theme="light"] {
   --sl-color-accent-low: #e3edff;
-  --sl-color-accent: #1f63e0;
+  --sl-color-accent: #1a56c4;
   --sl-color-accent-high: #12357a;
-  --sl-color-white: #15171a;
-  --sl-color-gray-1: #24272d;
-  --sl-color-gray-2: #383c44;
-  --sl-color-gray-3: #5b6069;
-  --sl-color-gray-4: #8e949e;
-  --sl-color-gray-5: #d5d8dd;
-  --sl-color-gray-6: #eef0f3;
-  --sl-color-gray-7: #f7f8fa;
+  --sl-color-white: #111111;
+  --sl-color-gray-1: #222222;
+  --sl-color-gray-2: #3a3a3a;
+  --sl-color-gray-3: #5c5c5c;
+  --sl-color-gray-4: #8c8c8c;
+  --sl-color-gray-5: #d2d2d2;
+  --sl-color-gray-6: #f0f0f0;
+  --sl-color-gray-7: #f7f7f7;
   --sl-color-black: #ffffff;
 }
 
 [data-has-hero] {
-  --sl-content-width: 72rem;
+  --sl-content-width: 68rem;
+}
+/* The name in the header is a name, not a link to press. */
+.site-title {
+  color: var(--sl-color-white);
 }
 
-/* Buttons: solid, square-ish, no shadow. */
-.sl-link-button {
-  border-radius: var(--radius) !important;
+.social-icons a,
+.right-group a {
+  color: var(--sl-color-gray-2);
 }
+
+/* The one thing marked on a page: evidence. */
+mark {
+  padding: 0.05em 0.2em;
+  color: #111;
+  background: var(--marker);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* The main button is ink, so blue always means a link. */
+.btn,
 .sl-link-button.primary {
-  color: #fff;
-  background: var(--sl-color-accent);
-  border-color: var(--sl-color-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  padding: 0 1.4rem;
+  border: 0;
+  border-radius: var(--radius) !important;
+  font-weight: 700;
+  text-decoration: none;
+  color: var(--sl-color-black) !important;
+  background: var(--sl-color-white);
 }
-:root[data-theme="light"] .sl-link-button.primary {
-  color: #fff;
-}
+.btn:hover,
 .sl-link-button.primary:hover {
-  color: #fff;
-  filter: brightness(1.1);
+  color: var(--sl-color-black) !important;
+  background: var(--sl-color-gray-2);
+}
+.btn:active {
+  background: var(--sl-color-gray-3);
+}
+@media (max-width: 30rem) {
+  .btn {
+    width: 100%;
+  }
+}
+
+/* The home page's tables read like a form: names in ink, no filled header. */
+[data-has-hero] .sl-markdown-content table {
+  margin-top: 1.5rem;
+}
+[data-has-hero] .sl-markdown-content th {
+  background: none;
+  font-weight: 400;
+  color: var(--sl-color-gray-3);
+}
+[data-has-hero] .sl-markdown-content :is(th, td) {
+  padding: 0.75rem 1.5rem 0.75rem 0;
+  vertical-align: top;
+}
+[data-has-hero] .sl-markdown-content td:first-child {
+  font-weight: 700;
+  color: var(--sl-color-white);
+}
+/* On a phone each row becomes a block, so nothing scrolls sideways. */
+@media (max-width: 40rem) {
+  [data-has-hero] .sl-markdown-content table,
+  [data-has-hero] .sl-markdown-content tbody,
+  [data-has-hero] .sl-markdown-content tr,
+  [data-has-hero] .sl-markdown-content td {
+    display: block;
+    width: 100%;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+  }
+  [data-has-hero] .sl-markdown-content td:nth-child(2):not(:last-child)::before {
+    content: "You see first: ";
+    color: var(--sl-color-gray-3);
+  }
+  [data-has-hero] .sl-markdown-content td:nth-child(3)::before {
+    content: "Getting it back: ";
+    color: var(--sl-color-gray-3);
+  }
+  [data-has-hero] .sl-markdown-content thead {
+    display: none;
+  }
+  [data-has-hero] .sl-markdown-content tr {
+    padding-block: 0.75rem;
+    border-bottom: 1px solid var(--sl-color-gray-5);
+  }
 }
 
 /* Cards and asides in the same quiet palette. */
@@ -167,9 +249,4 @@ dialog.zoom .hint {
   .sl-markdown-content pre {
     font-size: 0.8rem;
   }
-}
-
-/* The first feature follows the facts' own line. */
-.facts + .feature {
-  border-top: none;
 }

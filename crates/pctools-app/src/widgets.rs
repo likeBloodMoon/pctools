@@ -140,10 +140,10 @@ pub fn change_details(
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 before(ui);
-                if ui::primary_enabled(ui, blocked.is_none(), egui_phosphor::regular::CHECK, "Apply").clicked() {
+                if ui::primary_enabled(ui, blocked.is_none(), "Apply").clicked() {
                     answer = Answer::Apply;
                 }
-                if ui::button(ui, egui_phosphor::regular::X, "Cancel").clicked() {
+                if ui::button(ui, "Cancel").clicked() {
                     answer = Answer::Cancel;
                 }
                 if let Some(why) = blocked {

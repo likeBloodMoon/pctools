@@ -126,19 +126,6 @@ fn level(status: Status) -> Level {
     }
 }
 
-fn action_icon(id: &str) -> &'static str {
-    match id {
-        "system-image-check" | "system-image-repair" => icon::STACK,
-        "system-files-check" | "system-files-repair" => icon::FILE_MAGNIFYING_GLASS,
-        "disk-check" | "disk-repair" => icon::HARD_DRIVE,
-        "windows-update-reset" => icon::CLOUD_ARROW_DOWN,
-        "print-queue-reset" => icon::PRINTER,
-        "time-sync" => icon::CLOCK,
-        "wmi-repair" => icon::DATABASE,
-        _ => icon::WRENCH,
-    }
-}
-
 fn open_system_protection() {
     #[cfg(windows)]
     let _ = std::process::Command::new(pctools_win::process::windows_tool("SystemPropertiesProtection.exe")).spawn();
@@ -182,7 +169,6 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
     let mut create = false;
     ui::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(icon::CLOCK_COUNTER_CLOCKWISE).size(22.0).color(pal.accent_text));
             ui::beside_controls(
                 ui,
                 |ui| match r.points.done() {
@@ -226,17 +212,10 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
                     }
                 },
                 |ui| {
-                    if ui::button_enabled(
-                        ui,
-                        is_admin && crate::work::free(ui.ctx()) && !point_failed,
-                        icon::PLUS,
-                        "Create one now",
-                    )
-                    .clicked()
-                    {
+                    if ui::button_enabled(ui, is_admin && crate::work::free(ui.ctx()) && !point_failed, "Create one now").clicked() {
                         create = true;
                     }
-                    if ui::button(ui, icon::GEAR, "System Protection")
+                    if ui::button(ui, "System Protection")
                         .on_hover_text("Opens Windows' own System Protection settings.")
                         .clicked()
                     {
@@ -253,7 +232,7 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
 
     // ------------------------------------------------- one-click repair
     ui::section(ui, "Fix Windows");
-    ui::hero_card(ui, pal.accent, |ui| {
+    ui::card(ui, |ui| {
         if let Some(secs) = r.job.elapsed_secs() {
             let permille = r.ctx.progress.permille.load(Ordering::Relaxed);
             let step = r.ctx.progress.step();
@@ -281,7 +260,7 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
             ui::meter(ui, permille as f32 / 1000.0, ui.available_width(), pal.accent_fill);
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui::button(ui, icon::STOP, "Stop")
+                if ui::button(ui, "Stop")
                     .on_hover_text("Stops after the step running now. A repair is never cut off halfway.")
                     .clicked()
                 {
@@ -316,7 +295,7 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui::primary_enabled(ui, is_admin, icon::WRENCH, "Check and repair").clicked() {
+            if ui::primary_enabled(ui, is_admin, "Check and repair").clicked() {
                 let ids = runner::profile("Repair").map(|p| p.actions.to_vec()).unwrap_or_default();
                 r.propose(ids);
             }
@@ -333,12 +312,12 @@ pub fn page(r: &mut RepairPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
         ui::section(ui, title);
         for a in registry.iter().filter(|a| a.id() != "restore-point" && is_check(a.id()) == checks) {
             ui.push_id(a.id(), |ui| {
-                ui::settings_row(ui, action_icon(a.id()), a.title(), a.description(), |ui| {
+                ui::settings_row(ui, a.title(), a.description(), |ui| {
                     let label = if checks { "Run" } else { "Preview" };
                     if !is_admin {
                         ui::admin_badge(ui);
                     }
-                    if ui::button_enabled(ui, is_admin && crate::work::free(ui.ctx()) && r.plan.is_none(), "", label).clicked() {
+                    if ui::button_enabled(ui, is_admin && crate::work::free(ui.ctx()) && r.plan.is_none(), label).clicked() {
                         if checks {
                             r.start(vec![a.id()], is_admin, logger, ui.ctx());
                         } else {
@@ -394,10 +373,10 @@ fn plan_panel(
     }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
-        if ui::primary_enabled(ui, is_admin && crate::work::free(ui.ctx()), icon::PLAY, "Start").clicked() {
+        if ui::primary_enabled(ui, is_admin && crate::work::free(ui.ctx()), "Start").clicked() {
             r.start(ids.clone(), is_admin, logger, ui.ctx());
         }
-        if ui::button(ui, icon::X, "Cancel").clicked() {
+        if ui::button(ui, "Cancel").clicked() {
             r.plan = None;
         }
     });

@@ -10,7 +10,11 @@ export default defineConfig({
       logo: { src: "./src/assets/logo.svg" },
       favicon: "/favicon.svg",
       social: [{ icon: "github", label: "GitHub", href: "https://github.com/likeBloodMoon/pctools" }],
-      customCss: ["./src/styles/theme.css"],
+      customCss: [
+        "@fontsource-variable/atkinson-hyperlegible-next",
+        "@fontsource-variable/atkinson-hyperlegible-mono",
+        "./src/styles/theme.css",
+      ],
       // Plain code boxes that wrap long lines, so phones need no sideways scrolling.
       expressiveCode: { defaultProps: { wrap: true, frame: "code" } },
       components: {

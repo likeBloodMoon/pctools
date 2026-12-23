@@ -288,7 +288,7 @@ pub fn footer(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool) {
             let busy = s.status.is_running() || s.windows.busy();
             let chosen: Vec<_> = status.pending.iter().filter(|u| s.pick_updates.contains(&u.id)).cloned().collect();
             ui.horizontal(|ui| {
-                if ui::primary_enabled(ui, !chosen.is_empty() && !busy, icon::MAGNIFYING_GLASS, "Preview install").clicked() {
+                if ui::primary_enabled(ui, !chosen.is_empty() && !busy, "Preview install").clicked() {
                     s.windows.propose(vec![pctools_win::updates::install(
                         &chosen,
                         Mode::Preview,
@@ -305,7 +305,7 @@ pub fn footer(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool) {
             let busy = s.upgrades.is_running() || s.winget.busy();
             ui.horizontal(|ui| {
                 let ok = !s.pick_upgrades.is_empty() && !busy;
-                if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Preview updates").clicked() {
+                if ui::primary_enabled(ui, ok, "Preview updates").clicked() {
                     let chosen: Vec<_> = list.iter().filter(|a| s.pick_upgrades.contains(&a.id)).collect();
                     s.winget.propose(
                         chosen
@@ -314,7 +314,7 @@ pub fn footer(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool) {
                             .collect(),
                     );
                 }
-                if ui::button_enabled(ui, !busy, "", "Select all").clicked() {
+                if ui::button_enabled(ui, !busy, "Select all").clicked() {
                     s.pick_upgrades = list.iter().filter(|a| a.id_complete()).map(|a| a.id.clone()).collect();
                     s.winget.plan = None;
                 }
@@ -326,7 +326,7 @@ pub fn footer(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool) {
             let busy = s.apps.is_running() || s.builtin.busy();
             ui.horizontal(|ui| {
                 let ok = !s.pick_apps.is_empty() && !busy;
-                if ui::primary_enabled(ui, ok, icon::MAGNIFYING_GLASS, "Preview removal").clicked() {
+                if ui::primary_enabled(ui, ok, "Preview removal").clicked() {
                     let mut scratch = RemovedApps::default();
                     s.builtin.propose(
                         installed
@@ -365,7 +365,7 @@ fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) ->
             ui.horizontal(|ui| {
                 ui::working(ui, &format!("{step} · {}", pctools_core::steps::clock((secs * 1000.0) as u64)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui::button_enabled(ui, !stopping, icon::STOP, if stopping { "Stopping…" } else { "Stop" })
+                    if ui::button_enabled(ui, !stopping, if stopping { "Stopping…" } else { "Stop" })
                         .on_hover_text(
                             "Stops before the next item. An install that has begun is let finish, so Windows isn't left half updated.",
                         )
@@ -407,8 +407,8 @@ fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) ->
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                start = ui::primary_enabled(ui, can_start && crate::work::free(ui.ctx()), icon::PLAY, start_label).clicked();
-                cancel = ui::button(ui, icon::X, "Cancel").clicked();
+                start = ui::primary_enabled(ui, can_start && crate::work::free(ui.ctx()), start_label).clicked();
+                cancel = ui::button(ui, "Cancel").clicked();
                 if !can_start {
                     ui::admin_badge(ui);
                 }
@@ -443,7 +443,7 @@ fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) ->
 }
 
 fn check_button(ui: &mut Ui, busy: bool, label: &str) -> bool {
-    ui::button_enabled(ui, !busy, icon::ARROWS_CLOCKWISE, label).clicked()
+    ui::button_enabled(ui, !busy, label).clicked()
 }
 
 // ------------------------------------------------------- Windows Update ---
@@ -492,12 +492,7 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
         s.pick_updates = status.pending.iter().filter(|u| !u.optional).map(|u| u.id.clone()).collect();
     }
 
-    let tint = if status.pending.iter().any(|u| !u.optional) {
-        pal.caution
-    } else {
-        pal.good
-    };
-    ui::hero_card(ui, tint, |ui| {
+    ui::card(ui, |ui| {
         ui.horizontal(|ui| {
             let (glyph, color) = if status.pending.iter().any(|u| !u.optional) {
                 (icon::ARROW_CIRCLE_DOWN, pal.caution)
@@ -567,8 +562,7 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
             let tags = tags.join(" · ");
             let open = s.open_updates.contains(&u.id);
             ui.push_id(&u.id, |ui| {
-                let glyph = if u.driver { icon::CPU } else { icon::SHIELD_CHECK };
-                ui::settings_row(ui, glyph, &u.title, &tags, |ui| {
+                ui::settings_row(ui, &u.title, &tags, |ui| {
                     let earlier = status.history_of(u);
                     let failures = earlier.iter().filter(|e| e.failed()).count();
                     let failed_last = earlier.iter().find(|e| !e.uninstall).is_some_and(|e| e.failed());
@@ -635,7 +629,7 @@ fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus, go: &mut Op
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if let Some(g) = fix
                                 && g != Go::Software
-                                && ui::button(ui, icon::ARROW_RIGHT, g.label()).clicked()
+                                && ui::button(ui, g.label()).clicked()
                             {
                                 *go = Some(g);
                             }
@@ -647,16 +641,15 @@ fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus, go: &mut Op
 
         let mut tiles = Vec::new();
         if let Some(d) = u.released {
-            tiles.push((icon::CALENDAR_BLANK, "Published", pctools_core::format::date(&d)));
+            tiles.push(("Published", pctools_core::format::date(&d)));
         }
         let kind = if u.driver {
             "Driver".to_string()
         } else {
             u.categories.first().cloned().unwrap_or_else(|| "Update".into())
         };
-        tiles.push((icon::TAG, "Kind", kind));
+        tiles.push(("Kind", kind));
         tiles.push((
-            icon::DOWNLOAD_SIMPLE,
             "Download",
             match (u.downloaded, u.size) {
                 (true, _) => "Already here".to_string(),
@@ -664,12 +657,8 @@ fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus, go: &mut Op
                 (false, n) => format!("Up to {}", format_bytes(n)),
             },
         ));
-        tiles.push((
-            icon::ARROWS_CLOCKWISE,
-            "Restart",
-            if u.may_restart { "May be needed" } else { "Not needed" }.to_string(),
-        ));
-        ui::fact_tiles(ui, &tiles);
+        tiles.push(("Restart", if u.may_restart { "May be needed" } else { "Not needed" }.to_string()));
+        ui::fact_line(ui, &tiles);
 
         if let Some(text) = u.useful_description() {
             ui.add_space(10.0);
@@ -691,7 +680,7 @@ fn update_details(ui: &mut Ui, u: &WinUpdate, status: &UpdateStatus, go: &mut Op
                     } else {
                         label.clone()
                     };
-                    if ui::button(ui, icon::ARROW_SQUARE_OUT, &text).on_hover_text(url.as_str()).clicked() {
+                    if ui::button(ui, &text).on_hover_text(url.as_str()).clicked() {
                         pctools_win::updates::open_article(url);
                     }
                 }
@@ -819,35 +808,29 @@ fn apps_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
         let mut on = s.pick_upgrades.contains(&a.id);
         let open = s.open_apps.contains(&a.id);
         ui.push_id(&a.id, |ui| {
-            ui::settings_row(
-                ui,
-                icon::PACKAGE,
-                &a.name,
-                &format!("{} to {} · {}", a.version, a.available, a.id),
-                |ui| {
-                    if a.id_complete() {
-                        if ui::checkbox(ui, &mut on, !busy).changed() {
-                            if on {
-                                s.pick_upgrades.insert(a.id.clone());
-                            } else {
-                                s.pick_upgrades.remove(&a.id);
-                            }
-                            s.winget.plan = None;
-                        }
-                    } else {
-                        ui::badge(ui, "Update it in the app", pal.text3);
-                    }
-                    if !a.id_complete() {
-                        ui::icon_space(ui);
-                    } else if ui::caret(ui, open, "What's new in this version, who makes it, and its history here").clicked() {
-                        if open {
-                            s.open_apps.remove(&a.id);
+            ui::settings_row(ui, &a.name, &format!("{} to {} · {}", a.version, a.available, a.id), |ui| {
+                if a.id_complete() {
+                    if ui::checkbox(ui, &mut on, !busy).changed() {
+                        if on {
+                            s.pick_upgrades.insert(a.id.clone());
                         } else {
-                            s.open_apps.insert(a.id.clone());
+                            s.pick_upgrades.remove(&a.id);
                         }
+                        s.winget.plan = None;
                     }
-                },
-            );
+                } else {
+                    ui::badge(ui, "Update it in the app", pal.text3);
+                }
+                if !a.id_complete() {
+                    ui::icon_space(ui);
+                } else if ui::caret(ui, open, "What's new in this version, who makes it, and its history here").clicked() {
+                    if open {
+                        s.open_apps.remove(&a.id);
+                    } else {
+                        s.open_apps.insert(a.id.clone());
+                    }
+                }
+            });
             if open {
                 let job = s.app_info.entry(a.id.clone()).or_insert_with(|| {
                     let a = a.clone();
@@ -887,7 +870,7 @@ fn app_details(ui: &mut Ui, a: &AppUpgrade, details: Option<&AppDetails>) {
                     ui.add_space(8.0);
                     ui.horizontal_wrapped(|ui| {
                         for (label, url) in &info.links {
-                            if ui::button(ui, icon::ARROW_SQUARE_OUT, label).on_hover_text(url.as_str()).clicked() {
+                            if ui::button(ui, label).on_hover_text(url.as_str()).clicked() {
                                 pctools_win::updates::open_article(url);
                             }
                         }
@@ -996,7 +979,7 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
     for a in &installed {
         let mut on = s.pick_apps.contains(a.id);
         ui.push_id(a.id, |ui| {
-            ui::settings_row(ui, icon::APP_WINDOW, a.title, a.what, |ui| {
+            ui::settings_row(ui, a.title, a.what, |ui| {
                 if ui::checkbox(ui, &mut on, !busy).changed() {
                     if on {
                         s.pick_apps.insert(a.id);
@@ -1016,20 +999,14 @@ fn builtin_tab(s: &mut SoftwarePage, ui: &mut Ui, logger: &Arc<Logger>) {
         ui::section(ui, "Removed by PC Tools");
         for (id, r) in s.removed.0.clone() {
             ui.push_id(&id, |ui| {
-                ui::settings_row(
-                    ui,
-                    icon::CLOCK_COUNTER_CLOCKWISE,
-                    &r.title,
-                    &format!("Removed {}", r.removed),
-                    |ui| {
-                        if ui::button(ui, icon::STOREFRONT, "Get it back")
-                            .on_hover_text("Opens its page in the Microsoft Store.")
-                            .clicked()
-                        {
-                            pctools_win::apps::open_store_page(&r.family);
-                        }
-                    },
-                );
+                ui::settings_row(ui, &r.title, &format!("Removed {}", r.removed), |ui| {
+                    if ui::button(ui, "Get it back")
+                        .on_hover_text("Opens its page in the Microsoft Store.")
+                        .clicked()
+                    {
+                        pctools_win::apps::open_store_page(&r.family);
+                    }
+                });
             });
         }
     }

@@ -281,7 +281,7 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
             ui::beside_controls(
                 ui,
                 |ui| ui::secondary(ui, source),
-                |ui| again = ui::button_enabled(ui, !reading, icon::ARROWS_CLOCKWISE, "Check again").clicked(),
+                |ui| again = ui::button_enabled(ui, !reading, "Check again").clicked(),
             );
         });
         ui.add_space(8.0);
@@ -343,18 +343,6 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
 /// The reveal key of Start here's answer.
 const ANSWER: &str = "diagnose/answer";
 
-fn problem_glyph(p: Problem) -> &'static str {
-    match p {
-        Problem::SlowStart => icon::ROCKET_LAUNCH,
-        Problem::Crashes => icon::WARNING_OCTAGON,
-        Problem::BatteryDrain => icon::BATTERY_WARNING,
-        Problem::FailingUpdates => icon::ARROWS_CLOCKWISE,
-        Problem::Stutter => icon::GAME_CONTROLLER,
-        Problem::Sound => icon::SPEAKER_HIGH,
-        Problem::WifiDrops => icon::WIFI_SLASH,
-    }
-}
-
 /// Start from the problem: pick one, get what was found in order, each
 /// with where to fix it.
 fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -> Option<Go> {
@@ -365,31 +353,15 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
         "Pick the problem. PC Tools checks what usually causes it and lists what it finds, worst first.",
     );
     ui.add_space(8.0);
-    for (i, row) in Problem::ALL.chunks(2).enumerate() {
-        // Both cards of a row take the taller one's height, kept from the
-        // frame before.
-        let key = ui.make_persistent_id(("problem-row", i));
-        let height = ui.data(|d| d.get_temp::<f32>(key)).unwrap_or(0.0);
-        let mut tallest = 0.0f32;
-        ui.columns(2, |cols| {
-            for (col, &problem) in cols.iter_mut().zip(row) {
-                let chosen = d.problem == Some(problem);
-                let (r, natural) = ui::choice_card(col, problem_glyph(problem), problem.title(), problem.what(), chosen, height);
-                tallest = tallest.max(natural);
-                if r.clicked() {
-                    if d.problem != Some(problem) {
-                        ui::reveal(col.ctx(), ANSWER);
-                    }
-                    d.problem = Some(problem);
-                }
+    for problem in Problem::ALL {
+        if ui::choice_row(ui, problem.title(), problem.what(), d.problem == Some(problem)).clicked() {
+            if d.problem != Some(problem) {
+                ui::reveal(ui.ctx(), ANSWER);
             }
-        });
-        if (tallest - height).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(key, tallest));
-            ui.ctx().request_discard("problem cards");
+            d.problem = Some(problem);
         }
-        ui.add_space(6.0);
     }
+    ui.add_space(6.0);
     let problem = d.problem?;
     // The answer's heading comes to the top once a problem is picked.
     ui::revealed(ui, &[ANSWER], |ui| ui::section(ui, &format!("{}: what was found", problem.title())));
@@ -466,7 +438,7 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
                         },
                         |ui| {
                             if let Some(target) = s.go
-                                && ui::button(ui, icon::ARROW_RIGHT, target.label()).clicked()
+                                && ui::button(ui, target.label()).clicked()
                             {
                                 go = Some(target);
                             }
@@ -514,7 +486,7 @@ fn measurement_card(d: &mut DiagnosePage, ui: &mut Ui) {
             ui::beside_controls(
                 ui,
                 |ui| ui.label(RichText::new(text).color(p().text2)),
-                |ui| start = ui::button(ui, icon::PULSE, &button).clicked(),
+                |ui| start = ui::button(ui, &button).clicked(),
             );
         });
     });
@@ -532,14 +504,14 @@ fn ago(age: std::time::Duration) -> String {
     }
 }
 
-fn kind_style(kind: Kind) -> (&'static str, Level) {
+fn kind_level(kind: Kind) -> Level {
     match kind {
-        Kind::BlueScreen => (icon::WARNING_OCTAGON, Level::Bad),
-        Kind::Unexpected => (icon::POWER, Level::Caution),
-        Kind::Frozen => (icon::SNOWFLAKE, Level::Caution),
-        Kind::Hardware => (icon::CPU, Level::Caution),
-        Kind::AppCrash => (icon::APP_WINDOW, Level::Neutral),
-        Kind::AppHang => (icon::HOURGLASS_MEDIUM, Level::Neutral),
+        Kind::BlueScreen => Level::Bad,
+        Kind::Unexpected => Level::Caution,
+        Kind::Frozen => Level::Caution,
+        Kind::Hardware => Level::Caution,
+        Kind::AppCrash => Level::Neutral,
+        Kind::AppHang => Level::Neutral,
     }
 }
 
@@ -555,19 +527,14 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
     // The headline: what happened, at a glance.
     ui.columns(4, |cols| {
         let tiles = [
-            (icon::WARNING_OCTAGON, "Blue screens", count(Kind::BlueScreen), Level::Bad),
-            (
-                icon::POWER,
-                "Sudden restarts",
-                count(Kind::Unexpected) + count(Kind::Frozen),
-                Level::Caution,
-            ),
-            (icon::CPU, "Hardware errors", count(Kind::Hardware), Level::Caution),
-            (icon::APP_WINDOW, "App crashes", r.crashes.len() - system.len(), Level::Neutral),
+            ("Blue screens", count(Kind::BlueScreen), Level::Bad),
+            ("Sudden restarts", count(Kind::Unexpected) + count(Kind::Frozen), Level::Caution),
+            ("Hardware errors", count(Kind::Hardware), Level::Caution),
+            ("App crashes", r.crashes.len() - system.len(), Level::Neutral),
         ];
-        for (col, (glyph, label, n, level)) in cols.iter_mut().zip(tiles) {
+        for (col, (label, n, level)) in cols.iter_mut().zip(tiles) {
             let level = if n == 0 { Level::Good } else { level };
-            ui::stat_tile(col, glyph, label, &n.to_string(), &format!("last {} days", r.days), level);
+            ui::stat_tile(col, label, &n.to_string(), &format!("last {} days", r.days), level);
         }
     });
     ui.add_space(12.0);
@@ -615,7 +582,6 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
             };
             ui::card(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(icon::LIGHTBULB).size(20.0).color(color));
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(&l.title).font(theme::semibold(15.0)).color(pal.text));
@@ -644,7 +610,7 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
                 ui.label(RichText::new(&this).small().color(pal.text3));
                 day = this;
             }
-            let (glyph, level) = kind_style(c.kind);
+            let level = kind_level(c.kind);
             let mut title = c.kind.label().to_string();
             if let Some(code) = c.code {
                 let name = bugcheck(code).0;
@@ -660,7 +626,7 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
             if !c.detail.is_empty() {
                 sub.push_str(&format!(" · {}", c.detail));
             }
-            ui::settings_row(ui, glyph, &title, &sub, |ui| {
+            ui::settings_row(ui, &title, &sub, |ui| {
                 ui.label(RichText::new(level.icon()).color(level.color()));
             });
         }
@@ -683,7 +649,7 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
             if let Some(m) = module {
                 sub.push(format!("usually in {m}"));
             }
-            ui::settings_row(ui, icon::APP_WINDOW, app, &sub.join(" · "), |_| {});
+            ui::settings_row(ui, app, &sub.join(" · "), |_| {});
         }
     }
     for n in &r.notes {
@@ -696,9 +662,8 @@ fn crashes_tab(ui: &mut Ui, r: &CrashReport) {
 fn boot_tab(ui: &mut Ui, r: &BootReport) -> Option<Go> {
     let mut go = None;
     let pal = p();
-    ui::hero_card(ui, pal.accent, |ui| {
+    ui::card(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(icon::ROCKET_LAUNCH).size(26.0).color(pal.accent_text));
             ui.vertical(|ui| {
                 ui.label(RichText::new(verdict(r)).font(theme::semibold(15.0)).color(pal.text));
                 let slower = r.boots.iter().filter(|b| b.degraded).count();
@@ -756,13 +721,6 @@ fn boot_tab(ui: &mut Ui, r: &BootReport) -> Option<Go> {
     if !top.is_empty() {
         ui::section(ui, "What slowed starts down");
         for (kind, name, times, extra) in top.iter().take(10) {
-            let glyph = match kind.label() {
-                "App" => icon::APP_WINDOW,
-                "Driver" => icon::CPU,
-                "Service" => icon::GEAR_SIX,
-                "Device" => icon::PLUG,
-                _ => icon::WINDOWS_LOGO,
-            };
             let sub = format!(
                 "{} · {} · up to {:.1} s longer than usual",
                 kind.label(),
@@ -773,10 +731,10 @@ fn boot_tab(ui: &mut Ui, r: &BootReport) -> Option<Go> {
                 },
                 *extra as f64 / 1000.0
             );
-            ui::settings_row(ui, glyph, name, &sub, |_| {});
+            ui::settings_row(ui, name, &sub, |_| {});
         }
         ui.add_space(6.0);
-        if ui::button(ui, icon::ARROW_RIGHT, "Open startup apps")
+        if ui::button(ui, "Open startup apps")
             .on_hover_text("Switch them off on Tweaks")
             .clicked()
         {

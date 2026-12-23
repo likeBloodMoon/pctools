@@ -152,16 +152,16 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                                     egui::Label::new(
                                         RichText::new(format!("Next: {} · Last: {last}", t.next_run))
                                             .small()
-                                            .color(ui::faint(ui)),
+                                            .color(ui::faint()),
                                     )
                                     .wrap(),
                                 );
                             },
                             |ui| {
-                                if ui::button_enabled(ui, !s.busy(), icon::PLAY, "Run now").clicked() {
+                                if ui::button_enabled(ui, !s.busy(), "Run now").clicked() {
                                     run = Some(t.profile.clone());
                                 }
-                                if ui::button_enabled(ui, !s.busy(), icon::TRASH, "Remove").clicked() {
+                                if ui::button_enabled(ui, !s.busy(), "Remove").clicked() {
                                     remove = Some(t.profile.clone());
                                 }
                             },
@@ -242,7 +242,7 @@ pub fn section(s: &mut Schedules, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                 ui::caption(ui, &format!("{}. {rights}", plan.describe()));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui::primary_enabled(ui, !s.busy(), icon::CALENDAR_PLUS, "Schedule it").clicked() {
+                    if ui::primary_enabled(ui, !s.busy(), "Schedule it").clicked() {
                         let undo = Some(Undo::Schedule {
                             profile: plan.profile.clone(),
                         });

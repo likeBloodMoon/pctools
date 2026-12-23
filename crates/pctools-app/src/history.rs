@@ -11,7 +11,6 @@ use pctools_core::action::{ActionResult, Status};
 use pctools_core::journal::{self, Entry, Read};
 use pctools_core::log::Logger;
 
-use crate::app::Page;
 use crate::job::Job;
 use crate::theme::{self, p};
 use crate::ui::{self, Level};
@@ -48,27 +47,6 @@ impl HistoryPage {
 
     fn reload(&mut self, logger: &Logger) {
         self.read = Some(logger.journal().map(|j| j.read()).unwrap_or_default());
-    }
-}
-
-/// The page a change was made on, for its icon.
-fn made_on(e: &Entry) -> Page {
-    use pctools_core::journal::Undo;
-    static CLEANUPS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    static REPAIRS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    let ids = |list: Vec<Box<dyn pctools_core::action::Action>>| list.iter().map(|a| a.id()).collect::<Vec<_>>();
-    let id = e.action.as_str();
-    match &e.undo {
-        Some(Undo::Tweak { .. } | Undo::Service { .. } | Undo::Startup { .. }) => Page::Tweaks,
-        Some(Undo::Dns) => Page::Network,
-        Some(Undo::App { .. } | Undo::Quarantine { .. }) => Page::Software,
-        Some(Undo::Schedule { .. }) => Page::Maintenance,
-        None if id == "optimise-drive" => Page::Storage,
-        None if id == "network-reset" || id.starts_with("dns-") => Page::Network,
-        None if CLEANUPS.get_or_init(|| ids(pctools_win::actions::registry())).contains(&id) => Page::Maintenance,
-        None if REPAIRS.get_or_init(|| ids(pctools_win::repair::registry())).contains(&id) => Page::Repair,
-        // Windows and app updates.
-        None => Page::Software,
     }
 }
 
@@ -168,20 +146,15 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             } else {
                 format!("{} · {}", e.time.format("%H:%M"), e.detail)
             };
-            let glyph = if e.undoes.is_some() {
-                icon::ARROW_COUNTER_CLOCKWISE
-            } else {
-                made_on(e).icon()
-            };
-            ui::settings_row(ui, glyph, &journal::shown_title(&e.title), &sub, |ui| {
+            ui::settings_row(ui, &journal::shown_title(&e.title), &sub, |ui| {
                 if undone {
                     ui::badge(ui, "Undone", pal.text3);
                 } else if let Some(u) = &e.undo {
                     if h.confirm == Some(e.seq) {
-                        if ui::button(ui, icon::X, "Cancel").clicked() {
+                        if ui::button(ui, "Cancel").clicked() {
                             h.confirm = None;
                         }
-                        if ui::primary_enabled(ui, crate::work::free(ui.ctx()), icon::ARROW_COUNTER_CLOCKWISE, "Undo it")
+                        if ui::primary_enabled(ui, crate::work::free(ui.ctx()), "Undo it")
                             .on_hover_text(u.describe())
                             .clicked()
                         {
@@ -197,7 +170,7 @@ pub fn page(h: &mut HistoryPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                                 (entry.seq, undoer.undo(&entry, &logger))
                             });
                         }
-                    } else if ui::button_enabled(ui, !h.job.is_running(), icon::ARROW_COUNTER_CLOCKWISE, "Undo")
+                    } else if ui::button_enabled(ui, !h.job.is_running(), "Undo")
                         .on_hover_text(u.describe())
                         .clicked()
                     {
