@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText, Ui};
-use egui_phosphor::regular as icon;
 
 use pctools_core::drivers::{Driver, OLD_YEARS};
 use pctools_core::log::Logger;
@@ -66,7 +65,7 @@ pub fn view(v: &mut DriversView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     );
     ui.horizontal(|ui| {
         let busy = v.work.is_running();
-        if ui::button_enabled(ui, is_admin && !busy, icon::ARCHIVE, "Back up drivers").clicked()
+        if ui::button_enabled(ui, is_admin && !busy, "Back up drivers").clicked()
             && let Some(root) = backups_root()
         {
             let dir = root.join(chrono::Local::now().format("%Y-%m-%d %H%M").to_string());
@@ -104,24 +103,11 @@ pub fn view(v: &mut DriversView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             let infs = pctools_core::drivers::inf_files(dir).len();
             let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             ui.push_id(dir, |ui| {
-                ui::settings_row(
-                    ui,
-                    icon::ARCHIVE,
-                    &name,
-                    &format!("{infs} driver files · {}", dir.display()),
-                    |ui| {
-                        if ui::button_enabled(
-                            ui,
-                            is_admin && infs > 0 && !v.work.is_running(),
-                            icon::ARROW_COUNTER_CLOCKWISE,
-                            "Restore",
-                        )
-                        .clicked()
-                        {
-                            v.confirm = Some(dir.clone());
-                        }
-                    },
-                );
+                ui::settings_row(ui, &name, &format!("{infs} driver files · {}", dir.display()), |ui| {
+                    if ui::button_enabled(ui, is_admin && infs > 0 && !v.work.is_running(), "Restore").clicked() {
+                        v.confirm = Some(dir.clone());
+                    }
+                });
             });
             if v.confirm.as_ref() == Some(dir) {
                 ui::row_details(ui, |ui| {
@@ -130,7 +116,7 @@ pub fn view(v: &mut DriversView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                     )).color(pal.text));
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui::primary_button(ui, icon::CHECK, "Install them").clicked() {
+                        if ui::primary_button(ui, "Install them").clicked() {
                             let dir = dir.clone();
                             let logger = Arc::clone(logger);
                             v.work = Job::spawn(ui.ctx(), move || {
@@ -145,7 +131,7 @@ pub fn view(v: &mut DriversView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
                             });
                             v.confirm = None;
                         }
-                        if ui::button(ui, icon::X, "Cancel").clicked() {
+                        if ui::button(ui, "Cancel").clicked() {
                             v.confirm = None;
                         }
                     });
@@ -184,8 +170,7 @@ pub fn view(v: &mut DriversView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
             if d.signer.is_empty() { "unsigned" } else { &d.signer }
         );
         ui.push_id(i, |ui| {
-            let glyph = if d.third_party() { icon::CPU } else { icon::WINDOWS_LOGO };
-            ui::settings_row_tinted(ui, glyph, if old { pal.caution } else { pal.text2 }, &d.device, &text, |ui| {
+            ui::settings_row(ui, &d.device, &text, |ui| {
                 ui::badge(ui, &d.class, pal.text3);
                 if old {
                     ui::badge(ui, &format!("{} years old", d.age_years().unwrap_or(0)), pal.caution);

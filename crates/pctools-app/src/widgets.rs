@@ -17,6 +17,15 @@ pub fn score_color(score: u8) -> Color32 {
     }
 }
 
+/// The state a health score stands for.
+pub fn score_level(score: u8) -> Level {
+    match score {
+        75.. => Level::Good,
+        55..=74 => Level::Caution,
+        _ => Level::Bad,
+    }
+}
+
 pub fn severity_level(severity: Severity) -> Level {
     match severity {
         Severity::Critical => Level::Bad,
@@ -140,10 +149,10 @@ pub fn change_details(
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 before(ui);
-                if ui::primary_enabled(ui, blocked.is_none(), egui_phosphor::regular::CHECK, "Apply").clicked() {
+                if ui::primary_enabled(ui, blocked.is_none(), "Apply").clicked() {
                     answer = Answer::Apply;
                 }
-                if ui::button(ui, egui_phosphor::regular::X, "Cancel").clicked() {
+                if ui::button(ui, "Cancel").clicked() {
                     answer = Answer::Cancel;
                 }
                 if let Some(why) = blocked {

@@ -7,7 +7,6 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText, Ui};
-use egui_phosphor::regular as icon;
 
 use pctools_core::latency::{self, DEFAULT_SECS, LatencyProgress, LatencyReport, SMALL_BLOCK_US};
 use pctools_core::sleep::Severity;
@@ -78,7 +77,7 @@ pub fn view(v: &mut LatencyView, ui: &mut Ui, is_admin: bool) {
         Some(Err(e)) => {
             ui::info_bar(ui, Level::Bad, "The check couldn't measure", e);
             ui.add_space(8.0);
-            if ui::button(ui, icon::ARROWS_CLOCKWISE, "Try again").clicked() {
+            if ui::button(ui, "Try again").clicked() {
                 v.start(ui.ctx());
             }
         }
@@ -94,7 +93,7 @@ pub fn view(v: &mut LatencyView, ui: &mut Ui, is_admin: bool) {
 fn not_started(v: &mut LatencyView, ui: &mut Ui, is_admin: bool) {
     let mut start = false;
     ui::card(ui, |ui| {
-        start = ui::primary_button(ui, icon::PULSE, &format!("Measure for {DEFAULT_SECS} seconds")).clicked();
+        start = ui::primary_button(ui, &format!("Measure for {DEFAULT_SECS} seconds")).clicked();
         ui.add_space(8.0);
         ui.label(
             RichText::new("Start it, then play the sound, video or game that stutters until it finishes. You can stop it at any time.")
@@ -142,7 +141,7 @@ pub fn measuring(v: &mut LatencyView, ui: &mut Ui) {
                         ),
                     )
                 },
-                |ui| stop = ui::button(ui, icon::STOP, "Stop").clicked(),
+                |ui| stop = ui::button(ui, "Stop").clicked(),
             );
         });
         ui.add_space(6.0);
@@ -150,21 +149,15 @@ pub fn measuring(v: &mut LatencyView, ui: &mut Ui) {
         ui.add_space(10.0);
         let drivers = seconds.iter().filter_map(|s| s.drivers).map(|d| d.total()).reduce(f64::max);
         let speed = seconds.iter().rev().find_map(|s| s.speed_percent);
-        ui::fact_tiles(
+        ui::fact_line(
             ui,
             &[
+                ("Longest delay so far", if worst > 0 { latency::ms(worst) } else { "–".into() }),
                 (
-                    icon::TIMER,
-                    "Longest delay so far",
-                    if worst > 0 { latency::ms(worst) } else { "–".into() },
-                ),
-                (
-                    icon::CPU,
                     "Most time in drivers",
                     drivers.map(|d| format!("{d:.1}% of a processor")).unwrap_or_else(|| "–".into()),
                 ),
                 (
-                    icon::GAUGE,
                     "Processor speed now",
                     speed.map(|s| format!("{s:.0}% of rated")).unwrap_or_else(|| "–".into()),
                 ),
@@ -188,13 +181,12 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
         Some(s) => level(s),
     };
     let mut again = false;
-    ui::hero_card(ui, tone.color(), |ui| {
+    ui::verdict(ui, tone, |ui, ink| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tone.icon()).size(26.0).color(tone.color()));
             ui::beside_controls(
                 ui,
                 |ui| {
-                    ui.label(RichText::new(r.verdict()).font(theme::semibold(16.0)).color(pal.text));
+                    ui.label(RichText::new(r.verdict()).font(theme::semibold(22.0)).color(ink));
                     let when = if r.stopped {
                         format!(
                             "Stopped early: these results cover {:.1} of {} seconds.",
@@ -204,9 +196,9 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
                     } else {
                         format!("Measured for {} seconds.", r.planned_secs)
                     };
-                    ui::caption(ui, &when);
+                    ui.label(RichText::new(when).color(ink));
                 },
-                |ui| again = ui::button(ui, icon::ARROWS_CLOCKWISE, "Measure again").clicked(),
+                |ui| again = ui::verdict_button(ui, tone, false, "Measure again").clicked(),
             );
         });
     });
@@ -345,12 +337,12 @@ fn tiles(ui: &mut Ui, r: &LatencyReport) {
             Some(l) => (latency::ms(l.max_us), "the longest".to_string(), level(l.severity())),
             None => (dash(), "Not measured".into(), Level::Neutral),
         };
-        ui::stat_tile(&mut cols[0], icon::TIMER, "Delay", &value, &detail, lvl);
+        ui::stat_tile(&mut cols[0], "Delay", &value, &detail, lvl);
         let (value, detail) = match r.busiest_drivers() {
             Some((_, d)) => (format!("{:.1}%", d.total()), format!("most on processor {}", d.cpu.label())),
             None => (dash(), "Not measured".into()),
         };
-        ui::stat_tile(&mut cols[1], icon::CPU, "Drivers", &value, &detail, Level::Neutral);
+        ui::stat_tile(&mut cols[1], "Drivers", &value, &detail, Level::Neutral);
         let real = r.virtual_machine.is_none();
         let (value, detail) = match r.speed().filter(|_| real) {
             Some((p, mhz)) => (
@@ -361,10 +353,10 @@ fn tiles(ui: &mut Ui, r: &LatencyReport) {
             None if !real => (dash(), "Virtual machine".into()),
             None => (dash(), "Not measured".into()),
         };
-        ui::stat_tile(&mut cols[2], icon::GAUGE, "Speed", &value, &detail, Level::Neutral);
+        ui::stat_tile(&mut cols[2], "Speed", &value, &detail, Level::Neutral);
         let (value, detail, tone) = r.limit_tile();
         let lvl = tone.map_or(Level::Neutral, level);
-        ui::stat_tile(&mut cols[3], icon::THERMOMETER, "Limit", &value, &detail, lvl);
+        ui::stat_tile(&mut cols[3], "Limit", &value, &detail, lvl);
     });
 }
 

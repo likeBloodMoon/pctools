@@ -93,7 +93,7 @@ pub fn rows(d: &mut Drives, ui: &mut Ui, report: &HealthReport, history: &[Sampl
         let open = d.open.contains(&disk.drive);
         ui.push_id(&disk.drive, |ui| {
             ui.style_mut().interaction.selectable_labels = false;
-            let row = ui::settings_row(ui, icon::HARD_DRIVE, &title(disk), &describe(disk, history), |ui| {
+            let row = ui::settings_row(ui, &title(disk), &describe(disk, history), |ui| {
                 let level = widgets::pressure_level(disk.pressure);
                 let used = if disk.size > 0 { disk.used as f32 / disk.size as f32 } else { 0.0 };
                 ui::meter(
@@ -262,7 +262,7 @@ fn optimise(d: &mut Drives, ui: &mut Ui, details: &VolumeDetails, is_admin: bool
                 ui::working(ui, &format!("{step} · {}", pctools_core::steps::clock((secs * 1000.0) as u64)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let stopping = run.cancel.load(Ordering::Relaxed);
-                    if ui::button_enabled(ui, !stopping, icon::STOP, if stopping { "Stopping…" } else { "Stop" }).clicked() {
+                    if ui::button_enabled(ui, !stopping, if stopping { "Stopping…" } else { "Stop" }).clicked() {
                         run.cancel.store(true, Ordering::Relaxed);
                     }
                 });
@@ -287,7 +287,7 @@ fn optimise(d: &mut Drives, ui: &mut Ui, details: &VolumeDetails, is_admin: bool
     let ok = allowed.is_ok() && is_admin && crate::work::free(ui.ctx());
     let clicked = ui
         .horizontal(|ui| {
-            let r = ui::primary_enabled(ui, ok, icon::LIGHTNING, label);
+            let r = ui::primary_enabled(ui, ok, label);
             if allowed.is_ok() && !is_admin {
                 ui::admin_badge(ui);
             }

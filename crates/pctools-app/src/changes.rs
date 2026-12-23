@@ -89,7 +89,7 @@ pub fn view(c: &mut Changes, ui: &mut Ui, logger: &Arc<Logger>) {
                 );
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui::button_enabled(ui, !c.busy(), icon::CAMERA, "Take one now").clicked() {
+                if ui::button_enabled(ui, !c.busy(), "Take one now").clicked() {
                     c.take(ui.ctx(), logger);
                 }
             });

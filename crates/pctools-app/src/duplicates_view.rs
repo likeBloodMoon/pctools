@@ -185,10 +185,10 @@ pub fn section(v: &mut DuplicatesView, ui: &mut Ui, is_admin: bool, logger: &Arc
                             });
                         });
                         if running {
-                            if ui::button(ui, icon::STOP, "Stop").clicked() {
+                            if ui::button(ui, "Stop").clicked() {
                                 progress.cancel.store(true, Ordering::Relaxed);
                             }
-                        } else if ui::primary_button(ui, icon::COPY, "Find identical files").clicked() {
+                        } else if ui::primary_button(ui, "Find identical files").clicked() {
                             go = true;
                         }
                         ui::help_button(ui, HELP);
@@ -434,7 +434,7 @@ fn group_row(v: &mut DuplicatesView, ui: &mut Ui, g: &Group) {
     // Every group row has the same controls: one width for all of them,
     // so a row that scrolls into view doesn't redraw the frame.
     ui::same_controls(ui, egui::Id::unique("duplicate-group-rows"), |ui| {
-        ui::settings_row(ui, icon::COPY, &name, &description, |ui| {
+        ui::settings_row(ui, &name, &description, |ui| {
             ui::fixed(ui, 80.0, egui::Align::Max, |ui| {
                 ui.label(RichText::new(format_bytes(g.wasted)).strong())
                     .on_hover_text(if g.estimated {

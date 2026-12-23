@@ -1,52 +1,209 @@
-/* One blue accent on neutral greys. Nothing glows. */
+/* The direction is in docs/design.md: the blue of Windows' stop screen, and
+   one highlighter stroke for the evidence. */
 :root {
-  --sl-color-accent-low: #15243f;
-  --sl-color-accent: #4c8dff;
-  --sl-color-accent-high: #b9d2ff;
+  --sl-font: "Atkinson Hyperlegible Next Variable";
+  --sl-font-mono: "Atkinson Hyperlegible Mono Variable";
+  --stop-blue: #0a4fd0;
+  --marker: #ffd84a;
+  --sky: #17264f;
+  --radius: 6px;
+  --sl-color-accent-low: #17264f;
+  --sl-color-accent: #3f7cf5;
+  --sl-color-accent-high: #a9c7ff;
   --sl-color-white: #ffffff;
-  --sl-color-gray-1: #eceef1;
-  --sl-color-gray-2: #c5c9d0;
-  --sl-color-gray-3: #8e949e;
-  --sl-color-gray-4: #5b6069;
-  --sl-color-gray-5: #383c44;
-  --sl-color-gray-6: #24272d;
-  --sl-color-black: #17191d;
-  --radius: 8px;
+  --sl-color-gray-1: #e9eefb;
+  --sl-color-gray-2: #cdd6ec;
+  --sl-color-gray-3: #9fadcf;
+  --sl-color-gray-4: #5d6c94;
+  --sl-color-gray-5: #2c3b66;
+  --sl-color-gray-6: #16213f;
+  --sl-color-black: #0c1530;
 }
 :root[data-theme="light"] {
-  --sl-color-accent-low: #e3edff;
-  --sl-color-accent: #1f63e0;
-  --sl-color-accent-high: #12357a;
-  --sl-color-white: #15171a;
-  --sl-color-gray-1: #24272d;
-  --sl-color-gray-2: #383c44;
-  --sl-color-gray-3: #5b6069;
-  --sl-color-gray-4: #8e949e;
-  --sl-color-gray-5: #d5d8dd;
-  --sl-color-gray-6: #eef0f3;
-  --sl-color-gray-7: #f7f8fa;
+  --sky: #dfe9ff;
+  --sl-color-accent-low: #dfe9ff;
+  --sl-color-accent: #0a4fd0;
+  --sl-color-accent-high: #0a357f;
+  --sl-color-white: #0b1533;
+  --sl-color-gray-1: #1d2740;
+  --sl-color-gray-2: #35415f;
+  --sl-color-gray-3: #55617f;
+  --sl-color-gray-4: #8792ad;
+  --sl-color-gray-5: #ccd5e8;
+  --sl-color-gray-6: #edf2fc;
+  --sl-color-gray-7: #f6f8fd;
   --sl-color-black: #ffffff;
 }
 
+/* The home page: bands from edge to edge, their content in one column. */
 [data-has-hero] {
   --sl-content-width: 72rem;
 }
+html[data-has-hero] {
+  overflow-x: clip;
+}
+[data-has-hero] .content-panel {
+  padding-block: 0;
+  border: 0;
+}
+[data-has-hero] .bleed {
+  margin-inline: calc(50% - 50vw);
+  padding-inline: max(1rem, calc(50vw - 36rem));
+}
+[data-has-hero] main {
+  padding-bottom: 0;
+}
+[data-has-hero] footer {
+  padding-bottom: 2rem;
+}
+[data-has-hero] .page > .header {
+  border: 0;
+  background: var(--stop-blue);
+}
+[data-has-hero] .header :is(.site-title, .version, .social-icons a, .right-group a, starlight-theme-select label) {
+  color: #fff;
+}
+[data-has-hero] .header .version {
+  border-color: rgb(255 255 255 / 0.5);
+}
+.site-title {
+  color: var(--sl-color-white);
+}
+@media (max-width: 49.99rem) {
+  [data-has-hero] .header site-search button {
+    color: #fff;
+  }
+}
+.social-icons a,
+.right-group a {
+  color: var(--sl-color-gray-2);
+}
+.wide {
+  margin-top: clamp(2rem, 4vw, 3.5rem) !important;
+}
+.pair {
+  display: grid;
+  gap: 2.5rem;
+  align-items: end;
+  margin-top: clamp(3rem, 6vw, 5rem) !important;
+}
+.pair img {
+  width: 100%;
+  height: auto;
+  border: 0 !important;
+}
+.split {
+  display: grid;
+  gap: 2.5rem;
+  margin-top: clamp(2rem, 4vw, 3.5rem) !important;
+}
+.split > * {
+  min-width: 0;
+  margin: 0 !important;
+}
+.split table {
+  margin-top: 0 !important;
+}
+@media (min-width: 60rem) {
+  .pair {
+    grid-template-columns: 1fr 1fr;
+    gap: 3.5rem;
+    align-items: start;
+  }
+  .pair figure {
+    display: flex;
+    align-items: end;
+    aspect-ratio: 948 / 194;
+  }
+  .split {
+    grid-template-columns: 1fr 1fr;
+    gap: 3.5rem;
+    align-items: start;
+  }
+  .split.news {
+    grid-template-columns: 1fr 1.6fr;
+  }
+}
+[data-has-hero] .bleed h3 {
+  margin-top: 1.5rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+[data-has-hero] .news h3:first-child {
+  margin-top: 0;
+}
 
-/* Buttons: solid, square-ish, no shadow. */
-.sl-link-button {
-  border-radius: var(--radius) !important;
+/* The one thing marked on a page: evidence. */
+mark {
+  padding: 0.05em 0.2em;
+  color: #0b1533;
+  background: var(--marker);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
+
+.btn,
 .sl-link-button.primary {
-  color: #fff;
-  background: var(--sl-color-accent);
-  border-color: var(--sl-color-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  padding: 0 1.4rem;
+  border: 0;
+  border-radius: var(--radius) !important;
+  font-weight: 700;
+  text-decoration: none;
+  color: #fff !important;
+  background: var(--stop-blue);
 }
-:root[data-theme="light"] .sl-link-button.primary {
-  color: #fff;
-}
+.btn:hover,
 .sl-link-button.primary:hover {
-  color: #fff;
-  filter: brightness(1.1);
+  color: #fff !important;
+  background: #0843b3;
+}
+@media (max-width: 30rem) {
+  .btn {
+    width: 100%;
+  }
+}
+
+/* The home page's tables read like a form: names in ink, no filled header. */
+[data-has-hero] .sl-markdown-content table {
+  margin-top: 1.5rem;
+}
+[data-has-hero] .sl-markdown-content th {
+  background: none;
+  font-weight: 400;
+  color: var(--sl-color-gray-3);
+}
+[data-has-hero] .sl-markdown-content :is(th, td) {
+  padding: 0.75rem 1.5rem 0.75rem 0;
+  vertical-align: top;
+}
+[data-has-hero] .sl-markdown-content td:first-child {
+  font-weight: 700;
+  color: var(--sl-color-white);
+}
+/* On a phone each row becomes a block, so nothing scrolls sideways. */
+@media (max-width: 40rem) {
+  [data-has-hero] .sl-markdown-content table,
+  [data-has-hero] .sl-markdown-content tbody,
+  [data-has-hero] .sl-markdown-content tr,
+  [data-has-hero] .sl-markdown-content td {
+    display: block;
+    width: 100%;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+  }
+  [data-has-hero] .sl-markdown-content thead {
+    display: none;
+  }
+  [data-has-hero] .sl-markdown-content tr {
+    padding-block: 0.75rem;
+    border-bottom: 1px solid var(--sl-color-gray-5);
+  }
 }
 
 /* Cards and asides in the same quiet palette. */
@@ -167,9 +324,4 @@ dialog.zoom .hint {
   .sl-markdown-content pre {
     font-size: 0.8rem;
   }
-}
-
-/* The first feature follows the facts' own line. */
-.facts + .feature {
-  border-top: none;
 }

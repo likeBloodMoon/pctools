@@ -36,12 +36,12 @@ pub enum Page {
 impl Page {
     pub const ALL: [Page; 12] = [
         Page::Dashboard,
-        Page::Storage,
         Page::Health,
-        Page::Maintenance,
         Page::Diagnose,
-        Page::Repair,
         Page::Network,
+        Page::Storage,
+        Page::Maintenance,
+        Page::Repair,
         Page::Tweaks,
         Page::Software,
         Page::History,
@@ -80,6 +80,17 @@ impl Page {
             Page::History => icon::CLOCK_COUNTER_CLOCKWISE,
             Page::Log => icon::SCROLL,
             Page::Technician => icon::USB,
+        }
+    }
+
+    /// The heading in the sidebar above the first page of a group: pages
+    /// that mostly look, pages that mostly change, and what was done.
+    fn group(self) -> Option<&'static str> {
+        match self {
+            Page::Health => Some("Check"),
+            Page::Maintenance => Some("Change"),
+            Page::History => Some("Record"),
+            _ => None,
         }
     }
 
@@ -424,17 +435,17 @@ impl PcToolsApp {
 
     fn nav_list(&mut self, ui: &mut egui::Ui) {
         let pal = p();
-        let mut selected = None;
+        ui.spacing_mut().item_spacing.y = 2.0;
         for page in Page::ALL {
             if page == Page::Technician && pctools_core::stick().is_none() && self.page != page {
                 continue;
             }
-            if page == Page::History {
+            if let Some(group) = page.group() {
                 ui.add_space(4.0);
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-                ui.painter()
-                    .hline(rect.x_range().shrink(8.0), rect.center().y, egui::Stroke::new(1.0, pal.divider));
-                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(RichText::new(group).small().color(pal.text3));
+                });
             }
             let r = ui::nav_item(ui, page.icon(), page.title(), self.page == page, self.mark(page));
             let r = match Page::ALL.iter().position(|p| *p == page) {
@@ -442,7 +453,6 @@ impl PcToolsApp {
                 _ => r,
             };
             if self.page == page {
-                selected = Some(r.rect);
                 // A page opened from the keyboard or at launch shows in a
                 // scrolled list, clear of the fade at its edges.
                 if self.nav_revealed != Some(page) {
@@ -453,13 +463,6 @@ impl PcToolsApp {
             if r.clicked() {
                 self.page = page;
             }
-        }
-        // The accent pill slides to the selected page, stretching on the way.
-        if let Some(rect) = selected {
-            let y = crate::motion::follow(ui.ctx(), egui::Id::unique("nav-pill"), rect.center().y, crate::motion::NORMAL);
-            let stretch = ((y - rect.center().y).abs() * 0.35).min(22.0);
-            let pill = egui::Rect::from_center_size(egui::pos2(rect.left() + 2.0, y), egui::vec2(3.0, 16.0 + stretch));
-            ui.painter().rect_filled(pill, egui::CornerRadius::same(u8::MAX), pal.accent_text);
         }
     }
 
@@ -514,7 +517,14 @@ impl PcToolsApp {
         });
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            ui.label(RichText::new(format!("v{}", pctools_core::VERSION)).small().color(pal.text3));
+            ui.label(
+                RichText::new(match crate::demo::for_pictures() {
+                    true => format!("v{}, sample data", pctools_core::VERSION),
+                    false => format!("v{}", pctools_core::VERSION),
+                })
+                .small()
+                .color(pal.text3),
+            );
         });
         ui.add_space(10.0);
     }
@@ -674,7 +684,7 @@ impl PcToolsApp {
                 });
         }
 
-        if crate::demo::enabled() {
+        if crate::demo::enabled() && !crate::demo::for_pictures() {
             egui::Panel::top("demo")
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(pal.base).inner_margin(egui::Margin::symmetric(0, 8)))
@@ -733,7 +743,6 @@ impl PcToolsApp {
                                 ui.vertical(|ui| {
                                     ui.set_width(width);
                                     ui.add_space(24.0 + 14.0 * (1.0 - enter));
-                                    ui::set_page_glyph(ui.ctx(), self.page.icon());
                                     match self.page {
                                         Page::Dashboard => pages::dashboard(self, ui),
                                         Page::Storage => pages::storage(self, ui),

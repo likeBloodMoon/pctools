@@ -169,10 +169,17 @@ impl Palette {
             .unwrap_or(Color32::TRANSPARENT)
     }
 
-    /// The faintest small text: text3, or text2 on a page's main card,
-    /// where text3 is too faint on the glow.
-    pub fn faint(&self, on_tint: bool) -> Color32 {
-        if on_tint { self.text2 } else { self.text3 }
+    /// A verdict's panel: a solid field in the colour of its state, and the
+    /// ink on it. The same in both themes, so a red page is red anywhere.
+    pub fn state(level: crate::ui::Level) -> (Color32, Color32) {
+        use crate::ui::Level;
+        let rgb = Color32::from_rgb;
+        match level {
+            Level::Good => (rgb(0x1B, 0x7A, 0x3D), Color32::WHITE),
+            Level::Caution => (rgb(0xFF, 0xC5, 0x3D), rgb(0x1A, 0x1A, 0x1A)),
+            Level::Bad => (rgb(0xC9, 0x2A, 0x2F), Color32::WHITE),
+            Level::Info | Level::Neutral => (rgb(0x0A, 0x4F, 0xD0), Color32::WHITE),
+        }
     }
 
     /// A primary button's fill while hovered or pressed.
@@ -184,11 +191,6 @@ impl Palette {
     /// the picked card, the highlighted search result.
     pub fn accent_wash(&self) -> Color32 {
         self.accent.gamma_multiply(if self.dark { 0.18 } else { 0.11 })
-    }
-
-    /// The glow of `tint` at the brightest point of a page's main card.
-    pub fn hero_wash(&self, tint: Color32) -> Color32 {
-        tint.gamma_multiply(if self.dark { 0.18 } else { 0.12 })
     }
 
     /// The surfaces without a tint that text is drawn on.
@@ -206,14 +208,7 @@ impl Palette {
     /// surfaces, the accent's washes, and its own badge tint.
     fn accent_text_surfaces(&self, c: Color32) -> Vec<Color32> {
         let mut on = self.plain_surfaces();
-        on.extend([
-            over(self.accent_wash(), self.base),
-            over(self.accent_wash(), self.card),
-            over(self.hero_wash(self.accent), self.card),
-            over(self.hero_wash(self.good), self.card),
-            over(self.hero_wash(self.caution), self.card),
-            over(self.hero_wash(self.bad), self.card),
-        ]);
+        on.extend([over(self.accent_wash(), self.base), over(self.accent_wash(), self.card)]);
         for surface in [self.card, self.recessed(), self.card.lerp_to_gamma(self.control_hover, 0.5)] {
             on.push(over(self.tag_fill(c), surface));
         }
@@ -266,14 +261,12 @@ pub fn p() -> Palette {
         .unwrap_or_else(|| Palette::new(true, DEFAULT_ACCENT))
 }
 
-/// Corner radii, rounder than Windows 11's 8/4 for a softer look, and
-/// nested so an inner shape never looks squarer than the one around it.
-pub const HERO_RADIUS: u8 = 18;
-pub const CARD_RADIUS: u8 = 14;
-pub const ROW_RADIUS: u8 = 12;
-pub const CONTROL_RADIUS: u8 = 8;
+/// Corner radii, Windows 11's own: 8 for cards and rows, 4 for controls.
+pub const CARD_RADIUS: u8 = 8;
+pub const ROW_RADIUS: u8 = 8;
+pub const CONTROL_RADIUS: u8 = 4;
 /// Checkboxes and other small squares.
-pub const SMALL_RADIUS: u8 = 5;
+pub const SMALL_RADIUS: u8 = 4;
 pub const SEMIBOLD: &str = "semibold";
 
 /// Applies the palette to egui's own widgets, so buttons, checkboxes and
@@ -377,6 +370,10 @@ pub fn apply(ctx: &egui::Context, choice: ThemeChoice) -> Palette {
     palette
 }
 
+/// Segoe UI Semibold's file, which isn't named after the pattern of the
+/// others ("segoeuib.ttf" is the bold one).
+const SEMIBOLD_FILE: &str = "seguisb.ttf";
+
 /// Segoe UI (regular and semibold) and Cascadia Mono from the Windows font
 /// folder when they exist, and Phosphor icons inside every family.
 pub fn install_fonts(ctx: &egui::Context) {
@@ -385,7 +382,7 @@ pub fn install_fonts(ctx: &egui::Context) {
     let load = |file: &str| dir.as_ref().and_then(|d| std::fs::read(d.join(file)).ok());
 
     let regular = load("segoeui.ttf");
-    let semibold = load("segoeuisb.ttf");
+    let semibold = load(SEMIBOLD_FILE);
     let mono = load("CascadiaMono.ttf").or_else(|| load("consola.ttf"));
 
     if let Some(bytes) = regular {
@@ -470,6 +467,17 @@ pub fn logo(ctx: &egui::Context) -> egui::TextureHandle {
 mod tests {
     use super::*;
 
+    /// A wrong name here falls back without a word, and headings lose
+    /// their weight.
+    #[cfg(windows)]
+    #[test]
+    fn windows_has_the_fonts_under_these_names() {
+        let dir = pctools_win::appearance::fonts_dir().unwrap();
+        for file in ["segoeui.ttf", SEMIBOLD_FILE] {
+            assert!(dir.join(file).is_file(), "{file}");
+        }
+    }
+
     #[test]
     fn dark_and_light_palettes_differ_where_it_matters() {
         let d = Palette::new(true, DEFAULT_ACCENT);
@@ -547,25 +555,16 @@ mod tests {
                 pairs.push((format!("text2 on a {t} InfoBar on {s}"), pal.text2, bar));
             }
         }
-        // A page's main card, at the brightest point of its glow. Its
-        // faintest small text is pal.faint(true) (ui::faint: captions, a
-        // running repair's steps), never text3; a card lit by the accent
-        // holds plain text and the accent, one lit by a status the status
-        // colours too (the Dashboard's score, Windows Update).
-        for (tint_name, tint) in [
-            ("accent", pal.accent),
-            ("good", pal.good),
-            ("caution", pal.caution),
-            ("bad", pal.bad),
+        // A verdict's panel, its inverted button and that button hovered.
+        for level in [
+            crate::ui::Level::Good,
+            crate::ui::Level::Caution,
+            crate::ui::Level::Bad,
+            crate::ui::Level::Info,
         ] {
-            let hero = over(pal.hero_wash(tint), pal.card);
-            for (t, color) in texts.iter().filter(|(t, _)| *t != "text3") {
-                if tint_name == "accent" && !matches!(*t, "text" | "text2" | "accent_text") {
-                    continue;
-                }
-                pairs.push((format!("{t} on a {tint_name} main card"), *color, hero));
-            }
-            pairs.push((format!("faint text on a {tint_name} main card"), pal.faint(true), hero));
+            let (fill, ink) = Palette::state(level);
+            pairs.push((format!("text on a {level:?} panel"), ink, fill));
+            pairs.push((format!("{level:?} panel's hovered button"), fill, ink.lerp_to_gamma(fill, 0.08)));
         }
         // Primary buttons.
         pairs.push(("on_accent on a primary button".into(), pal.on_accent, pal.accent_fill));

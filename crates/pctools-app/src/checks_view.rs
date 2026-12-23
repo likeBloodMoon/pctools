@@ -26,9 +26,9 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
                 Verdict::Ended { .. } => ("No updates", Level::Bad),
                 Verdict::Unknown => ("Unknown", Level::Neutral),
             };
-            row(ui, icon::WINDOWS_LOGO, &s.name(), &s.sentence(), label, level, "windows/support");
+            row(ui, &s.name(), &s.sentence(), label, level, "windows/support");
         }
-        Err(e) => unreadable(ui, icon::WINDOWS_LOGO, "Windows support", e),
+        Err(e) => unreadable(ui, "Windows support", e),
     });
 
     ui::revealed(ui, &["windows/secure-boot"], |ui| match &c.secure_boot {
@@ -44,36 +44,28 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
             if b.firmware.is_none() && !is_admin && b.state != Certs::NotInUse {
                 text.push_str(" Restart as admin to read the firmware itself.");
             }
-            row(
-                ui,
-                icon::SHIELD_CHECKERED,
-                "Secure Boot certificates",
-                &text,
-                label,
-                level,
-                "windows/secure-boot",
-            );
+            row(ui, "Secure Boot certificates", &text, label, level, "windows/secure-boot");
         }
-        Err(e) => unreadable(ui, icon::SHIELD_CHECKERED, "Secure Boot certificates", e),
+        Err(e) => unreadable(ui, "Secure Boot certificates", e),
     });
 
     ui::revealed(ui, &["windows/firmware"], |ui| match &c.firmware {
         Ok(f) => firmware_row(ui, f),
-        Err(e) => unreadable(ui, icon::CIRCUITRY, "Firmware", e),
+        Err(e) => unreadable(ui, "Firmware", e),
     });
 
     ui::revealed(ui, &["windows/activation"], |ui| match &c.activation {
         Ok(a) => {
             let level = if a.activated() { Level::Good } else { Level::Caution };
             let badge = if a.activated() { "Activated" } else { "Not activated" };
-            row(ui, icon::KEY, a.status_label(), a.channel(), badge, level, "windows/activation");
+            row(ui, a.status_label(), a.channel(), badge, level, "windows/activation");
         }
-        Err(e) => unreadable(ui, icon::KEY, "Activation", e),
+        Err(e) => unreadable(ui, "Activation", e),
     });
 
     ui::revealed(ui, &["devices/problem"], |ui| match &c.devices {
         Ok(list) => device_rows(ui, list),
-        Err(e) => unreadable(ui, icon::CPU, "Devices", e),
+        Err(e) => unreadable(ui, "Devices", e),
     });
 
     ui::revealed(ui, &["memory/errors", "memory/commit"], |ui| match &c.memory {
@@ -95,14 +87,14 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
             } else {
                 "memory/errors"
             };
-            row(ui, icon::MEMORY, "Memory", &m.sentence(), badge, level, topic);
+            row(ui, "Memory", &m.sentence(), badge, level, topic);
         }
-        Err(e) => unreadable(ui, icon::MEMORY, "Memory", e),
+        Err(e) => unreadable(ui, "Memory", e),
     });
 
     ui::revealed(ui, &["security/exclusions"], |ui| match &c.exclusions {
         Ok(e) => exclusion_rows(ui, e),
-        Err(e) => unreadable(ui, icon::SHIELD_SLASH, "Defender exclusions", e),
+        Err(e) => unreadable(ui, "Defender exclusions", e),
     });
 
     ui::revealed(ui, &["windows/win11"], |ui| match &c.win11 {
@@ -113,9 +105,9 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
             } else {
                 ("Can't upgrade", Level::Caution)
             };
-            row(ui, icon::WINDOWS_LOGO, "Windows 11", &w.sentence(), badge, level, "windows/win11");
+            row(ui, "Windows 11", &w.sentence(), badge, level, "windows/win11");
         }
-        Some(Err(e)) => unreadable(ui, icon::WINDOWS_LOGO, "Windows 11", e),
+        Some(Err(e)) => unreadable(ui, "Windows 11", e),
         None => {}
     });
 
@@ -124,28 +116,22 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
         match &c.backup {
             Ok(b) => {
                 for (part, ready, text) in b.lines() {
-                    let glyph = match part {
-                        "System Restore" => icon::CLOCK_COUNTER_CLOCKWISE,
-                        "File History" => icon::FOLDERS,
-                        "Folder sync" => icon::CLOUD_CHECK,
-                        _ => icon::KEY,
-                    };
                     let (badge, level) = match ready {
                         Ready::Yes => ("Ready", Level::Good),
                         Ready::Partly => ("Partly", Level::Caution),
                         Ready::No => ("Missing", Level::Caution),
                     };
-                    row(ui, glyph, part, &text, badge, level, "backup/readiness");
+                    row(ui, part, &text, badge, level, "backup/readiness");
                 }
             }
-            Err(e) => unreadable(ui, icon::CLOCK_COUNTER_CLOCKWISE, "Backups", e),
+            Err(e) => unreadable(ui, "Backups", e),
         }
     });
 }
 
-pub(crate) fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str, level: Level, topic: &'static str) {
+pub(crate) fn row(ui: &mut Ui, title: &str, text: &str, badge: &str, level: Level, topic: &'static str) {
     ui.push_id((title, text), |ui| {
-        ui::settings_row_tinted(ui, glyph, level.color(), title, text, |ui| {
+        ui::settings_row_tinted(ui, level.icon(), level.color(), title, text, |ui| {
             ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, badge, level.color()));
             ui::help_button(ui, topic);
             ui::icon_space(ui);
@@ -163,7 +149,7 @@ fn firmware_row(ui: &mut Ui, f: &FirmwareAge) {
         None => "No date".to_string(),
     };
     let level = Level::Neutral;
-    ui::settings_row_tinted(ui, icon::CIRCUITRY, level.color(), "Firmware", &text, |ui| {
+    ui::settings_row_tinted(ui, level.icon(), level.color(), "Firmware", &text, |ui| {
         ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, &badge, level.color()));
         ui::help_button(ui, "windows/firmware");
         match f.support_page {
@@ -177,24 +163,31 @@ fn firmware_row(ui: &mut Ui, f: &FirmwareAge) {
     });
 }
 
-fn unreadable(ui: &mut Ui, glyph: &str, title: &str, why: &str) {
+fn unreadable(ui: &mut Ui, title: &str, why: &str) {
     ui.push_id(title, |ui| {
-        ui::settings_row(ui, glyph, title, &format!("Couldn't check: {why}"), |ui| {
-            ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, "Not read", p().text3));
-            ui::icon_space(ui);
-            ui::icon_space(ui);
-        });
+        ui::settings_row_tinted(
+            ui,
+            Level::Neutral.icon(),
+            Level::Neutral.color(),
+            title,
+            &format!("Couldn't check: {why}"),
+            |ui| {
+                ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, "Not read", p().text3));
+                ui::icon_space(ui);
+                ui::icon_space(ui);
+            },
+        );
     });
 }
 
 /// A row that opens downwards, with its state kept by the window.
 /// Its open state is kept per topic, which each opening row has its own of.
-fn opening_row(ui: &mut Ui, glyph: &str, level: Level, title: &str, text: &str, badge: &str, topic: &'static str) -> bool {
+fn opening_row(ui: &mut Ui, level: Level, title: &str, text: &str, badge: &str, topic: &'static str) -> bool {
     let id = topic;
     let key = ui.make_persistent_id(("checks-open", id));
     let mut open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
     ui.push_id(id, |ui| {
-        ui::settings_row_tinted(ui, glyph, level.color(), title, text, |ui| {
+        ui::settings_row_tinted(ui, level.icon(), level.color(), title, text, |ui| {
             ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, badge, level.color()));
             ui::help_button(ui, topic);
             if ui::caret(ui, open, "Show the list").clicked() {
@@ -211,7 +204,6 @@ fn device_rows(ui: &mut Ui, list: &[ProblemDevice]) {
     if list.is_empty() {
         row(
             ui,
-            icon::CPU,
             "Devices",
             "Every device Windows knows is working.",
             "Fine",
@@ -235,9 +227,9 @@ fn device_rows(ui: &mut Ui, list: &[ProblemDevice]) {
     } else {
         "Device Manager shows the same list.".to_string()
     };
-    if opening_row(ui, icon::CPU, level, &title, &text, badge, "devices/problem") {
+    if opening_row(ui, level, &title, &text, badge, "devices/problem") {
         let pal = p();
-        ui::row_details(ui, |ui| {
+        ui::row_details_from(ui, ui::AFTER_ICON, |ui| {
             for d in list {
                 let color = if devices::needs_attention(d.code) { pal.caution } else { pal.text3 };
                 ui.horizontal(|ui| {
@@ -258,7 +250,6 @@ fn exclusion_rows(ui: &mut Ui, e: &Exclusions) {
     if e.is_empty() {
         row(
             ui,
-            icon::SHIELD_CHECK,
             "Defender exclusions",
             "None: Microsoft Defender scans everything.",
             "None",
@@ -285,17 +276,9 @@ fn exclusion_rows(ui: &mut Ui, e: &Exclusions) {
             risky.len()
         )
     };
-    if opening_row(
-        ui,
-        icon::SHIELD_WARNING,
-        level,
-        "Defender exclusions",
-        &text,
-        badge,
-        "security/exclusions",
-    ) {
+    if opening_row(ui, level, "Defender exclusions", &text, badge, "security/exclusions") {
         let pal = p();
-        ui::row_details(ui, |ui| {
+        ui::row_details_from(ui, ui::AFTER_ICON, |ui| {
             for (kind, list) in [("Folder", &e.paths), ("File type", &e.extensions), ("Program", &e.processes)] {
                 for item in list {
                     let why = risky.iter().find(|r| &r.item == item).map(|r| r.why);

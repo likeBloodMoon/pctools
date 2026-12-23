@@ -179,29 +179,25 @@ fn verdict(n: &mut Network, ui: &mut Ui) {
     };
     let level = if d.verdict.healthy { Level::Good } else { Level::Bad };
     let mut again = false;
-    ui::card(ui, |ui| {
+    ui::verdict(ui, level, |ui, ink| {
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(if d.verdict.healthy { icon::WIFI_HIGH } else { icon::WIFI_SLASH })
-                    .size(44.0)
-                    .color(level.color()),
+            ui::beside_controls(
+                ui,
+                |ui| {
+                    ui.label(RichText::new(&d.verdict.title).font(theme::semibold(24.0)).color(ink));
+                    ui.add(egui::Label::new(RichText::new(&d.verdict.advice).color(ink)).wrap());
+                    for note in &d.verdict.notes {
+                        ui.add(egui::Label::new(RichText::new(note).color(ink)).wrap());
+                    }
+                },
+                |ui| again = ui::verdict_button(ui, level, false, "Check again").clicked(),
             );
-            ui.add_space(14.0);
-            ui.vertical(|ui| {
-                ui.label(RichText::new(&d.verdict.title).font(theme::semibold(20.0)).color(pal.text));
-                ui.add(egui::Label::new(RichText::new(&d.verdict.advice).color(pal.text2)).wrap());
-                for note in &d.verdict.notes {
-                    ui.label(RichText::new(format!("{}  {note}", icon::INFO)).small().color(pal.text2));
-                }
-                ui::caption(ui, &format!("Checked in {:.1} s", d.duration_ms as f64 / 1000.0));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                again = ui::button(ui, icon::ARROWS_CLOCKWISE, "Check again").clicked();
-            });
         });
         ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(6.0);
+        ui::route(ui, ink, &stations(&d.checks));
+    });
+    ui.add_space(8.0);
+    ui::card(ui, |ui| {
         let adapter = |ui: &mut Ui| {
             if let Some(a) = &d.adapter {
                 let join = |v: &[IpAddr]| v.iter().map(IpAddr::to_string).collect::<Vec<_>>().join(", ");
@@ -264,6 +260,30 @@ fn verdict(n: &mut Network, ui: &mut Ui) {
     if again && !n.diagnosis.is_running() {
         n.check(ui.ctx());
     }
+}
+
+/// The checks as stops on the way out. The internet answers when either of
+/// its checks does; for names it is the DNS this PC uses that counts, which
+/// comes first, not the public one it is compared with.
+fn stations(checks: &[pctools_core::net::Check]) -> Vec<ui::Station> {
+    use pctools_core::net::Layer;
+    [
+        (Layer::Adapter, "This PC", 1),
+        (Layer::Router, "Router", 1),
+        (Layer::Internet, "Internet", 2),
+        (Layer::Dns, "Names (DNS)", 1),
+        (Layer::SignIn, "Websites", 1),
+    ]
+    .into_iter()
+    .filter_map(|(layer, name, count)| {
+        let of: Vec<_> = checks.iter().filter(|c| c.layer == layer).take(count).collect();
+        (!of.is_empty()).then(|| ui::Station {
+            name,
+            ok: of.iter().any(|c| c.ok),
+            ms: of.iter().filter(|c| c.ok).filter_map(|c| c.ms).reduce(f64::min),
+        })
+    })
+    .collect()
 }
 
 /// The live speed and ping charts: one time axis, with the idle, download
@@ -430,9 +450,9 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
                     Phase::Done => "Finishing",
                 };
                 ui::working(ui, phase);
-                stop = ui::button(ui, icon::STOP, "Stop").clicked();
+                stop = ui::button(ui, "Stop").clicked();
             } else {
-                start = ui::primary_button(ui, icon::GAUGE, "Run speed test").clicked();
+                start = ui::primary_button(ui, "Run speed test").clicked();
                 ui.add(
                     egui::Label::new(
                         RichText::new(
@@ -475,28 +495,14 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
         let steady = |mbps: f64| if mbps > 0.0 { "Steady speed after ramp-up" } else { "Not measured" };
         let tiles = [
             (
-                icon::DOWNLOAD_SIMPLE,
                 "Download",
                 measured(r.download_mbps),
                 steady(r.download_mbps).to_string(),
                 Level::Neutral,
             ),
+            ("Upload", measured(r.upload_mbps), steady(r.upload_mbps).to_string(), Level::Neutral),
+            ("Ping", ms(r.idle_ms), "To 1.1.1.1 with the line idle".to_string(), Level::Neutral),
             (
-                icon::UPLOAD_SIMPLE,
-                "Upload",
-                measured(r.upload_mbps),
-                steady(r.upload_mbps).to_string(),
-                Level::Neutral,
-            ),
-            (
-                icon::TIMER,
-                "Ping",
-                ms(r.idle_ms),
-                "To 1.1.1.1 with the line idle".to_string(),
-                Level::Neutral,
-            ),
-            (
-                icon::WAVE_SINE,
                 "Lag under load",
                 r.grade.map(|g| g.label()).unwrap_or("–").to_string(),
                 r.added_ms
@@ -512,8 +518,8 @@ fn speed_test(n: &mut Network, ui: &mut Ui, logger: &Arc<Logger>) {
                 ui.add_space(4.0);
             }
             ui.columns(per_row, |cols| {
-                for (col, (glyph, label, value, detail, level)) in cols.iter_mut().zip(row) {
-                    ui::stat_tile(col, glyph, label, value, detail, *level);
+                for (col, (label, value, detail, level)) in cols.iter_mut().zip(row) {
+                    ui::stat_tile(col, label, value, detail, *level);
                 }
             });
         }
@@ -597,7 +603,7 @@ fn wifi_section(n: &mut Network, ui: &mut Ui) {
             ui.add_space(4.0);
             ui::info_bar(ui, Level::Info, "", tip);
         }
-        if status.location_blocked && ui::button(ui, icon::MAP_PIN, "Open location settings").clicked() {
+        if status.location_blocked && ui::button(ui, "Open location settings").clicked() {
             widgets::open_settings("ms-settings:privacy-location");
         }
         if !status.networks.is_empty() {
@@ -673,7 +679,7 @@ fn quality(n: &mut Network, ui: &mut Ui) {
             ui::working(ui, &format!("Pinging the router and the internet side by side… {secs:.0} of 15 s"));
         } else {
             ui.horizontal(|ui| {
-                start = ui::button(ui, icon::PULSE, "Test for 15 seconds").clicked();
+                start = ui::button(ui, "Test for 15 seconds").clicked();
                 ui.add(
                     egui::Label::new(
                         RichText::new("Pings the router and the internet at the same time, then says where the loss and lag start.")
@@ -729,7 +735,7 @@ fn dns_section(n: &mut Network, ui: &mut Ui, is_admin: bool, logger: &Arc<Logger
             ui::working(ui, &format!("Asking six DNS servers the same questions… {secs:.0} s"));
         } else {
             ui.horizontal(|ui| {
-                bench = ui::button(ui, icon::LIGHTNING, "Compare DNS servers").clicked();
+                bench = ui::button(ui, "Compare DNS servers").clicked();
                 ui.add(
                     egui::Label::new(
                         RichText::new(
@@ -895,18 +901,12 @@ fn setting_row(
     } else {
         (id, action)
     };
-    let (glyph, tint) = match id {
-        "network-reset" => (icon::ARROW_COUNTER_CLOCKWISE, p().caution),
-        "dns-restore" => (icon::CLOCK_COUNTER_CLOCKWISE, p().text),
-        "dns-automatic" => (icon::WIFI_HIGH, p().text),
-        _ => (icon::GLOBE, p().text),
-    };
     let title = if id.starts_with(CLOUDFLARE[0].0) {
         "Use Cloudflare DNS"
     } else {
         action.title()
     };
-    ui::settings_row_tinted(ui, glyph, tint, title, action.description(), |ui| {
+    ui::settings_row(ui, title, action.description(), |ui| {
         if id.starts_with(CLOUDFLARE[0].0) {
             ui.label(RichText::new("1.1.1.1 for Families").small().color(p().text2));
             let before = n.cloudflare_filter;
@@ -931,7 +931,7 @@ fn setting_row(
         }
         // Seeing what it would do needs no rights; Apply, under it, does.
         let busy = n.setting_job.is_running();
-        if ui::button_enabled(ui, !busy, icon::EYE, "Preview").clicked() {
+        if ui::button_enabled(ui, !busy, "Preview").clicked() {
             *preview = Some(id);
         }
     });
@@ -972,8 +972,8 @@ fn tools(n: &mut Network, ui: &mut Ui) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Route to").color(pal.text2));
             ui.add(egui::TextEdit::singleline(&mut n.trace_target).desired_width(160.0));
-            run_trace = ui::button_enabled(ui, !n.trace.is_running(), icon::PATH, "Trace route").clicked();
-            run_mtu = ui::button_enabled(ui, !n.mtu.is_running(), icon::RULER, "Largest packet size").clicked();
+            run_trace = ui::button_enabled(ui, !n.trace.is_running(), "Trace route").clicked();
+            run_mtu = ui::button_enabled(ui, !n.mtu.is_running(), "Largest packet size").clicked();
         });
         if n.trace.is_running() {
             ui::working(ui, "Tracing every hop at once…");
@@ -1022,5 +1022,36 @@ fn tools(n: &mut Network, ui: &mut Ui) {
                 }
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pctools_core::net::{Check, Layer};
+
+    #[test]
+    fn the_route_follows_the_dns_this_pc_uses() {
+        let check = |layer, ok, ms| Check {
+            layer,
+            label: String::new(),
+            ok,
+            detail: String::new(),
+            ms,
+        };
+        let route = stations(&[
+            check(Layer::Adapter, true, None),
+            check(Layer::Router, false, None),
+            check(Layer::Internet, false, None),
+            check(Layer::Internet, true, Some(14.0)),
+            check(Layer::Dns, false, None),
+            check(Layer::Dns, true, Some(9.0)),
+            check(Layer::SignIn, false, None),
+        ]);
+        let ok: Vec<bool> = route.iter().map(|s| s.ok).collect();
+        assert_eq!(ok, [true, false, true, false, false]);
+        assert_eq!(route[2].ms, Some(14.0));
+        // A router that ignores pings doesn't break the way past it.
+        assert_eq!(ui::reached(&route), 3);
     }
 }

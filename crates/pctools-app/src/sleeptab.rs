@@ -37,23 +37,15 @@ pub fn tab(ui: &mut Ui, r: &SleepReport) {
             ),
             None => ("–".into(), "No battery".into(), Level::Neutral),
         };
-        ui::stat_tile(&mut cols[0], icon::BATTERY_HIGH, "Battery health", &value, &detail, lvl);
+        ui::stat_tile(&mut cols[0], "Battery health", &value, &detail, lvl);
         let (value, lvl) = match r.typical_drain() {
             Some(d) => (format!("{d:.1}%/h"), if d > 1.5 { Level::Caution } else { Level::Good }),
             None => ("–".into(), Level::Neutral),
         };
-        ui::stat_tile(&mut cols[1], icon::MOON, "Drain asleep", &value, "typical, per hour", lvl);
-        ui::stat_tile(
-            &mut cols[2],
-            icon::SUN_HORIZON,
-            "Wake-ups",
-            &r.wakes.len().to_string(),
-            "last 14 days",
-            Level::Neutral,
-        );
+        ui::stat_tile(&mut cols[1], "Drain asleep", &value, "typical, per hour", lvl);
+        ui::stat_tile(&mut cols[2], "Wake-ups", &r.wakes.len().to_string(), "last 14 days", Level::Neutral);
         ui::stat_tile(
             &mut cols[3],
-            icon::ALARM,
             "Woken by timers",
             &timers.to_string(),
             "without anyone there",
@@ -128,11 +120,11 @@ pub fn tab(ui: &mut Ui, r: &SleepReport) {
                 ui::caption(ui, &this);
                 day = this;
             }
-            let (glyph, what) = match w.kind {
-                WakeKind::Button => (icon::POWER, "You: power button or lid"),
-                WakeKind::Device => (icon::MOUSE, "A device"),
-                WakeKind::Timer => (icon::ALARM, "A timer"),
-                WakeKind::Unknown => (icon::QUESTION, "Not recorded"),
+            let what = match w.kind {
+                WakeKind::Button => "You: power button or lid",
+                WakeKind::Device => "A device",
+                WakeKind::Timer => "A timer",
+                WakeKind::Unknown => "Not recorded",
             };
             let slept = match (w.slept, w.woke) {
                 (Some(a), Some(b)) if b > a => {
@@ -156,7 +148,7 @@ pub fn tab(ui: &mut Ui, r: &SleepReport) {
                 .collect::<Vec<_>>()
                 .join(" · ");
             let time = w.woke.map(|t| t.format("%H:%M").to_string()).unwrap_or_default();
-            ui::settings_row(ui, glyph, &format!("{time}  {what}"), &sub, |_| {});
+            ui::settings_row(ui, &format!("{time}  {what}"), &sub, |_| {});
             ui.add_space(3.0);
         }
     }

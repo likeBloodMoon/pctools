@@ -1,0 +1,74 @@
+[
+  {
+    "problem": "It crashes or freezes",
+    "title": "rtwlane.sys appears in 3 of 3 crash dumps",
+    "detail": "rtwlane.sys is not part of Windows. Update it from its maker (or the PC maker's support page); if crashes started after installing it, roll it back.",
+    "mark": "rtwlane.sys",
+    "others": [
+      "The hardware reported 1 error",
+      "The PC froze once and had to be turned off"
+    ]
+  },
+  {
+    "problem": "It starts slowly",
+    "title": "A start takes about 47 s",
+    "detail": "A start usually takes 47 s (14 s to the desktop, then 34 s until it's usable). Most of it is after the desktop appears: apps that start with Windows are the place to look.",
+    "mark": "34 s until it's usable",
+    "others": [
+      "Vendor Updater slowed 3 starts",
+      "Cloud Sync slowed 1 start",
+      "Realtek Wireless LAN Driver slowed 1 start"
+    ]
+  },
+  {
+    "problem": "The battery drains",
+    "title": "Sleep costs 3.1% of the battery per hour",
+    "detail": "That is about 25% over a night. A healthy Modern Standby uses under 1.5% an hour. Look at what wakes the PC below; in Modern Standby, apps and the network stay partly awake, so syncing apps and Wi-Fi drivers are the usual causes.",
+    "mark": "about 25% over a night",
+    "others": [
+      "The battery holds 77% of its original charge",
+      "A timer set by Windows Update (UpdateOrchestrator) woke the PC 5 times",
+      "spotify.exe keeps the PC from sleeping"
+    ]
+  },
+  {
+    "problem": "Updates fail",
+    "title": "2026-12 Cumulative Update for Windows 11 Version 24H2 (KB5099999) failed twice (0x800F0922)",
+    "detail": "It couldn't finish: often a VPN or security tool blocking Windows Update, or a too-small System Reserved partition. Last on 22 Dec 2026.",
+    "mark": "a too-small System Reserved partition",
+    "others": [
+      "Microsoft Defender Antivirus platform update (KB4052623) failed once (0x80240034)",
+      "Restart first"
+    ]
+  },
+  {
+    "problem": "Games or video stutter",
+    "title": "The processor was held to 78% of its rated speed in 4 of 15 seconds",
+    "detail": "Windows reported a limit on how fast the processor may run. The power plan's main setting allows full speed, so something else likely set the limit: usually heat or a laptop's power budget, sometimes energy saver or the power mode setting.",
+    "mark": "heat or a laptop's power budget",
+    "others": [
+      "Programs were held up for as long as 4.1 ms",
+      "The firmware held the processor below full speed in the last 7 days"
+    ]
+  },
+  {
+    "problem": "Sound crackles or cuts out",
+    "title": "Programs were held up for as long as 4.1 ms",
+    "detail": "A program asking to be woken 1 ms later, again and again, woke more than 2.7 ms late 3 times, the worst in second 9. That is fine for most sound, which Windows plays in 10 ms blocks, but music software and games set to low latency can crackle. In that second, processor 0 spent 7.7% of its time in drivers.",
+    "mark": "woke more than 2.7 ms late 3 times",
+    "others": [
+      "The processor was held to 78% of its rated speed in 4 of 15 seconds",
+      "The firmware held the processor below full speed in the last 7 days"
+    ]
+  },
+  {
+    "problem": "Wi-Fi keeps dropping",
+    "title": "Wi-Fi disconnected 20 times in the last 7 days",
+    "detail": "Counted from the WLAN AutoConfig log (event 8003), which Windows writes whenever the PC leaves a Wi-Fi network, also when you switch networks or turn Wi-Fi off yourself. 14 of them gave the same reason code, 229387, which Windows words as “The network is disconnected by the driver.”",
+    "mark": "the same reason code, 229387",
+    "others": [
+      "Channel 6 is busy around you",
+      "On battery, Wi-Fi is set to save power"
+    ]
+  }
+]

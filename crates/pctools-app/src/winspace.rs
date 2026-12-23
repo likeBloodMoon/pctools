@@ -1,7 +1,6 @@
 //! "What Windows itself uses" on the Storage page.
 
 use eframe::egui::{self, RichText, Ui};
-use egui_phosphor::regular as icon;
 
 use pctools_core::format::format_bytes;
 use pctools_core::winspace::{Advice, Item, Kind, Previous, WindowsSpace};
@@ -63,26 +62,26 @@ pub fn section(w: &mut WinSpace, ui: &mut Ui, is_admin: bool) -> Option<Wish> {
             ui,
             "Hidden system files Explorer doesn't show you. Each says what it's for and whether to touch it.",
         );
-        if report.cleanable() > 0 && ui::button(ui, icon::BROOM, "Clean these in Maintenance").clicked() {
+        if report.cleanable() > 0 && ui::button(ui, "Clean these in Maintenance").clicked() {
             wish = Some(Wish::OpenMaintenance);
         }
     });
     ui.add_space(6.0);
     for i in &report.items {
-        let (glyph, badge, color, how) = match i.kind.advice() {
+        let (badge, color, how) = match i.kind.advice() {
             // Windows.old says why it can't be cleaned in its note.
-            _ if i.previous == Some(Previous::None) => (icon::BROOM, "None", pal.text3, ""),
-            _ if matches!(i.previous, Some(Previous::TooYoung { .. })) => (icon::BROOM, "Not yet", pal.text3, ""),
-            Advice::Clean(_) => (icon::BROOM, "Safe to clean", pal.good, "Maintenance removes it safely."),
-            Advice::Choice(how) => (icon::SLIDERS_HORIZONTAL, "Your choice", pal.accent_text, how),
-            Advice::LeaveAlone(why) => (icon::LOCK_SIMPLE, "Leave alone", pal.text2, why),
+            _ if i.previous == Some(Previous::None) => ("None", pal.text3, ""),
+            _ if matches!(i.previous, Some(Previous::TooYoung { .. })) => ("Not yet", pal.text3, ""),
+            Advice::Clean(_) => ("Safe to clean", pal.good, "Maintenance removes it safely."),
+            Advice::Choice(how) => ("Your choice", pal.accent_text, how),
+            Advice::LeaveAlone(why) => ("Leave alone", pal.text2, why),
         };
         let mut text = format!("{} {how}", i.kind.what()).trim_end().to_string();
         if let Some(note) = &i.note {
             text.push_str(&format!("\n{note}"));
         }
         let help: &'static str = pctools_core::help::topic(&i.kind.help_id()).map_or("", |t| t.id);
-        ui::settings_row(ui, glyph, i.kind.title(), &text, |ui| {
+        ui::settings_row(ui, i.kind.title(), &text, |ui| {
             match i.bytes {
                 Some(b) => {
                     ui.label(RichText::new(format_bytes(b)).strong());
@@ -90,15 +89,12 @@ pub fn section(w: &mut WinSpace, ui: &mut Ui, is_admin: bool) -> Option<Wish> {
                 None if i.kind == Kind::ComponentStore && is_admin => {
                     if w.component.is_running() {
                         ui.spinner();
-                    } else if ui::button(ui, icon::RULER, "Measure")
-                        .on_hover_text("DISM takes a minute or two")
-                        .clicked()
-                    {
+                    } else if ui::button(ui, "Measure").on_hover_text("DISM takes a minute or two").clicked() {
                         measure = true;
                     }
                 }
                 None => {
-                    ui.label(RichText::new("—").color(pal.text3));
+                    ui.label(RichText::new("Not measured").color(pal.text3));
                 }
             }
             ui.add_space(4.0);

@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText, Ui};
-use egui_phosphor::regular as icon;
 
 use pctools_core::format::{count, date_time, format_bytes};
 use pctools_core::health::{ReportOptions, Severity, build_report};
@@ -99,7 +98,7 @@ pub fn page(t: &mut TechnicianPage, ui: &mut Ui, logger: &Arc<Logger>) {
         ui.add_space(8.0);
         if t.collect.is_running() {
             ui::working(ui, "Checking this PC…");
-        } else if ui::primary_button(ui, icon::CLIPBOARD_TEXT, "Check and save this PC").clicked() {
+        } else if ui::primary_button(ui, "Check and save this PC").clicked() {
             let (note, logger) = (t.note.clone(), Arc::clone(logger));
             t.counted = false;
             t.collect = Job::spawn(ui.ctx(), move || {
@@ -122,10 +121,10 @@ pub fn page(t: &mut TechnicianPage, ui: &mut Ui, logger: &Arc<Logger>) {
                 ui.add_space(8.0);
                 ui::caption(ui, &format!("Saved in {}", c.report.parent().unwrap_or(&c.report).display()));
                 ui.horizontal(|ui| {
-                    if ui::button(ui, icon::FILE_HTML, "Open the owner's page").clicked() {
+                    if ui::button(ui, "Open the owner's page").clicked() {
                         widgets::open_folder(&c.summary);
                     }
-                    if ui::button(ui, icon::FOLDER_OPEN, "Show in folder").clicked() {
+                    if ui::button(ui, "Show in folder").clicked() {
                         widgets::reveal_in_explorer(&c.report);
                     }
                 });
@@ -150,7 +149,7 @@ pub fn page(t: &mut TechnicianPage, ui: &mut Ui, logger: &Arc<Logger>) {
     if known.pcs.len() > 1 {
         let mut open = false;
         ui.horizontal(|ui| {
-            open = ui::button(ui, icon::TABLE, "Open the comparison").clicked();
+            open = ui::button(ui, "Open the comparison").clicked();
             ui.label(
                 RichText::new(format!(
                     "{}, the one that needs the most work first",
@@ -212,7 +211,7 @@ fn pc_row(ui: &mut Ui, pc: &Pc) {
         ));
     }
     let color = widgets::score_color(v.score);
-    ui::settings_row_tinted(ui, icon::DESKTOP_TOWER, color, &pc.computer, &text, |ui| {
+    ui::settings_row(ui, &pc.computer, &text, |ui| {
         ui::fixed(ui, 64.0, egui::Align::Max, |ui| {
             ui.label(RichText::new(v.score.to_string()).font(crate::theme::semibold(20.0)).color(color))
         });
@@ -255,7 +254,7 @@ fn set_up_card(t: &mut TechnicianPage, ui: &mut Ui) {
             );
             edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, "The stick, or a folder on it"));
             let ready = !t.folder.trim().is_empty() && !demo::enabled();
-            if ui::button_enabled(ui, ready, icon::USB, "Set up").clicked() {
+            if ui::button_enabled(ui, ready, "Set up").clicked() {
                 t.set_up = Some(pctools_win::technician::set_up(std::path::Path::new(t.folder.trim())));
             }
         });

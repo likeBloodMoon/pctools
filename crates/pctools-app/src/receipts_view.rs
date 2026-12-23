@@ -1,9 +1,8 @@
 //! History's "Did it help?": before-and-after receipts, newest first.
 
 use eframe::egui::Ui;
-use egui_phosphor::regular as icon;
 
-use pctools_core::receipts::{Measure, Receipts, Verdict};
+use pctools_core::receipts::{Receipts, Verdict};
 
 use crate::app::Page;
 use crate::demo;
@@ -44,10 +43,10 @@ pub fn view(v: &mut ReceiptsView, ui: &mut Ui) -> Option<Target> {
         ui.add_space(4.0);
         let mut go = None;
         ui.horizontal(|ui| {
-            if ui::button(ui, icon::ARROW_RIGHT, "Open Maintenance").clicked() {
+            if ui::button(ui, "Open Maintenance").clicked() {
                 go = Some(Target::Page(Page::Maintenance));
             }
-            if ui::button(ui, icon::ARROW_RIGHT, "Open startup apps").clicked() {
+            if ui::button(ui, "Open startup apps").clicked() {
                 go = Some(Target::StartupApps);
             }
         });
@@ -60,13 +59,9 @@ pub fn view(v: &mut ReceiptsView, ui: &mut Ui) -> Option<Target> {
             Verdict::Worse(t) => (Level::Caution, "Worse", t),
             Verdict::Waiting(t) => (Level::Info, "Waiting", t),
         };
-        let glyph = match r.measure {
-            Measure::FreeSpace { .. } => icon::HARD_DRIVES,
-            Measure::StartTime => icon::TIMER,
-        };
         let text = format!("{} · {text}", pctools_core::format::date_time(&r.when));
         ui.push_id(i, |ui| {
-            ui::settings_row_tinted(ui, glyph, level.color(), &r.what, &text, |ui| {
+            ui::settings_row_tinted(ui, level.icon(), level.color(), &r.what, &text, |ui| {
                 ui::badge(ui, badge, level.color());
             });
         });

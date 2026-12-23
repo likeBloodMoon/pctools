@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText, Ui};
-use egui_phosphor::regular as icon;
 
 use pctools_core::action::{ActionResult, Mode, Status};
 use pctools_core::journal;
@@ -365,7 +364,7 @@ fn tweaks_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
                     description.push_str(&format!(" {}.", tw.after.label()));
                 }
                 let open = t.open.contains(tw.id);
-                let row = ui::settings_row(ui, "", tw.title, &description, |ui| {
+                let row = ui::settings_row(ui, tw.title, &description, |ui| {
                     if tw.pro_only {
                         ui::badge(ui, "Pro and up", if blocked { pal.caution } else { pal.text3 });
                     }
@@ -436,22 +435,16 @@ fn tweak_details(t: &mut TweaksPage, ui: &mut Ui, tw: &tweaks::Tweak, logger: &L
     let has_backup = saved.0.contains_key(tw.id);
     // Tweak rows have no icon, so their text starts at the row's edge.
     ui::row_details_from(ui, 18, |ui| {
-        ui::fact_tiles(
+        ui::fact_line(
             ui,
             &[
-                (icon::CLOCK, "Takes effect", tw.after.short().to_string()),
+                ("Takes effect", tw.after.short().to_string()),
                 (
-                    icon::SHIELD,
                     "Rights",
                     if tw.needs_admin() { "Administrator" } else { "Your account" }.to_string(),
                 ),
+                ("Windows", if tw.pro_only { "Pro and up" } else { "Every edition" }.to_string()),
                 (
-                    icon::WINDOWS_LOGO,
-                    "Windows",
-                    if tw.pro_only { "Pro and up" } else { "Every edition" }.to_string(),
-                ),
-                (
-                    icon::ARROW_COUNTER_CLOCKWISE,
                     "Switching back",
                     if has_backup {
                         "Puts back what was there"
@@ -550,7 +543,7 @@ fn startup_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Logger)
                 let needs_admin = item.toggle.as_ref().is_some_and(|tg| tg.hive == Hive::Machine);
                 let can = item.toggle.is_some() && (is_admin || !needs_admin);
                 let desc = format!("{} · {}", item.origin(), item.command);
-                ui::settings_row(ui, icon::ROCKET_LAUNCH, &item.name, &desc, |ui| {
+                ui::settings_row(ui, &item.name, &desc, |ui| {
                     ui.label(RichText::new(if item.enabled { "On" } else { "Off" }).color(pal.text2));
                     let r = ui::switch(ui, item.enabled, false, can).on_disabled_hover_text(if item.toggle.is_none() {
                         "A RunOnce entry runs once and removes itself; it cannot be switched off."
@@ -615,25 +608,25 @@ fn services_tab(t: &mut TweaksPage, ui: &mut Ui, is_admin: bool, logger: &Arc<Lo
         };
         let mut action: Option<Target> = None;
         let description = format!("{} Without it: {}\nNow: {summary}.", svc.what, svc.cost);
-        ui::settings_row(ui, icon::GEAR_SIX, svc.title, &description, |ui| {
+        ui::settings_row(ui, svc.title, &description, |ui| {
             if installed.is_empty() {
                 return;
             }
             // Two buttons at most, so the text beside them keeps its room.
             let all = |st: StartType| installed.iter().all(|(_, s)| s.0 == st);
             if svc.names.iter().any(|n| saved.0.contains_key(*n)) {
-                if ui::button(ui, icon::ARROW_COUNTER_CLOCKWISE, "Restore").clicked() {
+                if ui::button(ui, "Restore").clicked() {
                     action = Some(Target::Restore);
                 }
             } else if !all(StartType::Manual)
                 && !all(StartType::Disabled)
-                && ui::button(ui, icon::HAND_TAP, "Start when needed")
+                && ui::button(ui, "Start when needed")
                     .on_hover_text("Windows calls this Manual: it starts when something asks for it.")
                     .clicked()
             {
                 action = Some(Target::Manual);
             }
-            if !all(StartType::Disabled) && ui::button(ui, icon::PROHIBIT, "Disable").clicked() {
+            if !all(StartType::Disabled) && ui::button(ui, "Disable").clicked() {
                 action = Some(Target::Disabled);
             }
         });

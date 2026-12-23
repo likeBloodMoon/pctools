@@ -1,0 +1,46 @@
+---
+// A full-width part of the home page.
+interface Props {
+  title: string;
+  tone?: "paper" | "sky" | "stop";
+}
+const { title, tone = "paper" } = Astro.props;
+---
+
+<section class:list={["band", "bleed", tone]}>
+  <h2>{title}</h2>
+  <slot />
+</section>
+
+<style>
+  .band {
+    margin-block: 0 !important;
+    padding-block: clamp(3.5rem, 8vw, 7rem);
+  }
+  .sky {
+    background: var(--sky);
+  }
+  .stop {
+    --sl-color-gray-2: #fff;
+    --sl-color-text-accent: #fff;
+    color: #fff;
+    background: var(--stop-blue);
+  }
+  h2 {
+    margin: 0;
+    max-width: 20ch;
+    font-size: clamp(2rem, 1.2rem + 3.4vw, 4rem);
+    line-height: 1.02;
+    letter-spacing: -0.03em;
+    font-weight: 800;
+    color: var(--sl-color-white);
+    text-wrap: balance;
+  }
+  .stop h2 {
+    color: #fff;
+  }
+  .band > :global(p) {
+    max-width: 40rem;
+    font-size: 1.15rem;
+  }
+</style>

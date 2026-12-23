@@ -2,10 +2,8 @@
 //! entries first. Read-only.
 
 use eframe::egui::{self, RichText, Ui};
-use egui_phosphor::regular as icon;
 
 use pctools_core::autostart::{Audit, Entry, Flag};
-use pctools_core::snapshot::Kind;
 
 use crate::demo;
 use crate::job::Job;
@@ -30,16 +28,6 @@ impl AutostartView {
     }
 }
 
-fn glyph(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Autostart => icon::ROCKET_LAUNCH,
-        Kind::Service => icon::GEAR_SIX,
-        Kind::Task => icon::CALENDAR_CHECK,
-        Kind::Hook => icon::PLUG,
-        _ => icon::QUESTION,
-    }
-}
-
 /// The audit; true when "Open startup apps" was pressed.
 pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) -> bool {
     v.job.poll();
@@ -51,7 +39,7 @@ pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) -> bool {
         "Everything that starts by itself: startup apps, services from other makers, scheduled tasks outside Microsoft's own, and hooks into Windows. Each program's signature is checked. PC Tools only reports: switch startup apps off on Tweaks, or uninstall what you don't know.",
     );
     ui.add_space(4.0);
-    let open = ui::button(ui, icon::ARROW_RIGHT, "Open startup apps").clicked();
+    let open = ui::button(ui, "Open startup apps").clicked();
     ui.add_space(4.0);
     if !is_admin && !demo::enabled() {
         ui::info_bar(
@@ -83,7 +71,7 @@ pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) -> bool {
         };
         ui.label(RichText::new(summary).color(pal.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui::button(ui, icon::ARROWS_CLOCKWISE, "Check again").clicked() {
+            if ui::button(ui, "Check again").clicked() {
                 v.start(ui.ctx());
             }
         });
@@ -110,7 +98,7 @@ pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) -> bool {
         } else {
             format!("Show the {} that look fine", fine.len())
         };
-        if ui::button(ui, if v.show_fine { icon::CARET_UP } else { icon::CARET_DOWN }, &label).clicked() {
+        if ui::button(ui, &label).clicked() {
             v.show_fine = !v.show_fine;
         }
         if v.show_fine {
@@ -125,14 +113,6 @@ pub fn view(v: &mut AutostartView, ui: &mut Ui, is_admin: bool) -> bool {
 
 fn row(ui: &mut Ui, e: &Entry) {
     let pal = p();
-    let worry = e.flags.iter().any(|f| *f != Flag::New);
-    let color = if worry {
-        pal.caution
-    } else if e.flags.contains(&Flag::New) {
-        pal.accent_text
-    } else {
-        pal.text2
-    };
     let mut text = format!("{} · {}", e.kind.label(), e.signature.label());
     for n in &e.notes {
         text.push_str(" · ");
@@ -142,7 +122,7 @@ fn row(ui: &mut Ui, e: &Entry) {
     let command: String = e.command.chars().take(160).collect();
     text.push_str(&command);
     ui.push_id((e.kind, &e.name), |ui| {
-        ui::settings_row_tinted(ui, glyph(e.kind), color, &e.name, &text, |ui| {
+        ui::settings_row(ui, &e.name, &text, |ui| {
             for f in &e.flags {
                 let c = if *f == Flag::New { pal.accent_text } else { pal.caution };
                 // Sentence case, as every badge is; the label itself is

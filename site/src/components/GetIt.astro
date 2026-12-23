@@ -1,98 +1,45 @@
 ---
-// The last section: the two downloads and where to read more.
+// The two downloads and where to read more.
 import meta from "../generated/meta.json";
 const latest = "https://github.com/likeBloodMoon/pctools/releases/latest/download";
 ---
 
-<section class="get">
-  <div>
-    <h2>Download PC Tools</h2>
-    <p>
-      Version {meta.version} for 64-bit Windows 10 and 11. One file, nothing to install, and nothing changes until you've
-      seen a preview.
-    </p>
-    {meta.next && (
-      <p>
-        This page already shows {meta.next}, which isn't released yet. <a href="/changelog/">What it adds</a>
-      </p>
-    )}
-  </div>
+<div class="get">
   <div class="row">
-    <a class="btn primary" href={`${latest}/pctools.exe`}>pctools.exe <small>the app</small></a>
-    <a class="btn" href={`${latest}/pctools-cli.exe`}>pctools-cli.exe <small>command line</small></a>
-    <a class="plain" href="/download/">Scoop, checksums and the SmartScreen warning</a>
+    <a class="btn" href={`${latest}/pctools.exe`}>Download pctools.exe</a>
+    <a href={`${latest}/pctools-cli.exe`}>pctools-cli.exe, for the command line</a>
   </div>
-</section>
+  <p>
+    Version {meta.version}, for 64-bit Windows 10 and 11.{" "}
+    {meta.next && `Version ${meta.next}, shown on this page, isn't out yet. `}Windows may warn about the file, because it isn't signed yet. <a href="/download/"
+      >What the warning means, checksums and Scoop</a
+    >
+  </p>
+</div>
 
 <style>
   .get {
-    display: grid;
-    gap: 1.5rem;
-    align-items: center;
-    margin: 1rem 0 0 !important;
-    padding: clamp(1.5rem, 4vw, 2.5rem);
-    border-radius: var(--radius);
-    border: 1px solid var(--sl-color-gray-5);
-    background: var(--sl-color-gray-6);
+    margin-top: 2rem;
   }
-  @media (min-width: 60rem) {
-    .get {
-      grid-template-columns: 1fr 1fr;
-      gap: 3rem;
-    }
+  .get a:not(.btn) {
+    color: #fff;
   }
-  h2 {
-    margin: 0;
-    font-size: clamp(1.4rem, 1.2rem + 0.8vw, 1.85rem);
-    color: var(--sl-color-white);
+  .get .btn {
+    color: var(--stop-blue) !important;
+    background: #fff;
   }
-  p {
-    margin: 0.6rem 0 0 !important;
-    max-width: 36rem;
-    color: var(--sl-color-gray-2);
+  .get .btn:hover {
+    background: #dfe9ff;
   }
   .row {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.75rem;
     align-items: center;
-    margin: 0 !important;
+    gap: 0.75rem 1.5rem;
   }
-  .btn {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 0.5rem;
-    min-height: 2.75rem;
-    padding: 0.7rem 1.2rem;
-    border-radius: var(--radius);
-    font-weight: 600;
-    text-decoration: none;
-    color: var(--sl-color-white);
-    border: 1px solid var(--sl-color-gray-4);
-    background: var(--sl-color-black);
-  }
-  .btn small {
-    font-weight: 400;
-    color: var(--sl-color-gray-3);
-  }
-  .btn.primary {
+  p {
+    max-width: 40rem;
+    margin: 1.75rem 0 0;
     color: #fff;
-    background: var(--sl-color-accent);
-    border-color: var(--sl-color-accent);
-  }
-  .btn.primary small {
-    color: rgb(255 255 255 / 0.8);
-  }
-  .plain {
-    flex-basis: 100%;
-    font-size: var(--sl-text-sm);
-    color: var(--sl-color-gray-3);
-    padding-block: 0.4rem;
-  }
-  @media (max-width: 30rem) {
-    .btn {
-      flex: 1 1 100%;
-      justify-content: center;
-    }
   }
 </style>
