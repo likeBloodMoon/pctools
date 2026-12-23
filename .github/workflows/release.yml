@@ -67,7 +67,9 @@ jobs:
           if ($start -lt 0) { "See CHANGELOG.md." | Set-Content out/NOTES.md; exit 0 }
           $end = $start + 1
           while ($end -lt $lines.Count -and -not $lines[$end].StartsWith('## ')) { $end++ }
-          $lines[($start + 1)..($end - 1)] | Set-Content out/NOTES.md
+          # Links into the repository work there, not on the release's page.
+          $docs = "](https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/docs/"
+          $lines[($start + 1)..($end - 1)] | ForEach-Object { $_.Replace("](docs/", $docs) } | Set-Content out/NOTES.md
           Get-Content out/NOTES.md
 
       # Works whether the tag was pushed from a PC (no release yet) or the
