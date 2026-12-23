@@ -211,6 +211,15 @@ impl SystemProbe for DemoProbe {
                 synced: vec![("Desktop".into(), true), ("Documents".into(), true), ("Pictures".into(), false)],
                 recovery_keys: vec![],
             }),
+            firmware: Ok(firmware::FirmwareAge::new(
+                firmware::Raw {
+                    version: "F38".into(),
+                    date: "03/12/2024".into(),
+                    system: ("Gigabyte Technology Co., Ltd.".into(), "X570 GAMING X".into()),
+                    ..Default::default()
+                },
+                Local::now().date_naive(),
+            )),
             win11: None,
         })
     }

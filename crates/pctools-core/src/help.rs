@@ -306,6 +306,13 @@ pub const TOPICS: &[Topic] = &[
         "Install all Windows updates and restart twice: Windows adds the certificates itself. If it reports an error or nothing changes, install the latest firmware (BIOS/UEFI) update from the PC's or board's maker.",
     ),
     t(
+        "windows/firmware",
+        "How old the firmware is",
+        "The firmware (BIOS or UEFI) starts the PC before Windows does. Makers release newer versions for new processors, security holes and bugs, usually for a few years after the model came out. An old version isn't a problem by itself.",
+        "From the version and date the firmware gives Windows at every start. PC Tools doesn't look online whether a newer one exists.",
+        "Look your model up on the maker's support page and read what the newer versions fix. Update if one fixes something you have or closes a security hole. Follow the maker's steps, keep a laptop plugged in, and never switch the PC off while it updates: that can leave it unable to start.",
+    ),
+    t(
         "windows/activation",
         "Windows isn't activated",
         "An unactivated Windows keeps working and keeps getting security updates, but shows a watermark and locks personalisation. A licence from the PC's maker is stored in the firmware and activates on its own once online.",

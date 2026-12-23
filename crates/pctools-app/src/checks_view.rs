@@ -7,6 +7,7 @@ use egui_phosphor::regular as icon;
 use pctools_core::checks::backup::Ready;
 use pctools_core::checks::defender::{self, Exclusions};
 use pctools_core::checks::devices::{self, ProblemDevice};
+use pctools_core::checks::firmware::FirmwareAge;
 use pctools_core::checks::secureboot::State as Certs;
 use pctools_core::checks::support::Verdict;
 use pctools_core::checks::{COMMIT_TIGHT, PcChecks};
@@ -54,6 +55,11 @@ pub fn section(ui: &mut Ui, c: &PcChecks, is_admin: bool) {
             );
         }
         Err(e) => unreadable(ui, icon::SHIELD_CHECKERED, "Secure Boot certificates", e),
+    });
+
+    ui::revealed(ui, &["windows/firmware"], |ui| match &c.firmware {
+        Ok(f) => firmware_row(ui, f),
+        Err(e) => unreadable(ui, icon::CIRCUITRY, "Firmware", e),
     });
 
     ui::revealed(ui, &["windows/activation"], |ui| match &c.activation {
@@ -144,6 +150,30 @@ pub(crate) fn row(ui: &mut Ui, glyph: &str, title: &str, text: &str, badge: &str
             ui::help_button(ui, topic);
             ui::icon_space(ui);
         });
+    });
+}
+
+/// The firmware's age, with a way to its maker's page where one is known.
+fn firmware_row(ui: &mut Ui, f: &FirmwareAge) {
+    let text = f.sentence();
+    let badge = match f.years {
+        _ if f.virtual_machine => "Virtual".to_string(),
+        Some(0) => "Recent".to_string(),
+        Some(y) => pctools_core::format::count(y as u64, "year"),
+        None => "No date".to_string(),
+    };
+    let level = Level::Neutral;
+    ui::settings_row_tinted(ui, icon::CIRCUITRY, level.color(), "Firmware", &text, |ui| {
+        ui::fixed(ui, 132.0, eframe::egui::Align::Max, |ui| ui::badge(ui, &badge, level.color()));
+        ui::help_button(ui, "windows/firmware");
+        match f.support_page {
+            Some(url) => {
+                if ui::icon_button(ui, icon::ARROW_SQUARE_OUT, 16.0, "Open the maker's support page").clicked() {
+                    pctools_win::updates::open_article(url);
+                }
+            }
+            None => ui::icon_space(ui),
+        }
     });
 }
 

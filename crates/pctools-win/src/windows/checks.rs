@@ -8,6 +8,7 @@ use serde::Deserialize;
 use pctools_core::checks::backup::Backup;
 use pctools_core::checks::defender::Exclusions;
 use pctools_core::checks::devices::{ProblemDevice, worth_showing};
+use pctools_core::checks::firmware::{FirmwareAge, Raw};
 use pctools_core::checks::secureboot::{DB_NAMES, Firmware, KEK_NAMES, SecureBootCerts, Servicing, names_in};
 use pctools_core::checks::support::{Support, WindowsVersion};
 use pctools_core::checks::win11::{Win11, newest_key, reasons};
@@ -24,6 +25,7 @@ pub fn pc_checks() -> PcChecks {
         let memory = s.spawn(|| text(memory()));
         let exclusions = s.spawn(|| text(exclusions()));
         let backup = s.spawn(|| text(backup()));
+        let firmware_age = s.spawn(|| text(firmware_age()));
         let win11 = s.spawn(|| on_windows_10().then(|| text(win11())));
         PcChecks {
             support: join(support),
@@ -33,6 +35,7 @@ pub fn pc_checks() -> PcChecks {
             memory: join(memory),
             exclusions: join(exclusions),
             backup: join(backup),
+            firmware: join(firmware_age),
             win11: win11.join().unwrap_or_else(|_| Some(Err("the check crashed".into()))),
         }
     })
@@ -77,6 +80,22 @@ fn support() -> Result<Support> {
         },
         Local::now().date_naive(),
     ))
+}
+
+fn firmware_age() -> Result<FirmwareAge> {
+    let hklm = reg::hklm();
+    let read = |name: &str| reg::string(&hklm, r"HARDWARE\DESCRIPTION\System\BIOS", name).unwrap_or_default();
+    let raw = Raw {
+        version: read("BIOSVersion"),
+        date: read("BIOSReleaseDate"),
+        system: (read("SystemManufacturer"), read("SystemProductName")),
+        board: (read("BaseBoardManufacturer"), read("BaseBoardProduct")),
+    };
+    anyhow::ensure!(
+        !raw.version.is_empty() || !raw.date.is_empty(),
+        "Windows has no record of the firmware"
+    );
+    Ok(FirmwareAge::new(raw, Local::now().date_naive()))
 }
 
 const SECURE_BOOT: &str = r"SYSTEM\CurrentControlSet\Control\SecureBoot";
@@ -437,6 +456,13 @@ fn drive_size(root: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     // Live: these read this PC, whatever its Windows version.
+    #[test]
+    fn firmware_reads() {
+        let f = super::firmware_age().unwrap();
+        println!("{f:#?}\n{}", f.sentence());
+        assert!(!f.version.is_empty() && f.released.is_some());
+    }
+
     #[test]
     fn win11_and_backup_read_on_any_windows() {
         let w = super::win11().unwrap();

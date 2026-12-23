@@ -6,7 +6,7 @@
 |---|---|
 | **Dashboard** | A score out of 100, a grade, and a list of what pulled the score down, worst first. Each finding says where to go next. |
 | **Storage** | Free space per drive with a plain grade (Comfortable, Tight, Low, Critical), a fast scan for the largest folders and files, and files with identical bytes. Click any result to show it in Explorer. |
-| **Health** | Your PC's model, Windows build, CPU, memory, firmware and Secure Boot; disk health from Windows' own verdict plus wear and temperature; battery wear; crashes and disk errors from the last 7 days; and every program that starts with Windows. |
+| **Health** | Your PC's model, Windows build, CPU, memory, Secure Boot and how old the firmware is; disk health from Windows' own verdict plus wear and temperature; battery wear; crashes and disk errors from the last 7 days; and every program that starts with Windows. |
 | **Windows and hardware** (on Health) | Whether this version of Windows still gets security updates and until when, whether the PC has Microsoft's 2023 Secure Boot certificates, activation, devices with a problem in Device Manager and what their code means, memory errors, Defender exclusions that let a lot through, backups (System Restore, File History, OneDrive folder sync, BitLocker recovery keys) and, on Windows 10, whether the PC can take Windows 11. Reported only; these don't change the score. |
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More.](network.md) |

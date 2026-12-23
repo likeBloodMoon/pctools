@@ -56,6 +56,7 @@ Riskier features come later, and each version stops for testing before the next 
 - 23 more settings on Tweaks, with groups for the right-click menu (Copy to folder, Move to folder, hiding entries) and for sound and Bluetooth (absolute volume). ✅
 - A technician mode: runs from a USB stick, leaves none of its files behind, collects reports from several PCs, compares them, and writes a plain summary for the PC's owner. ✅
 - A privacy overview: which apps used the camera, microphone and location, and what each browser extension may do. ✅
+- The firmware's version and age on Health, with a link to the maker's support page. ✅
 
 ### v1.0: Trust release
 
@@ -70,7 +71,6 @@ Riskier features come later, and each version stops for testing before the next 
 - An uninstaller that removes what a program leaves behind, found by exact name only and always previewed.
 - Check packs: read-only checks anyone can write as data files, with no code to run.
 - Windows optional features, power plans and game profiles, all journaled and measured.
-- Firmware age awareness with a link to the maker's support page.
 - An optional, separately downloaded on-device assistant that explains findings and never leaves the PC.
 
 These rules hold for every version: read-only by default; every change previewed, journaled and undoable, or clearly marked as permanent before you confirm; security settings reported and never changed; no finding without evidence, so a healthy PC can score 100; nothing running in the background; and no network traffic you didn't start.

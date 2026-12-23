@@ -1098,6 +1098,16 @@ pub fn pc_checks(c: &pctools_core::checks::PcChecks) -> String {
         },
     );
     line(
+        "Firmware",
+        match &c.firmware {
+            Ok(f) => {
+                let page = f.support_page.map(|p| format!(" {p}")).unwrap_or_default();
+                format!("{}{page}", f.sentence())
+            }
+            Err(e) => err(e),
+        },
+    );
+    line(
         "Activation",
         match &c.activation {
             Ok(a) => format!("{}. {}.", a.status_label(), a.channel()),

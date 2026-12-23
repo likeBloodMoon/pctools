@@ -23,6 +23,13 @@ data.checks.devices.Ok[].name string
 data.checks.exclusions.Ok.extensions[] empty
 data.checks.exclusions.Ok.paths[] string
 data.checks.exclusions.Ok.processes[] empty
+data.checks.firmware.Ok.maker string
+data.checks.firmware.Ok.product string
+data.checks.firmware.Ok.released string
+data.checks.firmware.Ok.support_page string
+data.checks.firmware.Ok.version string
+data.checks.firmware.Ok.virtual_machine bool
+data.checks.firmware.Ok.years number
 data.checks.memory.Ok.available number
 data.checks.memory.Ok.commit_limit number
 data.checks.memory.Ok.commit_used number

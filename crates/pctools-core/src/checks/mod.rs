@@ -9,6 +9,7 @@
 pub mod backup;
 pub mod defender;
 pub mod devices;
+pub mod firmware;
 pub mod secureboot;
 pub mod support;
 pub mod win11;
@@ -134,6 +135,7 @@ pub struct PcChecks {
     pub memory: Result<Memory, String>,
     pub exclusions: Result<defender::Exclusions, String>,
     pub backup: Result<backup::Backup, String>,
+    pub firmware: Result<firmware::FirmwareAge, String>,
     /// Only on Windows 10.
     pub win11: Option<Result<win11::Win11, String>>,
 }
@@ -149,6 +151,7 @@ impl PcChecks {
             memory: Err(why.into()),
             exclusions: Err(why.into()),
             backup: Err(why.into()),
+            firmware: Err(why.into()),
             win11: None,
         }
     }
