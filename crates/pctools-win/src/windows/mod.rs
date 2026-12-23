@@ -6,6 +6,7 @@
 
 pub(crate) mod checks;
 pub(crate) mod signature;
+pub(crate) mod uninstall;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "PascalCase")]

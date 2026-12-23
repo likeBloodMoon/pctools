@@ -33,6 +33,7 @@ mod technician;
 mod theme;
 mod tweaks;
 mod ui;
+mod uninstall_view;
 mod widgets;
 mod winspace;
 mod work;

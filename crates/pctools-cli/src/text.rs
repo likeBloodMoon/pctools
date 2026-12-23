@@ -802,6 +802,72 @@ pub fn removable_apps(list: &[pctools_core::software::apps::InstalledApp]) -> St
     out
 }
 
+pub fn programs(list: &[pctools_core::uninstall::Program]) -> String {
+    use pctools_core::uninstall::Source;
+    if list.is_empty() {
+        return "No installed program matches.\n".into();
+    }
+    let mut out = String::new();
+    for p in list {
+        let size = p.estimated_size_kib.map(|k| format_bytes(u64::from(k) * 1024)).unwrap_or_default();
+        let note = match &p.source {
+            _ if p.broken => "  already gone, only listed",
+            Source::User { current: false, .. } => "  another account's",
+            Source::Store => "  Store",
+            _ => "",
+        };
+        let _ = writeln!(
+            out,
+            "{:<48} {:<20} {:>10}{note}",
+            p.name,
+            p.version.as_deref().unwrap_or_default(),
+            size
+        );
+    }
+    out
+}
+
+pub fn uninstalled(rows: &[crate::UninstallRow]) -> String {
+    let mut out = String::new();
+    for r in rows {
+        let _ = writeln!(out, "{}", r.result.detail);
+        for l in &r.leftovers {
+            let bytes = if l.bytes > 0 {
+                format!(", {}", format_bytes(l.bytes))
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                out,
+                "  {:<8} {}\n           {}{bytes}",
+                format!("{:?}", l.evidence),
+                l.path,
+                l.reason
+            );
+        }
+        if let Some(c) = &r.cleared {
+            let _ = writeln!(out, "{}", c.detail);
+        }
+    }
+    out
+}
+
+pub fn quarantine(rows: &[crate::QuarantineRow]) -> String {
+    if rows.is_empty() {
+        return "Nothing is in quarantine.\n".into();
+    }
+    let mut out = String::new();
+    for r in rows {
+        let more = match r.waiting_for_admin {
+            0 => String::new(),
+            n => format!(", {n} more need administrator rights"),
+        };
+        let items = pctools_core::format::count(r.items as u64, "item");
+        let _ = writeln!(out, "{:<20} {} ({items}, {}{more})", r.id, r.app, format_bytes(r.bytes));
+    }
+    out
+}
+
 pub fn removed_apps(r: &pctools_core::software::apps::RemovedApps) -> String {
     if r.0.is_empty() {
         return "PC Tools has not removed any apps.\n".into();

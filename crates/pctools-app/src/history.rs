@@ -61,7 +61,7 @@ fn made_on(e: &Entry) -> Page {
     match &e.undo {
         Some(Undo::Tweak { .. } | Undo::Service { .. } | Undo::Startup { .. }) => Page::Tweaks,
         Some(Undo::Dns) => Page::Network,
-        Some(Undo::App { .. }) => Page::Software,
+        Some(Undo::App { .. } | Undo::Quarantine { .. }) => Page::Software,
         Some(Undo::Schedule { .. }) => Page::Maintenance,
         None if id == "optimise-drive" => Page::Storage,
         None if id == "network-reset" || id.starts_with("dns-") => Page::Network,

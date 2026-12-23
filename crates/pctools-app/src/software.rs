@@ -29,6 +29,7 @@ type AppDetails = (Result<AppInfo, String>, Vec<pctools_core::journal::Entry>);
 enum Tab {
     Windows,
     Apps,
+    Uninstall,
     Builtin,
     Drivers,
 }
@@ -81,6 +82,10 @@ impl SoftwarePage {
         self.tab = Tab::Drivers;
     }
 
+    pub fn show_uninstall(&mut self) {
+        self.tab = Tab::Uninstall;
+    }
+
     pub fn show_builtin(&mut self) {
         self.tab = Tab::Builtin;
     }
@@ -106,6 +111,7 @@ pub struct SoftwarePage {
     /// A page a detail view's button asked for, for the window to open.
     go: Option<Go>,
     drivers: crate::drivers_view::DriversView,
+    pub(crate) uninstall: crate::uninstall_view::UninstallView,
     /// App update rows open to their details, and what winget said.
     pub(crate) open_apps: BTreeSet<String>,
     app_info: std::collections::HashMap<String, Job<AppDetails>>,
@@ -130,6 +136,7 @@ impl SoftwarePage {
             open_updates: BTreeSet::new(),
             go: None,
             drivers: Default::default(),
+            uninstall: Default::default(),
             open_apps: BTreeSet::new(),
             app_info: std::collections::HashMap::new(),
             windows: Batch::default(),
@@ -139,7 +146,7 @@ impl SoftwarePage {
     }
 
     pub fn busy(&self) -> bool {
-        self.windows.busy() || self.winget.busy() || self.builtin.busy()
+        self.windows.busy() || self.winget.busy() || self.builtin.busy() || self.uninstall.busy()
     }
 
     /// What this page is changing now, if anything.
@@ -150,6 +157,8 @@ impl SoftwarePage {
             Some("the app updates")
         } else if self.builtin.busy() {
             Some("the app removal")
+        } else if self.uninstall.busy() {
+            Some("the uninstall")
         } else {
             None
         }
@@ -234,7 +243,7 @@ pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
     ui::page_header(
         ui,
         "Software",
-        "Windows updates, app updates and built-in apps. Every change shows its plan first.",
+        "Windows updates, app updates, and uninstalling. Every change shows its plan first.",
     );
     ui::tabs(
         ui,
@@ -242,6 +251,7 @@ pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
         &[
             (Tab::Windows, "Windows Update"),
             (Tab::Apps, "App updates"),
+            (Tab::Uninstall, "Uninstall"),
             (Tab::Builtin, "Built-in apps"),
             (Tab::Drivers, "Drivers"),
         ],
@@ -249,6 +259,7 @@ pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
     match s.tab {
         Tab::Windows => windows_tab(s, ui, is_admin || demo::enabled(), logger),
         Tab::Apps => apps_tab(s, ui, logger),
+        Tab::Uninstall => crate::uninstall_view::view(&mut s.uninstall, ui, is_admin || demo::enabled(), logger),
         Tab::Builtin => builtin_tab(s, ui, logger),
         Tab::Drivers => crate::drivers_view::view(&mut s.drivers, ui, is_admin || demo::enabled(), logger),
     }
@@ -260,6 +271,7 @@ impl SoftwarePage {
         match self.tab {
             Tab::Windows => matches!(self.status.done(), Some(Ok(st)) if !st.pending.is_empty()),
             Tab::Apps => matches!(self.upgrades.done(), Some(Ok(l)) if !l.is_empty()),
+            Tab::Uninstall => self.uninstall.has_footer(),
             Tab::Builtin => matches!(self.apps.done(), Some(Ok(l)) if !l.is_empty()),
             Tab::Drivers => false,
         }
@@ -327,6 +339,7 @@ pub fn footer(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool) {
                 ui::caption(ui, &format!("{} selected", s.pick_apps.len()));
             });
         }
+        Tab::Uninstall => crate::uninstall_view::footer(&mut s.uninstall, ui),
         Tab::Drivers => {}
     });
 }

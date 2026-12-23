@@ -68,7 +68,7 @@ Riskier features come later, and each version stops for testing before the next 
 
 ### After 1.0
 
-- An uninstaller that removes what a program leaves behind, found by exact name only and always previewed.
+- An uninstaller that removes what a program leaves behind, always previewed and kept in quarantine. ✅ (in 0.11)
 - Check packs: read-only checks anyone can write as data files, with no code to run.
 - Windows optional features, power plans and game profiles, all journaled and measured.
 - An optional, separately downloaded on-device assistant that explains findings and never leaves the PC.

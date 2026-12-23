@@ -35,6 +35,8 @@ pub enum Undo {
     App { family: String },
     /// Remove the scheduled task that was added.
     Schedule { profile: String },
+    /// Put back what the uninstaller moved into this quarantine session.
+    Quarantine { session: String },
 }
 
 impl Undo {
@@ -47,6 +49,7 @@ impl Undo {
             Undo::Dns => "Restore the DNS servers from before".into(),
             Undo::App { .. } => "Open its Microsoft Store page to install it again".into(),
             Undo::Schedule { .. } => "Remove the schedule".into(),
+            Undo::Quarantine { .. } => "Put it back from quarantine".into(),
         }
     }
 }

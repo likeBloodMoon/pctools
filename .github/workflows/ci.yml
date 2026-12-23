@@ -131,6 +131,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\target\ci\pctools-cli.exe apps removable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\ci\pctools-cli.exe apps installed git
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\ci\pctools-cli.exe apps uninstall 7-zip --preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\ci\pctools-cli.exe apps quarantine
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $sw.Restart()
           .\target\ci\pctools-cli.exe apps updates
           "apps updates exited $LASTEXITCODE after $($sw.ElapsedMilliseconds) ms"

@@ -64,6 +64,12 @@ pctools-cli apps upgrade Git.Git 7zip.7zip
 pctools-cli apps upgrade --all
 pctools-cli apps removable                   # built-in apps you can remove
 pctools-cli apps remove copilot news --preview
+pctools-cli apps installed                   # every program; add words to narrow it down
+pctools-cli apps uninstall "Old Game" --preview
+pctools-cli apps uninstall "Old Game" --yes --clear   # and quarantine what it surely left behind
+pctools-cli apps quarantine                  # with an id for each
+pctools-cli apps put-back 20261223-091500
+pctools-cli apps delete-quarantine 20261223-091500 --yes
 pctools-cli apps removed                     # with Store links to get them back
 
 pctools-cli report                           # HTML health report in this folder

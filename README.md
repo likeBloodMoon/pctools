@@ -35,6 +35,7 @@ You download one `.exe` and run it. There is no installer, nothing runs in the b
 - **Network.** Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, and DNS.
 - **Tweaks.** 67 Windows settings for privacy, ads, AI features, the right-click menu, Bluetooth sound and more, each with a preview and an exact undo, plus startup apps and optional services.
 - **Repair and software.** DISM, SFC and CHKDSK in the right order behind a restore point; Windows Update, app updates with winget, built-in app removal, and driver backup.
+- **Uninstaller.** Runs a program's own uninstaller, then finds what it left behind and moves it to a quarantine you can put back.
 - **Several PCs.** Runs from a USB stick without leaving its files behind, saves a report of each PC, writes a plain page for its owner, and compares them all.
 - **History.** Every change PC Tools made, with Undo, and whether a cleanup or startup change actually helped.
 
@@ -95,7 +96,7 @@ All of it is also on the [documentation site](https://pctools-docs.vercel.app), 
 | [Network](docs/network.md) | The connection check, speed test, Wi-Fi and DNS |
 | [Tweaks](docs/tweaks.md) | The 67 settings, startup apps and services, and how undo works |
 | [Repair](docs/repair.md) | DISM, SFC, CHKDSK and the common fixes |
-| [Software](docs/software.md) | Windows Update, app updates, built-in apps and drivers |
+| [Software](docs/software.md) | Windows Update, app updates, the uninstaller, built-in apps and drivers |
 | [History](docs/history.md) | The journal, Undo, "Did it help?" and what changed on the PC |
 | [Technician mode](docs/technician.md) | Several PCs from one USB stick: reports, a page for the owner, a comparison |
 | [Command line](docs/command-line.md) | Every `pctools-cli` command with examples |

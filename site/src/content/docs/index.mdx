@@ -23,6 +23,7 @@ import network from "../../assets/screens/network.png";
 import tweaks from "../../assets/screens/tweaks.png";
 import identical from "../../assets/screens/identical-files.png";
 import technician from "../../assets/screens/technician.png";
+import uninstall from "../../assets/screens/uninstall.png";
 import privacy from "../../assets/screens/privacy.png";
 
 <Stats />
@@ -122,6 +123,23 @@ import privacy from "../../assets/screens/privacy.png";
 </Feature>
 
 <Feature
+  title="Uninstall, and nothing left behind"
+  since="0.11.0"
+  link="More about uninstalling"
+  image={uninstall}
+  alt="The Uninstall tab with what a removed program left behind"
+  href="/software/"
+  points={[
+    "Waits until the program's own uninstaller is really done",
+    "Every leftover says why it was matched, and only the sure ones start out ticked",
+    "Leftovers go to quarantine, where one click puts them back",
+  ]}
+>
+  Every desktop and Store program with its size and when you last opened it, so the forgotten ones are easy to spot.
+</Feature>
+
+<Feature
+  flip
   title="See what can watch you"
   since="0.11.0"
   link="More about the privacy overview"

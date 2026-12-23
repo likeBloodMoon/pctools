@@ -856,6 +856,10 @@ impl PcToolsApp {
                 self.software.show_app_updates();
                 Page::Software
             }
+            Target::Uninstall => {
+                self.software.show_uninstall();
+                Page::Software
+            }
             Target::BuiltinApps => {
                 self.software.show_builtin();
                 Page::Software
