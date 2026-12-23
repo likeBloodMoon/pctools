@@ -889,6 +889,128 @@ pub fn schedules() -> Vec<pctools_core::profiles::ScheduledTask> {
     ]
 }
 
+/// Made-up programs for the Uninstall tab.
+pub mod uninstall {
+    use chrono::NaiveDate;
+    use pctools_core::action::{ActionResult, Mode, Status};
+    use pctools_core::uninstall::facts::Facts;
+    use pctools_core::uninstall::leftovers::{Evidence, Kind, Leftover};
+    use pctools_core::uninstall::quarantine::{Entry, Item, Session, State};
+    use pctools_core::uninstall::{Installer, Program, Source};
+
+    pub fn programs() -> Vec<Program> {
+        let make = |name: &str, version: &str, publisher: &str, mib: u32, days: i64, installer: Installer| Program {
+            name: name.into(),
+            version: Some(version.into()),
+            publisher: Some(publisher.into()),
+            source: Source::Machine64,
+            key: name.into(),
+            install_location: Some(format!(r"C:\Program Files\{name}")),
+            uninstall_string: Some(format!("\"C:\\Program Files\\{name}\\uninstall.exe\"")),
+            quiet_uninstall_string: None,
+            icon: None,
+            estimated_size_kib: Some(mib * 1024),
+            installed: Some(NaiveDate::from_ymd_opt(2026, 12, 1).unwrap_or_default() - chrono::Duration::days(days)),
+            installer,
+            hidden: false,
+            no_remove: false,
+            broken: false,
+        };
+        let mut notes = make("Notes", "3.2.0.0", "Example Apps", 48, 90, Installer::Msix);
+        notes.source = Source::Store;
+        let mut gone = make("Old Printer Suite", "2.1", "Printer Maker", 0, 1400, Installer::Unknown);
+        gone.broken = true;
+        let mut other = make("School Planner", "1.8", "Example Apps", 120, 300, Installer::Unknown);
+        other.source = Source::User {
+            sid: "S-1-5-21-1".into(),
+            name: "Anna".into(),
+            current: false,
+        };
+        vec![
+            make("Drawing Studio", "12.4", "Pixel Works", 2900, 420, Installer::Inno),
+            make("Game Launcher", "9.0.3", "Play House", 640, 35, Installer::Unknown),
+            notes,
+            gone,
+            make("Photo Viewer", "6.1", "Pixel Works", 85, 700, Installer::Msi("{0}".into())),
+            other,
+        ]
+    }
+
+    pub fn facts(n: usize) -> Vec<Facts> {
+        let now = chrono::Local::now().timestamp();
+        (0..n)
+            .map(|i| Facts {
+                last_opened: [Some(210), Some(1), Some(12)].get(i).copied().flatten().map(|d| now - d * 86_400),
+                launches: 14,
+                running: if i == 1 { vec!["launcher.exe".into()] } else { Vec::new() },
+            })
+            .collect()
+    }
+
+    pub fn removed(q: &Program) -> Vec<(Program, ActionResult, Vec<Leftover>)> {
+        let name = &q.name;
+        let left = |path: String, kind, evidence, reason: &str, mib: u64, moves: bool| Leftover {
+            item: moves.then(|| Item::Path { path: path.clone() }),
+            path,
+            kind,
+            evidence,
+            reason: reason.into(),
+            bytes: mib << 20,
+            has_documents: false,
+        };
+        let r = ActionResult::simple(&q.key, Mode::Apply, Status::Success, format!("{name} is uninstalled."));
+        let found = vec![
+            left(
+                format!(r"C:\Program Files\{name}"),
+                Kind::Folder,
+                Evidence::Certain,
+                "The install folder this app registered",
+                312,
+                true,
+            ),
+            left(
+                format!(r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run → {name}"),
+                Kind::RegistryValue,
+                Evidence::Certain,
+                "Starts with Windows and points into the app's folder",
+                0,
+                true,
+            ),
+            left(
+                format!("Firewall rule: {name} (incoming)"),
+                Kind::RegistryValue,
+                Evidence::Certain,
+                "Firewall rule for a program in the app's folder",
+                0,
+                false,
+            ),
+            left(
+                format!(r"C:\Users\demo\AppData\Local\{name}"),
+                Kind::Folder,
+                Evidence::Likely,
+                "Folder named after the app in AppData\\Local",
+                1240,
+                true,
+            ),
+        ];
+        vec![(q.clone(), r, found)]
+    }
+
+    pub fn sessions() -> Vec<Session> {
+        let entry = |label: &str| Entry {
+            item: Item::Path { path: label.into() },
+            label: label.into(),
+            stored: String::new(),
+            state: State::Moved,
+        };
+        vec![Session {
+            dir: "20261218-191204".into(),
+            app: "Video Trimmer".into(),
+            entries: vec![entry("a"), entry("b"), entry("c")],
+        }]
+    }
+}
+
 /// Updates and apps for screenshots; installing and removing pretend.
 pub mod software {
     use pctools_core::action::{ActionResult, Mode, Status};

@@ -65,6 +65,35 @@ pub struct Program {
     pub broken: bool,
 }
 
+/// The program someone means by `text`: its exact name, or else the only one
+/// whose name holds it. Hidden entries have to be named exactly.
+pub fn find<'a>(all: &'a [Program], text: &str) -> Result<&'a Program, String> {
+    let wanted = text.trim().to_lowercase();
+    let mut found: Vec<&Program> = all.iter().filter(|p| p.name.to_lowercase() == wanted).collect();
+    if found.is_empty() && !wanted.is_empty() {
+        found = all
+            .iter()
+            .filter(|p| !p.hidden && p.name.to_lowercase().contains(&wanted))
+            .collect();
+    }
+    // The same name twice is a choice too, told apart by the registry key.
+    if found.len() != 1
+        && let Some(p) = all.iter().find(|p| p.key.eq_ignore_ascii_case(text.trim()))
+    {
+        return Ok(p);
+    }
+    match found[..] {
+        [one] => Ok(one),
+        [] => Err(format!(
+            "no installed program is called '{text}' (see 'pctools-cli apps installed')"
+        )),
+        _ => {
+            let names: Vec<String> = found.iter().map(|p| format!("{} (key {})", p.name, p.key)).collect();
+            Err(format!("'{text}' could mean {}; give one full name or key", names.join(", ")))
+        }
+    }
+}
+
 impl Program {
     /// Whether both are the same entry on this PC.
     pub fn same(&self, other: &Program) -> bool {
@@ -139,6 +168,42 @@ pub fn installer(key: &str, windows_installer: bool, uninstall_string: Option<&s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_is_found_by_name_or_key() {
+        let make = |name: &str, key: &str, hidden| Program {
+            name: name.into(),
+            version: None,
+            publisher: None,
+            source: Source::Machine64,
+            key: key.into(),
+            install_location: None,
+            uninstall_string: None,
+            quiet_uninstall_string: None,
+            icon: None,
+            estimated_size_kib: None,
+            installed: None,
+            installer: Installer::Unknown,
+            hidden,
+            no_remove: false,
+            broken: false,
+        };
+        let all = [
+            make("Paint Pro", "a", false),
+            make("Paint Pro Plugins", "b", false),
+            make("Twin", "c", false),
+            make("Twin", "d", false),
+            make("Runtime", "e", true),
+        ];
+        let key = |text| find(&all, text).map(|p| p.key.as_str());
+        assert_eq!(key("paint pro"), Ok("a"));
+        assert_eq!(key("plugins"), Ok("b"));
+        assert_eq!(key("D"), Ok("d"));
+        assert_eq!(key("Runtime"), Ok("e"));
+        for unclear in ["paint", "twin", "runt", "nothing", " "] {
+            assert!(key(unclear).is_err(), "{unclear}");
+        }
+    }
 
     #[test]
     fn install_dates() {

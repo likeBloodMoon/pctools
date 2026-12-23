@@ -201,7 +201,21 @@ fn render() {
     // Tabs and opened rows that the pages above don't show.
     type Setup = fn(&mut PcToolsApp, &egui::Context);
     use crate::latency_view::Shot;
-    let tabs: [(&str, Setup); 23] = [
+    let tabs: [(&str, Setup); 26] = [
+        ("uninstall", |a, _| {
+            a.page = Page::Software;
+            a.software.show_uninstall();
+        }),
+        ("uninstall-plan", |a, _| {
+            a.page = Page::Software;
+            a.software.show_uninstall();
+            a.software.uninstall.show_demo(false);
+        }),
+        ("uninstall-done", |a, _| {
+            a.page = Page::Software;
+            a.software.show_uninstall();
+            a.software.uninstall.show_demo(true);
+        }),
         ("privacy", |a, _| {
             a.page = Page::Diagnose;
             a.diagnose.show_tab(crate::diagnose::Tab::Privacy);

@@ -39,6 +39,15 @@ pub fn prepare(picked: &str, installed: &[Program], roots: &Roots) -> Forced {
     } else {
         picked.to_string()
     };
+    // Judged and scanned by its real name: "C:\PROGRA~1" and links can
+    // stand for anything.
+    let folder = match std::fs::canonicalize(&folder) {
+        Ok(real) => {
+            let real = real.to_string_lossy().into_owned();
+            real.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(real)
+        }
+        Err(_) => folder,
+    };
     if protected(&folder, roots) {
         return Forced::Refused("That is a system or shared folder, or holds your own files. PC Tools will not remove it.".into());
     }

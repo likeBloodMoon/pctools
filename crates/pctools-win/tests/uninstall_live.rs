@@ -199,7 +199,8 @@ fn a_junction_does_not_open_a_way_into_windows() {
     }
     let roots = uninstall::roots();
     println!("{roots:?}");
-    let base = std::env::temp_dir().join("pct-junction");
+    // Not %TEMP%, whose short name ("RUNNER~1") is refused by itself.
+    let base = PathBuf::from(&roots.local).join("pct-junction");
     let _ = std::fs::remove_dir(base.join("way"));
     std::fs::create_dir_all(&base).unwrap();
     let target = Path::new(&roots.windows).join("System32");
@@ -231,11 +232,28 @@ fn edge_goes_and_comes_back() {
     let exe = PathBuf::from(&x86).join(r"Microsoft\Edge\Application\msedge.exe");
     let webview = PathBuf::from(&x86).join(r"Microsoft\EdgeWebView");
     let had_webview = webview.exists();
-    let Some(edge) = uninstall::programs().unwrap().into_iter().find(|p| p.key == "Microsoft Edge") else {
+    if !exe.exists() {
         println!("Edge is not on this runner");
         return;
-    };
-    assert!(matches!(uninstall::plan(&edge, true), Plan::Recipe(_)));
+    }
+    // The runner has the enterprise package, whose entry has another key;
+    // the browser's own files are the same.
+    let all = uninstall::programs().unwrap();
+    let own = all.iter().find(|p| p.key == "Microsoft Edge");
+    let had_entry = own.is_some();
+    let mut edge = own.or(all.iter().find(|p| p.name == "Microsoft Edge")).unwrap().clone();
+    if !had_entry {
+        edge.key = "Microsoft Edge".into();
+        edge.uninstall_string = Some(format!(r#""{x86}\Microsoft\Edge\Application\1\Installer\setup.exe" --uninstall"#));
+        edge.no_remove = true;
+        edge.installer = pctools_core::uninstall::Installer::Unknown;
+        edge.source = pctools_core::uninstall::Source::Machine32;
+    }
+    assert!(
+        matches!(uninstall::plan(&edge, true), Plan::Recipe(_)),
+        "{:?}",
+        uninstall::plan(&edge, true)
+    );
     let size = std::fs::metadata(&exe).unwrap().len();
     let outcome = remove(&edge);
     println!("{outcome:?}");
@@ -251,5 +269,5 @@ fn edge_goes_and_comes_back() {
     println!("{:?} {}", r.status, r.detail);
     assert_eq!(r.status, pctools_core::action::Status::Success, "{}", r.detail);
     assert_eq!(std::fs::metadata(&exe).unwrap().len(), size);
-    assert!(uninstall::programs().unwrap().iter().any(|p| p.key == "Microsoft Edge"));
+    assert_eq!(uninstall::programs().unwrap().iter().any(|p| p.key == "Microsoft Edge"), had_entry);
 }

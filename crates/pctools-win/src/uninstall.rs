@@ -96,6 +96,10 @@ pub fn programs() -> Result<Vec<Program>, String> {
         if let Ok(Ok(store)) = store {
             all.extend(store);
         }
+        // Edge also registers an empty Store package under the same name.
+        if all.iter().any(|p| p.source != Source::Store && p.name == "Microsoft Edge") {
+            all.retain(|p| !p.key.starts_with("Microsoft.MicrosoftEdge.Stable_"));
+        }
         all.sort_by_cached_key(|p| p.name.to_lowercase());
         Ok(all)
     }

@@ -62,7 +62,7 @@ struct Cli {
     diagnose: bool,
 
     /// Confirm an action that cannot be undone (Prefetch, Windows.old,
-    /// upgrade leftovers, network reset). Without it they only preview.
+    /// upgrade leftovers, network reset, uninstalling). Without it they only preview.
     #[arg(long, global = true)]
     yes: bool,
 
@@ -352,6 +352,26 @@ enum AppCommand {
     Remove { ids: Vec<String> },
     /// Apps PC Tools removed, with the Store page to get each back.
     Removed,
+    /// Installed programs, desktop and Store; give words to narrow it down.
+    Installed { words: Vec<String> },
+    /// Uninstall programs by name with their own uninstallers, then list what
+    /// each left behind. Needs --yes; look at --preview first.
+    Uninstall {
+        #[arg(required = true)]
+        names: Vec<String>,
+        /// Let each uninstaller show its own window.
+        #[arg(long)]
+        window: bool,
+        /// Then move leftovers that are certainly the program's to quarantine.
+        #[arg(long)]
+        clear: bool,
+    },
+    /// Leftovers in quarantine, with the id to put each back.
+    Quarantine,
+    /// Put a quarantine session's leftovers back where they were.
+    PutBack { id: String },
+    /// Delete a quarantine session for good. Needs --yes.
+    DeleteQuarantine { id: String },
 }
 
 #[derive(Subcommand)]
@@ -1290,12 +1310,147 @@ fn apps_command(cli: &Cli, logger: &Logger, what: &AppCommand) -> Result<i32> {
             }
             finish(cli, results)
         }
+        AppCommand::Installed { words } => {
+            let words: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+            let mut list = pctools_win::uninstall::programs().map_err(fail)?;
+            list.retain(|p| {
+                let text = format!("{} {}", p.name, p.publisher.as_deref().unwrap_or_default()).to_lowercase();
+                !p.hidden && words.iter().all(|w| text.contains(w))
+            });
+            emit(cli, &list, |l: &Vec<_>| text::programs(l))?;
+            Ok(exit::SUCCESS)
+        }
+        AppCommand::Uninstall { names, window, clear } => uninstall_command(cli, logger, names, !window, *clear),
+        AppCommand::Quarantine => {
+            let list: Vec<QuarantineRow> = pctools_win::uninstall::sessions()
+                .iter()
+                .map(|s| QuarantineRow {
+                    id: s.dir.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                    app: s.app.clone(),
+                    items: s.held(),
+                    waiting_for_admin: s.denied(),
+                    bytes: s.bytes(),
+                })
+                .collect();
+            emit(cli, &list, |l: &Vec<_>| text::quarantine(l))?;
+            Ok(exit::SUCCESS)
+        }
+        AppCommand::PutBack { id } | AppCommand::DeleteQuarantine { id } => {
+            use pctools_win::uninstall::{delete, put_back, sessions};
+            let Some(s) = sessions().into_iter().find(|s| s.dir.ends_with(id)) else {
+                anyhow::bail!("'{id}' is not in quarantine (see 'pctools-cli apps quarantine')");
+            };
+            let back = matches!(what, AppCommand::PutBack { .. });
+            if mode == Mode::Preview {
+                let text = format!(
+                    "Would {} {} items of {}.",
+                    if back { "put back" } else { "delete for good" },
+                    s.held(),
+                    s.app
+                );
+                return finish(
+                    cli,
+                    vec![ActionResult::simple("leftovers", mode, pctools_core::action::Status::Success, text)],
+                );
+            }
+            anyhow::ensure!(
+                back || cli.yes,
+                "deleting cannot be undone; look at --preview first, then add --yes"
+            );
+            let r = if back { put_back(id) } else { delete(id) };
+            logger.info(format!("quarantine {id} {:?}: {}", r.status, r.detail));
+            logger.record(
+                &r,
+                &format!("{}: {}", if back { "Put back" } else { "Deleted for good" }, s.app),
+                None,
+            );
+            finish(cli, vec![r])
+        }
         AppCommand::Removed => {
             let removed = RemovedApps::load(&RemovedApps::default_path());
             emit(cli, &removed, text::removed_apps)?;
             Ok(exit::SUCCESS)
         }
     }
+}
+
+#[derive(Serialize)]
+pub struct QuarantineRow {
+    pub id: String,
+    pub app: String,
+    pub items: usize,
+    pub waiting_for_admin: usize,
+    pub bytes: u64,
+}
+
+/// One program of `apps uninstall`, and what it left behind.
+#[derive(Serialize)]
+pub struct UninstallRow {
+    pub result: ActionResult,
+    pub leftovers: Vec<pctools_core::uninstall::leftovers::Leftover>,
+    pub cleared: Option<ActionResult>,
+}
+
+fn uninstall_command(cli: &Cli, logger: &Logger, names: &[String], quiet: bool, clear: bool) -> Result<i32> {
+    use pctools_core::uninstall::leftovers::Depth;
+    use pctools_core::uninstall::plan::Plan;
+    use pctools_win::uninstall;
+    let mut installed = uninstall::programs().map_err(anyhow::Error::msg)?;
+    // Every name is looked up before the first uninstaller starts.
+    let mut chosen: Vec<pctools_core::uninstall::Program> = Vec::new();
+    for name in names {
+        let p = pctools_core::uninstall::find(&installed, name).map_err(anyhow::Error::msg)?;
+        if !chosen.iter().any(|c| c.same(p)) {
+            chosen.push(p.clone());
+        }
+    }
+    let plans: Vec<Plan> = chosen.iter().map(|p| uninstall::plan(p, quiet)).collect();
+    if cli.preview {
+        return finish(
+            cli,
+            chosen.iter().zip(&plans).map(|(p, plan)| uninstall::preview(p, plan)).collect(),
+        );
+    }
+    anyhow::ensure!(cli.yes, "uninstalling cannot be undone; look at --preview first, then add --yes");
+    let steps = if cli.quiet || cli.json {
+        pctools_core::steps::Steps::new()
+    } else {
+        pctools_core::steps::Steps::echoing()
+    };
+    let admin = pctools_win::is_elevated();
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let mut rows = Vec::new();
+    for (p, plan) in chosen.iter().zip(&plans) {
+        steps.begin(format!("Uninstall {}", p.name));
+        let outcome = uninstall::run(p, plan, admin, &never, &steps);
+        let result = uninstall::result(p, &outcome);
+        logger.info(format!("uninstall {} {:?}: {}", p.name, result.status, result.detail));
+        steps.finish(result.status.into(), result.detail.clone());
+        let mut row = UninstallRow {
+            result,
+            leftovers: Vec::new(),
+            cleared: None,
+        };
+        if outcome.removed() {
+            if *plan != Plan::EntryOnly {
+                let (title, undo) = uninstall::journal(p, &outcome);
+                logger.record(&row.result, &title, undo);
+            }
+            installed = uninstall::without(&installed, p);
+            row.leftovers = uninstall::leftovers(p, &installed, Depth::Deep);
+            let sure: Vec<_> = row.leftovers.iter().filter(|l| l.preselected()).cloned().collect();
+            if clear && !sure.is_empty() {
+                let (r, undo) = uninstall::clear(&p.name, &sure, &steps);
+                logger.info(format!("leftovers of {} {:?}: {}", p.name, r.status, r.detail));
+                logger.record(&r, &format!("Cleared up after: {}", p.name), undo);
+                row.cleared = Some(r);
+            }
+        }
+        rows.push(row);
+    }
+    emit(cli, &rows, |r: &Vec<_>| text::uninstalled(r))?;
+    let results: Vec<ActionResult> = rows.into_iter().flat_map(|r| [Some(r.result), r.cleared]).flatten().collect();
+    Ok(exit::from_results(&results))
 }
 
 #[derive(Serialize)]

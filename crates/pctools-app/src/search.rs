@@ -19,6 +19,7 @@ pub enum Target {
     WindowsUpdate,
     AppUpdates,
     BuiltinApps,
+    Uninstall,
     Drivers,
     Crashes,
     Boot,
@@ -149,6 +150,13 @@ fn entries() -> Vec<Entry> {
             Target::WindowsUpdate,
         ),
         place("App updates", "Software", "winget upgrade", icon::PACKAGE, Target::AppUpdates),
+        place(
+            "Uninstall a program",
+            "Software",
+            "remove uninstaller leftovers quarantine programs apps edge delete",
+            icon::TRASH,
+            Target::Uninstall,
+        ),
         place(
             "Built-in apps",
             "Software",
