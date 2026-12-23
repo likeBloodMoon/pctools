@@ -20,6 +20,7 @@ mod maintenance;
 mod motion;
 mod network;
 mod pages;
+mod privacy_view;
 mod receipts_view;
 mod repair;
 mod schedules;

@@ -11,7 +11,7 @@
 | **Security** | Defender, any other antivirus, the three firewall profiles, BitLocker, UAC, SmartScreen and a pending restart. Reported only. |
 | **Network** | Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, a DNS comparison and DNS settings. [More.](network.md) |
 | **Tweaks** | 67 Windows settings as switches, startup apps, and optional services. [More.](tweaks.md) |
-| **Diagnose** | Blue screens, freezes, hardware errors and app crashes over 30 days with the driver they point at, how long each start took, a 15-second check for what makes sound crackle and games stutter, and an autostart audit of everything that starts by itself with its signature. [More.](diagnose.md) |
+| **Diagnose** | Blue screens, freezes, hardware errors and app crashes over 30 days with the driver they point at, how long each start took, a 15-second check for what makes sound crackle and games stutter, an autostart audit of everything that starts by itself with its signature, and a privacy overview of what used the camera and what your browser extensions may do. [More.](diagnose.md) |
 | **Repair** | DISM, SFC and CHKDSK in the right order, behind a restore point. [More.](repair.md) |
 | **Software** | Windows Update, app updates with winget, built-in apps to remove, and drivers with their age and signer, backed up and restored through Windows' own pnputil. [More.](software.md) |
 | **History** | Every change PC Tools made, with Undo; "Did it help?", which measures a cleanup in free space and a startup change in start time, before and after; and what changed on the PC from any cause. [More.](history.md) |

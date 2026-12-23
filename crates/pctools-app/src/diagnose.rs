@@ -26,6 +26,7 @@ pub enum Tab {
     Sleep,
     Latency,
     Autostart,
+    Privacy,
 }
 
 #[derive(Default)]
@@ -36,6 +37,7 @@ pub struct DiagnosePage {
     sleep: Job<pctools_core::sleep::SleepReport>,
     problem: Option<Problem>,
     autostart: crate::autostart_view::AutostartView,
+    privacy: crate::privacy_view::PrivacyView,
     latency: crate::latency_view::LatencyView,
     update_failures: Job<Result<Vec<UpdateFailure>, String>>,
     /// For the stutter and sound guides.
@@ -252,9 +254,10 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
             (Tab::Sleep, "Sleep and battery"),
             (Tab::Latency, "Stutter"),
             (Tab::Autostart, "What starts by itself"),
+            (Tab::Privacy, "Privacy"),
         ],
     );
-    if !is_admin && !demo::enabled() && !matches!(d.tab, Tab::Autostart | Tab::Latency) {
+    if !is_admin && !demo::enabled() && !matches!(d.tab, Tab::Autostart | Tab::Latency | Tab::Privacy) {
         ui::info_bar(
             ui,
             Level::Info,
@@ -307,6 +310,7 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
                 go = Some(Go::StartupApps);
             }
         }
+        Tab::Privacy => crate::privacy_view::view(&mut d.privacy, ui),
         Tab::Latency => crate::latency_view::view(&mut d.latency, ui, is_admin),
         Tab::Sleep => match d.sleep.done() {
             Some(r) => crate::sleeptab::tab(ui, r),

@@ -25,6 +25,7 @@ pub enum Target {
     Sleep,
     Latency,
     Autostart,
+    Privacy,
     Changes,
     Receipts,
     PcChanges,
@@ -190,6 +191,13 @@ fn entries() -> Vec<Entry> {
             "autostart services scheduled tasks hooks signature",
             icon::LIST_CHECKS,
             Target::Autostart,
+        ),
+        place(
+            "Privacy",
+            "Diagnose",
+            "camera webcam microphone location browser extensions add-ons spying",
+            icon::EYE,
+            Target::Privacy,
         ),
         place(
             "PC Tools' changes",

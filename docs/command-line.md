@@ -16,6 +16,7 @@ pctools-cli system
 pctools-cli startup
 pctools-cli windows                  # support status, Secure Boot, activation, devices, memory, exclusions, backups
 pctools-cli autostart                # everything that starts by itself, with signatures
+pctools-cli privacy                  # camera, microphone and location use, browser extensions
 pctools-cli receipts                 # did each cleanup and startup change help?
 pctools-cli drivers                  # drivers with age and signer
 pctools-cli drivers backup D:\Drivers # needs admin

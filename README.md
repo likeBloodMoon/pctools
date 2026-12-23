@@ -89,7 +89,7 @@ All of it is also on the [documentation site](https://pctools-docs.vercel.app), 
 | | |
 |---|---|
 | [What each page shows](docs/pages.md) | Every page in one table, and how the health score is worked out |
-| [Diagnose](docs/diagnose.md) | Guided checks, crashes, start-up times, the Stutter check and the autostart audit |
+| [Diagnose](docs/diagnose.md) | Guided checks, crashes, start-up times, the Stutter check, the autostart audit and the privacy overview |
 | [Storage](docs/storage.md) | Identical files: how they are compared and what is skipped |
 | [Cleanup, profiles and reports](docs/cleanup.md) | The 16 cleanup actions, your own profiles, schedules and health reports |
 | [Network](docs/network.md) | The connection check, speed test, Wi-Fi and DNS |

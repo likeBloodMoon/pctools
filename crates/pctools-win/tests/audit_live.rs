@@ -75,3 +75,39 @@ fn drivers_list_and_backup() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Reads this account's record and browsers. Prints counts, not names: the
+/// log is public.
+#[test]
+fn privacy_overview_reads() {
+    let t = std::time::Instant::now();
+    let o = pctools_win::privacy::overview();
+    println!(
+        "{} uses, {} extensions, unread {:?}, {:?}",
+        o.uses.len(),
+        o.extensions.len(),
+        o.unread,
+        t.elapsed()
+    );
+    for u in &o.uses {
+        assert!(!u.app.is_empty() && u.stopped.is_none_or(|s| s >= u.started), "{u:?}");
+    }
+
+    // An app's use, written the way Windows does, reads back.
+    if std::env::var("PCTOOLS_DESTRUCTIVE_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let root = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam\NonPackaged";
+    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    let name = "C:#pctools-test#camera test.exe";
+    let (k, _) = hkcu.create_subkey(format!(r"{root}\{name}")).unwrap();
+    let ticks = (chrono::Local::now().timestamp() as u64 + 11_644_473_600) * 10_000_000;
+    k.set_value("LastUsedTimeStart", &ticks).unwrap();
+    k.set_value("LastUsedTimeStop", &0u64).unwrap();
+    let o = pctools_win::privacy::overview();
+    let found = o.uses.iter().find(|u| u.app == "camera test.exe").cloned();
+    hkcu.delete_subkey_all(format!(r"{root}\{name}")).unwrap();
+    let u = found.expect("the use is listed");
+    assert_eq!(u.path.as_deref(), Some(r"C:\pctools-test\camera test.exe"));
+    assert!(u.stopped.is_none(), "still on: {u:?}");
+}

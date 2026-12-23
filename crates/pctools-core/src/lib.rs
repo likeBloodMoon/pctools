@@ -29,6 +29,7 @@ pub mod log;
 pub mod model;
 pub mod net;
 pub mod ntfs;
+pub mod privacy;
 pub mod probe;
 pub mod profiles;
 pub mod receipts;

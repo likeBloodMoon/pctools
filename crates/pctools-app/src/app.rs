@@ -864,12 +864,13 @@ impl PcToolsApp {
                 self.software.show_drivers();
                 Page::Software
             }
-            Target::Crashes | Target::Boot | Target::Sleep | Target::Latency | Target::Autostart => {
+            Target::Crashes | Target::Boot | Target::Sleep | Target::Latency | Target::Autostart | Target::Privacy => {
                 self.diagnose.show_tab(match target {
                     Target::Crashes => Diagnose::Crashes,
                     Target::Boot => Diagnose::Boot,
                     Target::Sleep => Diagnose::Sleep,
                     Target::Latency => Diagnose::Latency,
+                    Target::Privacy => Diagnose::Privacy,
                     _ => Diagnose::Autostart,
                 });
                 Page::Diagnose

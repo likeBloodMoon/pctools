@@ -126,6 +126,9 @@ enum Command {
     /// Everything that starts by itself, with signatures, odd places and
     /// what is new since the last snapshot. Read-only.
     Autostart,
+    /// What used the camera, microphone and location, and what each browser
+    /// extension may do. Read-only.
+    Privacy,
     /// Before-and-after receipts: did each cleanup and startup change help?
     Receipts,
     /// Installed drivers with their age and signer; `backup` copies the
@@ -608,6 +611,10 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 Ok(exit::SUCCESS)
             }
         },
+        Command::Privacy => {
+            emit(cli, &pctools_win::privacy::overview(), text::privacy)?;
+            Ok(exit::SUCCESS)
+        }
         Command::Autostart => {
             let audit = pctools_win::autostart_audit().map_err(anyhow::Error::msg)?;
             emit(cli, &audit, text::autostart)?;

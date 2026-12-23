@@ -201,7 +201,11 @@ fn render() {
     // Tabs and opened rows that the pages above don't show.
     type Setup = fn(&mut PcToolsApp, &egui::Context);
     use crate::latency_view::Shot;
-    let tabs: [(&str, Setup); 22] = [
+    let tabs: [(&str, Setup); 23] = [
+        ("privacy", |a, _| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_tab(crate::diagnose::Tab::Privacy);
+        }),
         ("tweaks-menu", |a, _| {
             a.page = Page::Tweaks;
             a.tweaks.show_group(Some(pctools_core::tweaks::Category::Menu), "");

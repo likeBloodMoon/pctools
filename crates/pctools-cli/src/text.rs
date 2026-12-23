@@ -1170,6 +1170,41 @@ pub fn pc_checks(c: &pctools_core::checks::PcChecks) -> String {
     out
 }
 
+pub fn privacy(o: &pctools_core::privacy::Overview) -> String {
+    use pctools_core::format::date_time;
+    use pctools_core::privacy::Sensor;
+    let mut out = String::new();
+    for n in &o.unread {
+        let _ = writeln!(out, "{n}");
+    }
+    for sensor in Sensor::ALL {
+        let _ = writeln!(out, "{}", sensor.label());
+        let mut any = false;
+        for u in o.uses.iter().filter(|u| u.sensor == sensor) {
+            any = true;
+            let now = if u.stopped.is_none() { "  <- in use now" } else { "" };
+            let _ = writeln!(out, "  {:<40} {}{now}", u.app, date_time(&u.started));
+        }
+        if !any {
+            let _ = writeln!(out, "  no use on record");
+        }
+    }
+    let _ = writeln!(out, "\nBrowser extensions: {}", o.extensions.len());
+    for e in &o.extensions {
+        let state = match e.enabled {
+            Some(false) => ", off",
+            Some(true) => "",
+            None => ", state not read",
+        };
+        let origin = e.origin.map(|o| format!("  <- {}", o.label())).unwrap_or_default();
+        let _ = writeln!(out, "\n{} {} ({}, {}{state}){origin}", e.name, e.version, e.browser, e.profile);
+        for p in &e.powers {
+            let _ = writeln!(out, "  can {}", p.label());
+        }
+    }
+    out
+}
+
 pub fn autostart(a: &pctools_core::autostart::Audit) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "{} start by themselves; {} worth a look.", a.entries.len(), a.flagged());

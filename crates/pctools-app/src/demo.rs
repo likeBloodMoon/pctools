@@ -1656,6 +1656,56 @@ pub mod diagnose {
     }
 }
 
+/// A webcam in use and a few extensions, one from outside the store.
+pub fn privacy() -> pctools_core::privacy::Overview {
+    use pctools_core::privacy::{Extension, Origin, Overview, Power, Sensor, Use, sort_extensions, sort_uses};
+    let used = |sensor, app: &str, hours: i64, on: bool| {
+        let started = Local::now() - chrono::Duration::hours(hours);
+        Use {
+            sensor,
+            app: app.into(),
+            path: None,
+            started,
+            stopped: (!on).then(|| started + chrono::Duration::minutes(20)),
+        }
+    };
+    let extension = |browser: &str, name: &str, enabled, origin, powers: &[Power]| Extension {
+        browser: browser.into(),
+        profile: "Default".into(),
+        id: String::new(),
+        name: name.into(),
+        version: "2.4.1".into(),
+        enabled: Some(enabled),
+        origin,
+        powers: powers.to_vec(),
+    };
+    let mut o = Overview {
+        uses: vec![
+            used(Sensor::Camera, "Meetings.exe", 0, true),
+            used(Sensor::Camera, "Microsoft.WindowsCamera", 190, false),
+            used(Sensor::Microphone, "Meetings.exe", 0, true),
+            used(Sensor::Microphone, "VoiceChat.exe", 21, false),
+            used(Sensor::Location, "Microsoft.BingWeather", 5, false),
+        ],
+        extensions: vec![
+            extension("Edge", "Ad blocker", true, None, &[Power::AllSites, Power::Traffic]),
+            extension(
+                "Chrome",
+                "Shopping helper",
+                true,
+                Some(Origin::ByProgram),
+                &[Power::AllSites, Power::Cookies, Power::History],
+            ),
+            extension("Chrome", "Notes", true, None, &[]),
+            extension("Firefox", "Old toolbar", false, None, &[Power::AllSites]),
+        ],
+        unread: Vec::new(),
+    };
+    sort_uses(&mut o.uses);
+    sort_extensions(&mut o.extensions);
+    o
+}
+
 /// A believable autostart audit: one odd entry, one new one, the rest fine.
 pub fn autostart() -> pctools_core::autostart::Audit {
     use pctools_core::autostart::{Signature, audit};

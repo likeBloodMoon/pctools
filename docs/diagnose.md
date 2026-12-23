@@ -37,3 +37,25 @@ Small crash dumps (Windows writes one per blue screen) are read directly. PC Too
 Counters are read by their English names, so any language of Windows answers. In a virtual machine the check says so, and leaves out speed readings that don't describe a real processor. It needs no administrator rights. It can't name the driver behind a delay, which would take a kernel trace, so it never names one.
 
 Reading crash dumps and boot measurements needs administrator rights. Without them, the page works from the event logs and says what it couldn't see.
+
+## Privacy
+
+The Privacy tab answers two questions. It only reads, and nothing leaves the PC.
+
+<img src="images/privacy.png" alt="The Privacy tab with the camera in use and four browser extensions" width="820">
+
+**What used the camera, the microphone and the location?** Windows writes down each app's last use for your account, and PC Tools lists it, the latest first. An app that is using one right now is marked *In use*. Only the last time is recorded, not every time, and apps that go around Windows' permissions, as a program with administrator rights can, don't appear.
+
+**What may your browser extensions do?** Every extension in Chrome, Edge, Brave, Vivaldi, Chromium, Opera and Firefox, in every profile of your account, with what it was given in plain words: read and change every website, read cookies or the history, see web requests, talk to a program on this PC and so on. Themes and the browser's own parts are left out. These come first:
+
+| Marked | What it means |
+|---|---|
+| Not from the store | Loaded from a folder or file, past the browser's store and its checks. Normal if you develop extensions. |
+| Added by a program | Another program put it there. Often a companion to that program, sometimes unwanted. |
+| Forced by a policy | You can't remove it in the browser. Normal on a work or school PC, a warning sign on your own. |
+
+A long list of permissions isn't a verdict: an ad blocker has to read every page to do its job. PC Tools doesn't remove extensions; the browser does that properly.
+
+```powershell
+pctools-cli privacy
+```

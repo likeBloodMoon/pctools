@@ -16,6 +16,7 @@ pub mod drives;
 pub mod duplicates;
 pub mod journal;
 pub mod netsettings;
+pub mod privacy;
 pub mod process;
 pub mod receipts;
 pub mod repair;
