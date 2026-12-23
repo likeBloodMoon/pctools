@@ -9,4 +9,4 @@ npm run dev     # http://localhost:4321
 npm run build   # into dist/
 ```
 
-Vercel builds it from `site/` on every push that touches the docs; `main` is the live site.
+Vercel builds it from `site/` on every push that touches the docs; `main` is the live site. `vercel.json` decides that by comparing with the last deployed commit, so a push of several commits counts as a whole.
