@@ -7,21 +7,21 @@ interface Props {
   dark: ImageMetadata;
   light: ImageMetadata;
   alt: string;
-  caption: string;
+  caption?: string;
 }
 const { dark, light, alt, caption } = Astro.props;
-const size = { widths: [640, 960, 1240], sizes: "(min-width: 72rem) 52rem, 100vw" };
+const size = { widths: [640, 960, 1240], sizes: "(min-width: 72rem) 68rem, 100vw" };
 ---
 
 <figure>
   <Image src={light} alt={alt} {...size} class="on-light" data-zoom />
   <Image src={dark} alt={alt} {...size} class="on-dark" data-zoom />
-  <figcaption>{caption}</figcaption>
+  {caption && <figcaption>{caption}</figcaption>}
 </figure>
 
 <style>
   figure {
-    margin: 2rem 0 0 !important;
+    margin: 0 !important;
   }
   figure :global(img) {
     width: 100%;

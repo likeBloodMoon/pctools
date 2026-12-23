@@ -181,13 +181,12 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
         Some(s) => level(s),
     };
     let mut again = false;
-    ui::card(ui, |ui| {
+    ui::verdict(ui, tone, |ui, ink| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tone.icon()).size(26.0).color(tone.color()));
             ui::beside_controls(
                 ui,
                 |ui| {
-                    ui.label(RichText::new(r.verdict()).font(theme::semibold(16.0)).color(pal.text));
+                    ui.label(RichText::new(r.verdict()).font(theme::semibold(22.0)).color(ink));
                     let when = if r.stopped {
                         format!(
                             "Stopped early: these results cover {:.1} of {} seconds.",
@@ -197,9 +196,9 @@ fn result(ui: &mut Ui, r: &LatencyReport) -> bool {
                     } else {
                         format!("Measured for {} seconds.", r.planned_secs)
                     };
-                    ui::caption(ui, &when);
+                    ui.label(RichText::new(when).color(ink));
                 },
-                |ui| again = ui::button(ui, "Measure again").clicked(),
+                |ui| again = ui::verdict_button(ui, tone, false, "Measure again").clicked(),
             );
         });
     });

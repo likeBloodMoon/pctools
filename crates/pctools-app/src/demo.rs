@@ -2148,4 +2148,32 @@ mod tests {
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/json/health.txt");
         check(&file, &Envelope::data("health", &report)).unwrap_or_else(|e| panic!("{e}"));
     }
+
+    /// Writes what each guided check says about the sample PC to the file in
+    /// `PCTOOLS_SAMPLES`, for the website's home page.
+    #[test]
+    #[ignore = "writes the website's sample findings"]
+    fn guided_checks_for_the_website() {
+        use super::{diagnose, drivers};
+        use pctools_core::guide::{self, Measured, Problem};
+        let health = build_report(&super::DemoProbe, &ReportOptions { days: 7 });
+        let (latency, drivers) = (diagnose::latency(), Ok(drivers()));
+        let all: Vec<_> = Problem::ALL
+            .into_iter()
+            .map(|problem| {
+                let steps = match problem {
+                    Problem::SlowStart => guide::slow_start(&diagnose::boot(), &health),
+                    Problem::Crashes => guide::crashes(&diagnose::crashes(), &health),
+                    Problem::BatteryDrain => guide::battery(&diagnose::sleep()),
+                    Problem::FailingUpdates => guide::updates(&diagnose::update_failures(), &health),
+                    Problem::Stutter => guide::stutter(Measured::Done(&latency), &health, &drivers),
+                    Problem::Sound => guide::sound(Measured::Done(&latency), &health, &drivers),
+                    Problem::WifiDrops => guide::wifi_drops(&diagnose::wifi_drops()),
+                };
+                (problem.title(), problem.what(), steps)
+            })
+            .collect();
+        let path = std::env::var("PCTOOLS_SAMPLES").unwrap();
+        std::fs::write(path, pctools_core::json::to_string(&pctools_core::json::Envelope::data("samples", &all)) + "\n").unwrap();
+    }
 }

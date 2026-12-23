@@ -435,7 +435,6 @@ impl PcToolsApp {
 
     fn nav_list(&mut self, ui: &mut egui::Ui) {
         let pal = p();
-        let mut selected = None;
         ui.spacing_mut().item_spacing.y = 2.0;
         for page in Page::ALL {
             if page == Page::Technician && pctools_core::stick().is_none() && self.page != page {
@@ -454,7 +453,6 @@ impl PcToolsApp {
                 _ => r,
             };
             if self.page == page {
-                selected = Some(r.rect);
                 // A page opened from the keyboard or at launch shows in a
                 // scrolled list, clear of the fade at its edges.
                 if self.nav_revealed != Some(page) {
@@ -465,13 +463,6 @@ impl PcToolsApp {
             if r.clicked() {
                 self.page = page;
             }
-        }
-        // The accent pill slides to the selected page, stretching on the way.
-        if let Some(rect) = selected {
-            let y = crate::motion::follow(ui.ctx(), egui::Id::unique("nav-pill"), rect.center().y, crate::motion::NORMAL);
-            let stretch = ((y - rect.center().y).abs() * 0.35).min(22.0);
-            let pill = egui::Rect::from_center_size(egui::pos2(rect.left() + 2.0, y), egui::vec2(3.0, 16.0 + stretch));
-            ui.painter().rect_filled(pill, egui::CornerRadius::same(u8::MAX), pal.accent_text);
         }
     }
 

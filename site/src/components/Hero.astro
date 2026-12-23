@@ -1,15 +1,27 @@
 ---
-// The top of the home page: what it is, and one finding as the app gives it.
+// The top of the home page. Windows' stop screen says that something went
+// wrong; this one, in the same blue, says what. Pick a problem and read what
+// PC Tools found on its sample PC. The findings come from the app itself
+// (see `guided_checks_for_the_website` in its demo.rs).
 import meta from "../generated/meta.json";
+import samples from "../data/samples.json";
 
 const PAGE_TITLE_ID = "_top";
-const { title, tagline, actions = [] } = Astro.locals.starlightRoute.entry.data.hero ?? {};
+const { tagline, actions = [] } = Astro.locals.starlightRoute.entry.data.hero ?? {};
+
+/** The text cut around the words to mark. */
+const around = (text: string, mark: string) => {
+  const at = text.indexOf(mark);
+  return at < 0 ? [text, "", ""] : [text.slice(0, at), mark, text.slice(at + mark.length)];
+};
 ---
 
-<div class="hero">
-  <h1 id={PAGE_TITLE_ID} data-page-title set:html={title} />
-  <div class="copy">
-    {tagline && <p class="tagline" set:html={tagline} />}
+<div class="hero bleed">
+  <h1 id={PAGE_TITLE_ID} data-page-title>
+    <span>Windows says something went wrong.</span> <span>PC Tools says what.</span>
+  </h1>
+  <div class="intro">
+    <p>{tagline}</p>
     <div class="actions">
       {
         actions.map(({ text, link, variant }) => (
@@ -19,125 +31,267 @@ const { title, tagline, actions = [] } = Astro.locals.starlightRoute.entry.data.
         ))
       }
     </div>
-    <p class="meta">
-      Version {meta.version}, for 64-bit Windows 10 and 11. Free, and <a
-        href="https://github.com/likeBloodMoon/pctools">open source</a
-      > under the MIT licence.
-    </p>
   </div>
-  <figure>
-    <dl>
-      <dt>Found</dt>
-      <dd class="found">Wi-Fi disconnected 20 times in the last 7 days</dd>
-      <dt>Evidence</dt>
-      <dd>
-        Windows' own Wi-Fi log, <code>WLAN AutoConfig</code>, event 8003. 14 of the 20 gave
-        <mark>the same reason code, 229387</mark>, which Windows words as “The network is disconnected by the driver”.
-      </dd>
-      <dt>Left out</dt>
-      <dd>7 more that happened while the PC slept or within a minute of it.</dd>
-      <dt>How sure</dt>
-      <dd>A lead: it is history, not a measurement made now.</dd>
-    </dl>
-    <figcaption>One finding from “Wi-Fi keeps dropping”, on sample data.</figcaption>
-  </figure>
+
+  <div class="picker">
+    <fieldset>
+      <legend>What's wrong with yours?</legend>
+      {
+        samples.map((s, i) => (
+          <label>
+            <input type="radio" name="problem" value={i} checked={i === 0} aria-controls={`found-${i}`} />
+            <span>{s.problem}</span>
+          </label>
+        ))
+      }
+    </fieldset>
+    <div class="answers" aria-live="polite">
+      {
+        samples.map((s, i) => {
+          const [t1, tm, t2] = around(s.title, s.mark);
+          const [d1, dm, d2] = around(s.detail, s.mark);
+          return (
+            <article id={`found-${i}`} data-answer={i}>
+              <h2>
+                {t1}
+                {tm && <mark>{tm}</mark>}
+                {t2}
+              </h2>
+              <p class="detail">
+                {tm ? (
+                  s.detail
+                ) : (
+                  <Fragment>
+                    {d1}
+                    <mark>{dm}</mark>
+                    {d2}
+                  </Fragment>
+                )}
+              </p>
+              <p class="also">It also found</p>
+              <ul>
+                {s.others.map((o) => (
+                  <li>{o}</li>
+                ))}
+              </ul>
+            </article>
+          );
+        })
+      }
+      <p class="note">What PC Tools {meta.next ?? meta.version} says about its built-in sample PC.</p>
+    </div>
+  </div>
 </div>
+
+<script>
+  // Where the answer is under the list, on a phone, picking a problem brings
+  // it into view.
+  const answers = document.querySelector<HTMLElement>(".answers");
+  document.querySelector(".picker fieldset")?.addEventListener("change", () => {
+    if (!answers || matchMedia("(min-width: 60rem)").matches) return;
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    answers.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
+  });
+</script>
 
 <style>
   .hero {
-    display: grid;
-    gap: 2rem;
-    padding-block: clamp(1.5rem, 5vw, 4rem) 0;
-  }
-  @media (min-width: 60rem) {
-    .hero {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-      column-gap: 4rem;
-      row-gap: 3rem;
-      align-items: start;
-    }
-    h1 {
-      grid-column: 1 / -1;
-    }
+    padding-block: clamp(2.5rem, 6vw, 5rem) clamp(3rem, 6vw, 5rem);
+    color: #fff;
+    background: var(--stop-blue);
   }
   h1 {
     margin: 0;
-    max-width: 17ch;
-    font-size: clamp(2.4rem, 1.2rem + 5vw, 4.75rem);
-    line-height: 1.02;
-    letter-spacing: -0.025em;
-    font-weight: 700;
-    color: var(--sl-color-white);
+    max-width: 22ch;
+    font-size: clamp(2.6rem, 1.2rem + 5.6vw, 6rem);
+    line-height: 0.98;
+    letter-spacing: -0.035em;
+    font-weight: 800;
+    color: #fff;
     text-wrap: balance;
   }
-  .tagline {
+  h1 span {
+    display: block;
+    text-wrap: balance;
+  }
+  .intro {
+    display: grid;
+    gap: 1.5rem 4rem;
+    margin-top: clamp(1.5rem, 3vw, 2.5rem);
+  }
+  .intro p {
     margin: 0;
-    font-size: 1.2rem;
-    line-height: 1.55;
-    color: var(--sl-color-gray-1);
+    max-width: 36rem;
+    font-size: 1.25rem;
+    line-height: 1.5;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem 1.5rem;
-    margin-top: 1.5rem;
+  }
+  .hero .btn {
+    color: var(--stop-blue) !important;
+    background: #fff;
+  }
+  .hero .btn:hover {
+    background: #dfe9ff;
   }
   .plain {
     padding-block: 0.6rem;
-    color: var(--sl-color-text-accent);
+    color: #fff;
     text-underline-offset: 0.2em;
   }
-  .meta {
-    margin: 1.5rem 0 0;
-    font-size: var(--sl-text-sm);
-    color: var(--sl-color-gray-3);
+  @media (min-width: 60rem) {
+    .intro {
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: end;
+    }
   }
-  .meta a {
-    color: inherit;
-  }
-  figure {
-    margin: 0;
-  }
-  dl {
+
+  .picker {
     display: grid;
+    margin-top: clamp(2.5rem, 5vw, 4rem);
+  }
+  fieldset {
+    min-width: 0;
     margin: 0;
-    border-top: 2px solid var(--sl-color-white);
+    padding: 0;
+    border: 0;
   }
-  dt {
-    padding-top: 0.75rem;
-    font-size: var(--sl-text-sm);
-    color: var(--sl-color-gray-3);
+  legend {
+    padding: 0 0 0.75rem;
+    font-size: 1.1rem;
   }
-  dd {
-    margin: 0;
-    padding-bottom: 0.75rem;
-    border-bottom: 1px solid var(--sl-color-gray-5);
-    line-height: 1.55;
-    color: var(--sl-color-gray-1);
+  label {
+    display: block;
+    cursor: pointer;
   }
-  @media (min-width: 34rem) {
-    dl {
-      grid-template-columns: 6.5rem minmax(0, 1fr);
-    }
-    dt {
-      border-bottom: 1px solid var(--sl-color-gray-5);
-      padding-block: 0.85rem;
-      line-height: 1.7;
-    }
-    dd {
-      padding-block: 0.75rem;
-    }
+  input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
   }
-  .found {
-    font-size: 1.25rem;
+  label span {
+    display: flex;
+    align-items: center;
+    min-height: 3.25rem;
+    padding: 0.35rem 1.25rem;
+    margin-inline: -1.25rem 0;
+    border-radius: var(--radius) 0 0 var(--radius);
+    font-size: clamp(1.2rem, 1rem + 0.8vw, 1.6rem);
     font-weight: 700;
-    line-height: 1.35;
-    color: var(--sl-color-white);
+    line-height: 1.15;
+    color: #fff;
   }
-  figcaption {
-    margin-top: 0.75rem;
+  label:hover span {
+    background: rgb(255 255 255 / 0.14);
+  }
+  input:checked + span {
+    color: var(--stop-blue);
+    background: #fff;
+  }
+  input:focus-visible + span {
+    outline: 3px solid var(--marker);
+    outline-offset: -3px;
+  }
+  .answers {
+    min-width: 0;
+    padding: clamp(1.5rem, 3vw, 2.75rem);
+    border-radius: 0 var(--radius) var(--radius) var(--radius);
+    color: #1d2740;
+    background: #fff;
+  }
+  @media (min-width: 60rem) {
+    .picker {
+      grid-template-columns: 23rem minmax(0, 1fr);
+      /* As tall as the longest answer needs, so nothing below jumps. */
+      min-height: 33rem;
+    }
+    .answers {
+      display: flex;
+      flex-direction: column;
+    }
+    .note {
+      margin-top: auto !important;
+    }
+  }
+  @media (max-width: 59.99rem) {
+    label span {
+      margin-inline: -1rem;
+      padding-inline: 1rem;
+      border-radius: 0;
+    }
+    .answers {
+      margin-inline: -1rem;
+      border-radius: 0;
+      scroll-margin-top: 5rem;
+    }
+  }
+  article {
+    display: none;
+  }
+  .picker:has([value="0"]:checked) [data-answer="0"],
+  .picker:has([value="1"]:checked) [data-answer="1"],
+  .picker:has([value="2"]:checked) [data-answer="2"],
+  .picker:has([value="3"]:checked) [data-answer="3"],
+  .picker:has([value="4"]:checked) [data-answer="4"],
+  .picker:has([value="5"]:checked) [data-answer="5"],
+  .picker:has([value="6"]:checked) [data-answer="6"] {
+    display: block;
+  }
+  article h2 {
+    margin: 0;
+    font-size: clamp(1.6rem, 1.2rem + 1.7vw, 2.6rem);
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+    font-weight: 800;
+    color: #0b1533;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+  }
+  .detail {
+    margin: 1.1rem 0 0;
+    max-width: 38rem;
+    font-size: 1.15rem;
+    line-height: 1.6;
+  }
+  .also {
+    margin: 1.75rem 0 0;
+    color: #55617f;
+  }
+  ul {
+    margin: 0.25rem 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    padding-block: 0.4rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .note {
+    margin: 1.75rem 0 0;
     font-size: var(--sl-text-sm);
-    color: var(--sl-color-gray-3);
+    color: #55617f;
+  }
+  /* The stroke is drawn when its answer appears. */
+  article mark {
+    background: linear-gradient(var(--marker), var(--marker)) no-repeat 0 0 / 100% 100%;
+  }
+  article h2 mark {
+    background-size: 100% 78%;
+    background-position: 0 62%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    article mark {
+      animation: stroke 0.5s 0.15s cubic-bezier(0.3, 0, 0.2, 1) both;
+    }
+  }
+  @keyframes stroke {
+    from {
+      background-size: 0 78%;
+    }
   }
 </style>

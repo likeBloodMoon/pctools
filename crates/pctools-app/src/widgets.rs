@@ -17,6 +17,15 @@ pub fn score_color(score: u8) -> Color32 {
     }
 }
 
+/// The state a health score stands for.
+pub fn score_level(score: u8) -> Level {
+    match score {
+        75.. => Level::Good,
+        55..=74 => Level::Caution,
+        _ => Level::Bad,
+    }
+}
+
 pub fn severity_level(severity: Severity) -> Level {
     match severity {
         Severity::Critical => Level::Bad,

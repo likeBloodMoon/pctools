@@ -492,36 +492,43 @@ fn windows_tab(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<L
         s.pick_updates = status.pending.iter().filter(|u| !u.optional).map(|u| u.id.clone()).collect();
     }
 
-    ui::card(ui, |ui| {
+    let level = if status.pending.iter().any(|u| !u.optional) {
+        Level::Caution
+    } else {
+        Level::Good
+    };
+    ui::verdict(ui, level, |ui, ink| {
         ui.horizontal(|ui| {
-            let (glyph, color) = if status.pending.iter().any(|u| !u.optional) {
-                (icon::ARROW_CIRCLE_DOWN, pal.caution)
-            } else {
-                (icon::CHECK_CIRCLE, pal.good)
-            };
-            ui.label(RichText::new(glyph).size(30.0).color(color));
-            ui.vertical(|ui| {
-                ui.label(RichText::new(status.summary()).font(theme::semibold(16.0)).color(pal.text));
-                if let Some(t) = status.last_installed {
-                    ui::caption(ui, &format!("Last update installed {}", pctools_core::format::date(&t)));
-                }
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if check_button(ui, busy, "Check again") {
-                    s.check_windows(ui.ctx());
-                }
-            });
-        });
-        if let Some(until) = &status.paused_until {
-            ui.add_space(6.0);
-            ui::info_bar(
+            ui::beside_controls(
                 ui,
-                Level::Info,
-                "",
-                &format!("Updates are paused in Settings until {until}. PC Tools leaves that setting alone."),
+                |ui| {
+                    ui.label(RichText::new(status.summary()).font(theme::semibold(24.0)).color(ink));
+                    if let Some(t) = status.last_installed {
+                        let text = format!("Last update installed {}", pctools_core::format::date(&t));
+                        ui.label(RichText::new(text).color(ink));
+                    }
+                },
+                |ui| {
+                    if ui
+                        .add_enabled_ui(!busy, |ui| ui::verdict_button(ui, level, false, "Check again"))
+                        .inner
+                        .clicked()
+                    {
+                        s.check_windows(ui.ctx());
+                    }
+                },
             );
-        }
+        });
     });
+    if let Some(until) = &status.paused_until {
+        ui.add_space(6.0);
+        ui::info_bar(
+            ui,
+            Level::Info,
+            "",
+            &format!("Updates are paused in Settings until {until}. PC Tools leaves that setting alone."),
+        );
+    }
     ui.add_space(12.0);
 
     let chosen: Vec<_> = status.pending.iter().filter(|u| s.pick_updates.contains(&u.id)).cloned().collect();

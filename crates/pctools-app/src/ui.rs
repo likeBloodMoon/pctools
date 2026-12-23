@@ -44,7 +44,7 @@ impl Level {
 pub fn page_header(ui: &mut Ui, title: &str, subtitle: &str) {
     let pal = p();
     ui.add_space(4.0);
-    ui.label(RichText::new(title).font(theme::semibold(28.0)).color(pal.text));
+    ui.label(RichText::new(title).font(theme::semibold(32.0)).color(pal.text));
     if !subtitle.is_empty() {
         ui.label(RichText::new(subtitle).color(pal.text2));
     }
@@ -208,7 +208,7 @@ pub fn choice_row(ui: &mut Ui, title: &str, description: &str, chosen: bool) -> 
             beside_controls(
                 ui,
                 |ui| {
-                    ui.label(RichText::new(title).font(theme::semibold(14.0)).color(pal.text));
+                    ui.label(RichText::new(title).font(theme::semibold(16.0)).color(pal.text));
                     ui.add(egui::Label::new(RichText::new(description).small().color(pal.text2)).wrap());
                 },
                 |ui| {
@@ -402,7 +402,8 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, mark: Nav
     let painter = ui.painter_at(rect.expand(2.0));
     let hover = motion::toggle(ui.ctx(), response.id.with("hover"), response.hovered() || selected, motion::FAST);
     let strong = motion::toggle(ui.ctx(), response.id.with("selected"), selected, motion::NORMAL);
-    let fill = pal.subtle.gamma_multiply(hover).lerp_to_gamma(pal.subtle_strong, strong);
+    let fill = pal.subtle.gamma_multiply(hover).lerp_to_gamma(pal.accent_fill, strong);
+    let ink = if selected { pal.on_accent } else { pal.text };
     painter.rect_filled(
         rect,
         CornerRadius::same(CONTROL_RADIUS),
@@ -420,7 +421,7 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, mark: Nav
         Align2::LEFT_CENTER,
         glyph,
         icon_font,
-        pal.text,
+        ink,
     );
     painter.text(
         egui::pos2(rect.left() + 46.0 + nudge, rect.center().y),
@@ -431,7 +432,7 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, mark: Nav
         } else {
             FontId::proportional(14.0)
         },
-        pal.text,
+        ink,
     );
     let right = egui::pos2(rect.right() - 14.0, rect.center().y);
     match mark {
@@ -446,7 +447,10 @@ pub fn nav_item(ui: &mut Ui, glyph: &str, label: &str, selected: bool, mark: Nav
                     right + Vec2::new(a.cos(), a.sin()) * 5.5
                 })
                 .collect();
-            painter.add(egui::Shape::line(points, Stroke::new(2.0, pal.accent_text)));
+            painter.add(egui::Shape::line(
+                points,
+                Stroke::new(2.0, if selected { pal.on_accent } else { pal.accent_text }),
+            ));
             if motion::enabled() {
                 ui.ctx().request_repaint_after(motion::TICK);
             }
@@ -749,7 +753,7 @@ fn figure(ui: &mut Ui, label: &str, value: &str, detail: &str, level: Level, lin
             } else {
                 pal.text
             };
-            ui.add(egui::Label::new(RichText::new(value).font(theme::semibold(20.0)).color(ink)).truncate());
+            ui.add(egui::Label::new(RichText::new(value).font(theme::semibold(28.0)).color(ink)).truncate());
             ui.add(egui::Label::new(RichText::new(detail).small().color(pal.text3)).truncate());
         })
         .response;
@@ -781,14 +785,253 @@ fn remember_hover(ui: &Ui, id: egui::Id, response: &Response) {
     ui.ctx().data_mut(|d| d.insert_temp(id.with("hovered"), now));
 }
 
-/// The health score as a figure, with its grade under it.
-pub fn score(ui: &mut Ui, score: u8, grade: &str, color: Color32) {
+/// What a page found, on a solid panel in the colour of its state. `add`
+/// gets the ink to write with.
+pub fn verdict<R>(ui: &mut Ui, level: Level, add: impl FnOnce(&mut Ui, Color32) -> R) -> R {
+    let (fill, ink) = theme::Palette::state(level);
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(CARD_RADIUS)
+        .inner_margin(egui::Margin::symmetric(24, 20))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.visuals_mut().selection.bg_fill = ink.gamma_multiply(0.3);
+            add(ui, ink)
+        })
+        .inner
+}
+
+/// A button on a [`verdict`]: filled with the ink for the main one, or an
+/// outline in it.
+pub fn verdict_button(ui: &mut Ui, level: Level, main: bool, text: &str) -> Response {
+    let (fill, ink) = theme::Palette::state(level);
+    let id = ui.next_auto_id();
+    let hover = hover_amount(ui, id);
+    let (back, front) = if main {
+        (ink.lerp_to_gamma(fill, hover * 0.08), fill)
+    } else {
+        (ink.gamma_multiply(hover * 0.14), ink)
+    };
+    let r = ui.add(
+        egui::Button::new(RichText::new(text).font(theme::semibold(14.0)).color(front))
+            .fill(back)
+            .stroke(Stroke::new(1.0, ink))
+            .corner_radius(CONTROL_RADIUS)
+            .min_size(Vec2::new(if main { 120.0 } else { 0.0 }, 32.0)),
+    );
+    remember_hover(ui, id, &r);
+    if r.has_focus() {
+        ui.painter().rect_stroke(
+            r.rect.expand(3.0),
+            CornerRadius::same(CONTROL_RADIUS + 2),
+            Stroke::new(2.0, ink),
+            egui::StrokeKind::Outside,
+        );
+    }
+    r
+}
+
+/// The PC's last days as a pulse: a quiet line with a beat where it crashed.
+/// `events` are how long ago each was, in days, with what to say about it.
+pub fn pulse(ui: &mut Ui, ink: Color32, days: u32, today: chrono::NaiveDate, day_share: f32, events: &[(f32, String)]) {
+    let id = ui.next_auto_id();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 84.0), Sense::hover());
+    let painter = ui.painter_at(rect.expand(4.0));
+    let line_y = rect.top() + 40.0;
+    let right = rect.right() - 6.0;
+    let per_day = (right - rect.left()) / days as f32;
+    let drawn = rect.left() + (right - rect.left()) * motion::intro(ui.ctx(), id, motion::SLOW * 2.0);
+    // Midnights, and each day's name under the middle of what is shown of it.
+    let mut end = right;
+    let mut start = right - day_share.clamp(0.02, 1.0) * per_day;
+    let mut date = today;
+    while end > rect.left() + 1.0 {
+        let left = start.max(rect.left());
+        if start > rect.left() {
+            painter.vline(start, line_y - 5.0..=line_y + 5.0, Stroke::new(1.0, ink.gamma_multiply(0.6)));
+        }
+        if end - left > 40.0 {
+            let name = if date == today {
+                "Today".to_string()
+            } else {
+                date.format("%a").to_string()
+            };
+            painter.text(
+                egui::pos2((left + end) / 2.0, rect.bottom()),
+                Align2::CENTER_BOTTOM,
+                name,
+                FontId::proportional(12.0),
+                ink,
+            );
+        }
+        end = start;
+        start -= per_day;
+        let Some(before) = date.pred_opt() else { break };
+        date = before;
+    }
+    let mut beats: Vec<(f32, &str)> = events
+        .iter()
+        .map(|(ago, what)| (right - ago * per_day, what.as_str()))
+        .filter(|(x, _)| *x > rect.left() + 12.0)
+        .collect();
+    beats.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut points = vec![egui::pos2(rect.left(), line_y)];
+    for (x, _) in &beats {
+        for (dx, dy) in [(-12.0, 0.0), (-7.0, 6.0), (-1.0, -36.0), (6.0, 22.0), (11.0, 0.0)] {
+            let next = egui::pos2(x + dx, line_y + dy);
+            // Two beats close together share the line between them.
+            if points.last().is_none_or(|last| next.x > last.x) {
+                points.push(next);
+            }
+        }
+    }
+    points.push(egui::pos2(right.max(points.last().map_or(right, |l| l.x)), line_y));
+    // Drawn from the left once, as a recorder would.
+    let mut shown: Vec<egui::Pos2> = Vec::new();
+    for w in points.windows(2) {
+        shown.push(w[0]);
+        if w[1].x > drawn {
+            let t = ((drawn - w[0].x) / (w[1].x - w[0].x).max(0.01)).clamp(0.0, 1.0);
+            shown.push(w[0] + (w[1] - w[0]) * t);
+            break;
+        }
+        shown.push(w[1]);
+    }
+    if let Some(tip) = shown.last() {
+        painter.circle_filled(*tip, 4.5, ink);
+    }
+    painter.add(egui::Shape::line(shown, Stroke::new(2.5, ink)));
+    let said: Vec<&str> = events.iter().map(|(_, what)| what.as_str()).collect();
+    let all = if said.is_empty() {
+        format!("No crashes in {days} days")
+    } else {
+        said.join("\n")
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &all));
+    let near = response
+        .hover_pos()
+        .and_then(|at| beats.iter().find(|(x, _)| (x - at.x).abs() < 14.0).map(|(_, what)| *what));
+    if let Some(what) = near {
+        response.on_hover_text(what);
+    }
+}
+
+/// One stop on the way to the internet.
+pub struct Station {
+    pub name: &'static str,
+    pub ok: bool,
+    pub ms: Option<f64>,
+}
+
+/// How many stops of a route are reached: up to the last that answered. One
+/// before it that didn't, such as a router ignoring pings, was passed.
+pub fn reached(stations: &[Station]) -> usize {
+    stations.iter().rposition(|s| s.ok).map_or(0, |last| last + 1)
+}
+
+/// The way a connection takes, stop by stop. It breaks after the last one
+/// that answered.
+pub fn route(ui: &mut Ui, ink: Color32, stations: &[Station]) {
+    let id = ui.next_auto_id();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 82.0), Sense::hover());
+    let painter = ui.painter_at(rect.expand(4.0));
+    let inset = 46.0f32.min(rect.width() / 12.0);
+    let step = (rect.width() - 2.0 * inset) / stations.len().saturating_sub(1).max(1) as f32;
+    let y = rect.top() + 40.0;
+    let at = |i: usize| egui::pos2(rect.left() + inset + step * i as f32, y);
+    let reach = reached(stations);
+    let drawn = motion::intro(ui.ctx(), id, motion::SLOW * 1.6) * stations.len() as f32;
+    for (i, s) in stations.iter().enumerate() {
+        let here = at(i);
+        if i > 0 {
+            let (from, to) = (at(i - 1) + Vec2::new(12.0, 0.0), here - Vec2::new(12.0, 0.0));
+            if i < reach {
+                let t = (drawn - i as f32 + 1.0).clamp(0.0, 1.0);
+                painter.line_segment([from, from + (to - from) * t], Stroke::new(3.0, ink));
+            } else {
+                painter.extend(egui::Shape::dashed_line(&[from, to], Stroke::new(2.0, ink), 5.0, 6.0));
+            }
+        }
+        if s.ok {
+            painter.circle_filled(here, 9.0, ink);
+        } else {
+            painter.circle_stroke(here, 9.0, Stroke::new(2.0, ink));
+            painter.text(here, Align2::CENTER_CENTER, icon::X, FontId::proportional(13.0), ink);
+        }
+        painter.text(
+            here - Vec2::new(0.0, 20.0),
+            Align2::CENTER_BOTTOM,
+            s.name,
+            theme::semibold(14.0),
+            ink,
+        );
+        let under = match (s.ok, s.ms) {
+            (true, Some(ms)) => format!("{ms:.0} ms"),
+            (true, None) => "Fine".into(),
+            (false, _) => "No answer".into(),
+        };
+        painter.text(
+            here + Vec2::new(0.0, 18.0),
+            Align2::CENTER_TOP,
+            under,
+            FontId::proportional(13.0),
+            ink,
+        );
+    }
+    let all: Vec<String> = stations
+        .iter()
+        .map(|s| format!("{}: {}", s.name, if s.ok { "answered" } else { "no answer" }))
+        .collect();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, all.join(", ")));
+}
+
+/// Every drive drawn to one scale: as wide as it is large, filled as far as
+/// it is used.
+pub fn drives_to_scale(ui: &mut Ui, drives: &[(String, u64, u64, Level)]) {
     let pal = p();
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.label(RichText::new(score.to_string()).font(theme::semibold(64.0)).color(color));
-        ui.label(RichText::new(format!("of 100, {}", grade.to_lowercase())).color(pal.text2));
-    });
+    let total: u64 = drives.iter().map(|d| d.1).sum();
+    if total == 0 {
+        return;
+    }
+    let id = ui.next_auto_id();
+    let gap = 6.0;
+    let room = ui.available_width() - gap * (drives.len() - 1) as f32;
+    // A small drive beside a huge one keeps enough width for its letter.
+    let least = 72.0f32.min(room / drives.len() as f32);
+    let spare = room - least * drives.len() as f32;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 92.0), Sense::hover());
+    let grow = motion::intro(ui.ctx(), id, motion::SLOW * 1.4);
+    let mut x = rect.left();
+    for (name, size, used, level) in drives {
+        let width = least + spare * (*size as f64 / total as f64) as f32;
+        let whole = Rect::from_min_size(egui::pos2(x, rect.top()), Vec2::new(width, 64.0));
+        let painter = ui.painter_at(whole);
+        painter.rect_filled(whole, CornerRadius::same(CONTROL_RADIUS), pal.subtle_strong);
+        let share = (*used as f64 / (*size).max(1) as f64) as f32;
+        // A drive with room is no state to report: it takes the accent.
+        let level = if *level == Level::Good { Level::Info } else { *level };
+        let (fill, ink) = theme::Palette::state(level);
+        let filled = Rect::from_min_size(whole.min, Vec2::new(width * share * grow, 64.0));
+        painter.rect_filled(filled, CornerRadius::same(CONTROL_RADIUS), fill);
+        ui.painter_at(filled).text(
+            whole.left_center() + Vec2::new(14.0, 0.0),
+            Align2::LEFT_CENTER,
+            name,
+            theme::semibold(22.0),
+            ink,
+        );
+        ui.painter_at(Rect::from_min_max(whole.min, egui::pos2(whole.right(), rect.bottom())))
+            .text(
+                egui::pos2(whole.left(), rect.bottom()),
+                Align2::LEFT_BOTTOM,
+                format!("{} free", pctools_core::format::format_bytes(size.saturating_sub(*used))),
+                FontId::proportional(13.0),
+                pal.text2,
+            );
+        x += width + gap;
+    }
+    let all: Vec<String> = drives.iter().map(|d| format!("{} {}% used", d.0, d.2 * 100 / d.1.max(1))).collect();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, all.join(", ")));
 }
 
 /// A spinner with a line of text, for anything running in the background.

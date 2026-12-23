@@ -1,61 +1,147 @@
-/* The direction is in docs/design.md: ink on white or the reverse, blue
-   for links, and one highlighter stroke for evidence. */
+/* The direction is in docs/design.md: the blue of Windows' stop screen, and
+   one highlighter stroke for the evidence. */
 :root {
   --sl-font: "Atkinson Hyperlegible Next Variable";
   --sl-font-mono: "Atkinson Hyperlegible Mono Variable";
-  --sl-color-accent-low: #15243f;
-  --sl-color-accent: #3d7bf0;
+  --stop-blue: #0a4fd0;
+  --marker: #ffd84a;
+  --sky: #17264f;
+  --radius: 6px;
+  --sl-color-accent-low: #17264f;
+  --sl-color-accent: #3f7cf5;
   --sl-color-accent-high: #a9c7ff;
   --sl-color-white: #ffffff;
-  --sl-color-gray-1: #ececec;
-  --sl-color-gray-2: #cccccc;
-  --sl-color-gray-3: #a0a0a0;
-  --sl-color-gray-4: #606060;
-  --sl-color-gray-5: #3a3a3a;
-  --sl-color-gray-6: #242424;
-  --sl-color-black: #161616;
-  --radius: 4px;
-  --label-column: 13rem;
-  --marker: #ffe04a;
+  --sl-color-gray-1: #e9eefb;
+  --sl-color-gray-2: #cdd6ec;
+  --sl-color-gray-3: #9fadcf;
+  --sl-color-gray-4: #5d6c94;
+  --sl-color-gray-5: #2c3b66;
+  --sl-color-gray-6: #16213f;
+  --sl-color-black: #0c1530;
 }
 :root[data-theme="light"] {
-  --sl-color-accent-low: #e3edff;
-  --sl-color-accent: #1a56c4;
-  --sl-color-accent-high: #12357a;
-  --sl-color-white: #111111;
-  --sl-color-gray-1: #222222;
-  --sl-color-gray-2: #3a3a3a;
-  --sl-color-gray-3: #5c5c5c;
-  --sl-color-gray-4: #8c8c8c;
-  --sl-color-gray-5: #d2d2d2;
-  --sl-color-gray-6: #f0f0f0;
-  --sl-color-gray-7: #f7f7f7;
+  --sky: #dfe9ff;
+  --sl-color-accent-low: #dfe9ff;
+  --sl-color-accent: #0a4fd0;
+  --sl-color-accent-high: #0a357f;
+  --sl-color-white: #0b1533;
+  --sl-color-gray-1: #1d2740;
+  --sl-color-gray-2: #35415f;
+  --sl-color-gray-3: #55617f;
+  --sl-color-gray-4: #8792ad;
+  --sl-color-gray-5: #ccd5e8;
+  --sl-color-gray-6: #edf2fc;
+  --sl-color-gray-7: #f6f8fd;
   --sl-color-black: #ffffff;
 }
 
+/* The home page: bands from edge to edge, their content in one column. */
 [data-has-hero] {
-  --sl-content-width: 68rem;
+  --sl-content-width: 72rem;
 }
-/* The name in the header is a name, not a link to press. */
+html[data-has-hero] {
+  overflow-x: clip;
+}
+[data-has-hero] .content-panel {
+  padding-block: 0;
+  border: 0;
+}
+[data-has-hero] .bleed {
+  margin-inline: calc(50% - 50vw);
+  padding-inline: max(1rem, calc(50vw - 36rem));
+}
+[data-has-hero] main {
+  padding-bottom: 0;
+}
+[data-has-hero] footer {
+  padding-bottom: 2rem;
+}
+[data-has-hero] .page > .header {
+  border: 0;
+  background: var(--stop-blue);
+}
+[data-has-hero] .header :is(.site-title, .version, .social-icons a, .right-group a, starlight-theme-select label) {
+  color: #fff;
+}
+[data-has-hero] .header .version {
+  border-color: rgb(255 255 255 / 0.5);
+}
 .site-title {
   color: var(--sl-color-white);
 }
-
+@media (max-width: 49.99rem) {
+  [data-has-hero] .header site-search button {
+    color: #fff;
+  }
+}
 .social-icons a,
 .right-group a {
   color: var(--sl-color-gray-2);
+}
+.wide {
+  margin-top: clamp(2rem, 4vw, 3.5rem) !important;
+}
+.pair {
+  display: grid;
+  gap: 2.5rem;
+  align-items: end;
+  margin-top: clamp(3rem, 6vw, 5rem) !important;
+}
+.pair img {
+  width: 100%;
+  height: auto;
+  border: 0 !important;
+}
+.split {
+  display: grid;
+  gap: 2.5rem;
+  margin-top: clamp(2rem, 4vw, 3.5rem) !important;
+}
+.split > * {
+  min-width: 0;
+  margin: 0 !important;
+}
+.split table {
+  margin-top: 0 !important;
+}
+@media (min-width: 60rem) {
+  .pair {
+    grid-template-columns: 1fr 1fr;
+    gap: 3.5rem;
+    align-items: start;
+  }
+  .pair figure {
+    display: flex;
+    align-items: end;
+    aspect-ratio: 948 / 194;
+  }
+  .split {
+    grid-template-columns: 1fr 1fr;
+    gap: 3.5rem;
+    align-items: start;
+  }
+  .split.news {
+    grid-template-columns: 1fr 1.6fr;
+  }
+}
+[data-has-hero] .bleed h3 {
+  margin-top: 1.5rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+[data-has-hero] .news h3:first-child {
+  margin-top: 0;
 }
 
 /* The one thing marked on a page: evidence. */
 mark {
   padding: 0.05em 0.2em;
-  color: #111;
+  color: #0b1533;
   background: var(--marker);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
 
-/* The main button is ink, so blue always means a link. */
 .btn,
 .sl-link-button.primary {
   display: inline-flex;
@@ -67,16 +153,13 @@ mark {
   border-radius: var(--radius) !important;
   font-weight: 700;
   text-decoration: none;
-  color: var(--sl-color-black) !important;
-  background: var(--sl-color-white);
+  color: #fff !important;
+  background: var(--stop-blue);
 }
 .btn:hover,
 .sl-link-button.primary:hover {
-  color: var(--sl-color-black) !important;
-  background: var(--sl-color-gray-2);
-}
-.btn:active {
-  background: var(--sl-color-gray-3);
+  color: #fff !important;
+  background: #0843b3;
 }
 @media (max-width: 30rem) {
   .btn {
@@ -113,14 +196,6 @@ mark {
     border: 0;
     padding: 0;
     background: none;
-  }
-  [data-has-hero] .sl-markdown-content td:nth-child(2):not(:last-child)::before {
-    content: "You see first: ";
-    color: var(--sl-color-gray-3);
-  }
-  [data-has-hero] .sl-markdown-content td:nth-child(3)::before {
-    content: "Getting it back: ";
-    color: var(--sl-color-gray-3);
   }
   [data-has-hero] .sl-markdown-content thead {
     display: none;

@@ -3,82 +3,114 @@ title: Windows maintenance and diagnostics
 description: PC Tools tells you what is wrong with a Windows PC and why, shows every change before it makes it, and can undo what it changed. One small native app, free and open source.
 template: splash
 hero:
-  title: Find out what's wrong with a Windows PC.
-  tagline: Windows writes down most of what goes wrong with it, in places nobody looks. PC Tools reads those records, tells you what they say in plain words, and shows you the evidence.
+  title: Windows says something went wrong. PC Tools says what.
+  tagline: It reads the crash dumps, logs and counters Windows keeps to itself, and tells you in plain words what they point at. Free and open source.
   actions:
     - text: Download PC Tools
       link: /download/
       variant: primary
-    - text: See what each page does
+    - text: See every page
       link: /pages/
       variant: secondary
 ---
 
-import Part from "../../components/Part.astro";
+import Band from "../../components/Band.astro";
 import Shot from "../../components/Shot.astro";
-import Latest from "../../components/Latest.astro";
+import TryUndo from "../../components/TryUndo.astro";
 import GetIt from "../../components/GetIt.astro";
 import dashboard from "../../assets/screens/dashboard.png";
 import dashboardLight from "../../assets/screens/dashboard-light.png";
 import uninstall from "../../assets/screens/uninstall.png";
 import uninstallLight from "../../assets/screens/uninstall-light.png";
+import route from "../../assets/screens/route.png";
+import routeLight from "../../assets/screens/route-light.png";
+import drives from "../../assets/screens/drives.png";
+import drivesLight from "../../assets/screens/drives-light.png";
+import meta from "../../generated/meta.json";
 
-<Part title="What's wrong with it?">
+<Band title="Every page opens with its verdict">
 
-Pick the one you came with. Each [guided check](/diagnose/) lists what it found, worst first, and also what it can't see.
-
-| The problem | What PC Tools reads |
-|---|---|
-| It starts slowly | Windows' own timing of each start, and the apps, drivers and services it blamed |
-| It crashes or freezes | Crash dumps and the event log, for the driver they point at |
-| The battery drains | Battery wear, how much it loses asleep, and what wakes it |
-| Updates fail | The update history, with each error code in words |
-| Games or video stutter | A 15-second measurement while you play |
-| Sound crackles or cuts out | The same measurement, and the sound devices and their drivers |
-| Wi-Fi keeps dropping | Each disconnect Windows logged, the signal and the channel |
-
+<div class="wide">
 <Shot
   dark={dashboard}
   light={dashboardLight}
-  alt="The Dashboard: a score of 50, one finding needing attention now and four worth looking at, each with a button to where it is dealt with"
-  caption="Not sure what's wrong? The Dashboard checks the whole PC and starts with the worst. Sample data; click to enlarge."
+  alt="The Dashboard: a red panel with a score of 50 and a line through the last seven days with three spikes, then a list of what to look at"
+  caption="The line is this PC's last seven days, and each beat is a crash. Sample data; click to enlarge."
 />
+</div>
 
-</Part>
+<div class="pair">
+<div>
 
-<Part title="What it changes, and how you get it back">
+<Shot dark={route} light={routeLight} alt="A line from this PC through the router, the internet and DNS to websites, with the time each took to answer" />
 
-Reading changes nothing. Before anything does change, you see exactly what, and nothing happens until you confirm it.
+### Where the connection breaks
 
-| | You see first | Getting it back |
-|---|---|---|
-| [Tweaks](/tweaks/), 67 of them | Every registry value | Undo restores the old values, and deletes those that weren't there |
-| [DNS servers](/network/) | The servers and the adapter | Undo restores what was set |
-| [Repairs](/repair/) | Each step | A restore point, made before the first step |
-| [Built-in apps](/software/) | What you lose without each | Its page in the Microsoft Store |
-| [Cleanups](/cleanup/), 16 of them | Every file | You can't. That is why there is a preview |
+[Network](/network/) asks every stop on the way out, all at once. If one doesn't answer, the line stops there.
 
-It never switches off Defender, SmartScreen, the firewall, User Account Control, BitLocker or Windows Update. It has no account and no telemetry, and nothing keeps running once you close it, except a cleanup you schedule yourself. [Every address it can contact is listed.](/safety/)
+</div>
+<div>
 
-</Part>
+<Shot dark={drives} light={drivesLight} alt="Two drives drawn as wide as they are large and filled as far as they are used" />
 
-<Latest version="0.11.0">
+### Your drives, to scale
 
-**[Uninstall](/software/)** runs a program's own uninstaller, waits until it is really gone, and lists what it left behind with the reason each thing was matched. What you tick goes to a quarantine you can put back.
+[Storage](/storage/) reads a whole NTFS drive in seconds as administrator, and says when a drive will be full at its recent pace.
 
+</div>
+</div>
+
+</Band>
+
+<Band title="See it first. Take it back after.">
+
+<div class="split">
+<TryUndo />
+<div>
+
+| What it changes | How you get it back |
+|---|---|
+| [Tweaks](/tweaks/), 67 of them | Undo restores the old values, and deletes those that weren't there |
+| [DNS servers](/network/) | Undo restores what was set |
+| [Repairs](/repair/) | A restore point, made before the first step |
+| [Built-in apps](/software/) | Its page in the Microsoft Store |
+| [Cleanups](/cleanup/), 16 of them | You can't. The preview lists every file before anything goes |
+
+It never switches off Defender, SmartScreen, the firewall, User Account Control, BitLocker or Windows Update. No account, no telemetry, and nothing running once you close it, except a cleanup you schedule yourself. [Every address it can contact is listed.](/safety/)
+
+</div>
+</div>
+
+</Band>
+
+<Band title={meta.next === "0.11.0" ? "Coming in 0.11.0" : "New in 0.11.0"} tone="sky">
+
+<div class="split news">
+<div>
+
+### [Uninstall](/software/) that finishes the job
+
+It runs a program's own uninstaller, waits until it is really gone, and lists what it left behind with the reason for each. What you tick goes to a quarantine you can put back.
+
+### [Technician mode](/technician/)
+
+Runs from a USB stick for several PCs. Reports stay on the stick, and each owner gets a page they can read.
+
+### [Privacy](/diagnose/#privacy)
+
+Which apps last used the camera, the microphone and your location, and what each browser extension may do.
+
+</div>
 <Shot
   dark={uninstall}
   light={uninstallLight}
   alt="The Uninstall tab: a removed program and four things it left behind, two of them ticked"
   caption="Only what is certainly the program's own starts out ticked. Sample data."
 />
+</div>
 
-**[Technician mode](/technician/)** runs from a USB stick for several PCs. The reports stay on the stick, and each owner gets a page they can read.
+</Band>
 
-**[Privacy](/diagnose/#privacy)** shows which apps last used the camera, the microphone and your location, and what each browser extension is allowed to do.
-
-</Latest>
-
-<Part title="Download">
+<Band title="One file. Nothing to install." tone="stop">
   <GetIt />
-</Part>
+</Band>

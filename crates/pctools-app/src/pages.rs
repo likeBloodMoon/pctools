@@ -131,49 +131,70 @@ fn hero_findings(findings: &[Finding]) -> (Vec<&Finding>, usize) {
 pub fn dashboard(app: &mut PcToolsApp, ui: &mut Ui) {
     ui::page_header(ui, "Dashboard", "How this PC is doing, and why.");
     with_report(app, ui, |app, ui, report| {
-        let pal = p();
-
         let mut go = None;
-        // The report's first lines: the finding, the score, what to do next.
-        ui.horizontal(|ui| {
-            ui::score(ui, report.score, report.grade.label(), widgets::score_color(report.score));
-            ui.add_space(28.0);
-            ui.vertical(|ui| {
-                ui.add_space(8.0);
-                ui.label(RichText::new(&report.summary).font(theme::semibold(22.0)).color(pal.text));
-                let host = if report.computer_name.is_empty() {
-                    "This PC".to_string()
-                } else {
-                    report.computer_name.clone()
-                };
-                let mut line = format!("{host} · checked at {}", report.generated.format("%H:%M"));
-                // A report read back from earlier takes no measurable time.
-                if report.duration_ms >= 100 {
-                    line.push_str(&format!(" · took {:.1} s", report.duration_ms as f64 / 1000.0));
-                }
-                ui::secondary(ui, &line);
-                if report.sections_read < report.sections_total {
+        // What was found, on the colour of its state, over the PC's week.
+        let level = widgets::score_level(report.score);
+        ui::verdict(ui, level, |ui, ink| {
+            ui.horizontal(|ui| {
+                let number = ui.painter().layout_no_wrap(report.score.to_string(), theme::semibold(104.0), ink);
+                // The line box leaves a lot of air above and under figures.
+                let (rect, r) = ui.allocate_exact_size(egui::vec2(number.size().x, 92.0), egui::Sense::hover());
+                ui.painter()
+                    .galley(rect.center() - number.size() / 2.0 - egui::vec2(0.0, 2.0), number, ink);
+                let said = format!("{} of 100, {}", report.score, report.grade.label());
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &said));
+                ui.add_space(20.0);
+                ui.vertical(|ui| {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(&report.summary).font(theme::semibold(24.0)).color(ink)).wrap());
+                    let host = if report.computer_name.is_empty() {
+                        "This PC"
+                    } else {
+                        &report.computer_name
+                    };
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(
-                            RichText::new(format!("Based on {} of {} checks.", report.sections_read, report.sections_total))
-                                .small()
-                                .color(pal.caution),
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        let line = format!(
+                            "{host} is in {} shape. Checked at {}.",
+                            report.grade.label().to_lowercase(),
+                            report.generated.format("%H:%M")
                         );
-                        if ui::link(ui, "See what couldn't be read").clicked() {
-                            go = Some(Target::HealthRow(UNREAD));
+                        ui.label(RichText::new(line).color(ink));
+                        if report.sections_read < report.sections_total {
+                            let text = format!("Based on {} of {} checks.", report.sections_read, report.sections_total);
+                            let r = ui.add(egui::Button::new(RichText::new(text).color(ink).underline()).frame(false));
+                            if r.on_hover_text("See what couldn't be read").clicked() {
+                                go = Some(Target::HealthRow(UNREAD));
+                            }
                         }
                     });
-                }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if ui::primary_button(ui, "Clean up").clicked() {
-                        app.page = Page::Maintenance;
-                    }
-                    if ui::button(ui, "Check again").clicked() {
-                        app.refresh_health(ui.ctx());
-                    }
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui::verdict_button(ui, level, true, "Clean up").clicked() {
+                            app.page = Page::Maintenance;
+                        }
+                        if ui::verdict_button(ui, level, false, "Check again").clicked() {
+                            app.refresh_health(ui.ctx());
+                        }
+                    });
                 });
             });
+            if let Some(events) = &report.events {
+                let now = report.generated;
+                let beats: Vec<(f32, String)> = events
+                    .crashes
+                    .iter()
+                    .filter_map(|c| c.time)
+                    .map(|t| {
+                        let ago = (now - t).num_seconds().max(0) as f32 / 86_400.0;
+                        (ago, format!("Crashed or lost power: {}", pctools_core::format::date_time(&t)))
+                    })
+                    .collect();
+                use chrono::Timelike;
+                ui.add_space(12.0);
+                let today = now.num_seconds_from_midnight() as f32 / 86_400.0;
+                ui::pulse(ui, ink, events.days.clamp(1, 14), now.date_naive(), today, &beats);
+            }
         });
         ui.add_space(6.0);
 
@@ -362,6 +383,13 @@ pub fn storage(app: &mut PcToolsApp, ui: &mut Ui) {
     if let Some(report) = app.health.done() {
         let report = report.clone();
         ui::section(ui, "Drives");
+        let scale: Vec<_> = report
+            .disk_space
+            .iter()
+            .map(|d| (d.drive.clone(), d.size, d.used, widgets::pressure_level(d.pressure)))
+            .collect();
+        ui::drives_to_scale(ui, &scale);
+        ui.add_space(12.0);
         let logger = Arc::clone(&app.logger);
         crate::drives::rows(&mut app.drives, ui, &report, &app.disk_history, app.is_admin, &logger);
     }
@@ -884,36 +912,33 @@ fn health_hero(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport, go: &mu
     let pal = p();
     let (findings, notes) = hero_findings(&report.findings);
     let worst = findings.first().map(|f| widgets::severity_level(f.severity));
-    ui::card(ui, |ui| {
+    ui::verdict(ui, worst.unwrap_or(Level::Good), |ui, ink| {
         ui.horizontal(|ui| {
-            let (glyph, color) = match worst {
-                Some(l) => (l.icon(), l.color()),
-                None => (icon::CHECK_CIRCLE, pal.good),
-            };
-            ui.label(RichText::new(glyph).size(30.0).color(color));
             ui::beside_controls(
                 ui,
                 |ui| {
                     // The Dashboard's sentence and the sidebar's count say the same.
-                    ui.label(RichText::new(&report.summary).font(theme::semibold(16.0)).color(pal.text));
-                    ui::caption(ui, &format!("Checked at {}", report.generated.format("%H:%M")));
+                    ui.label(RichText::new(&report.summary).font(theme::semibold(24.0)).color(ink));
+                    ui.label(RichText::new(format!("Checked at {}", report.generated.format("%H:%M"))).color(ink));
                 },
                 |ui| {
-                    if ui::button(ui, "Check again").clicked() {
+                    if ui::verdict_button(ui, worst.unwrap_or(Level::Good), false, "Check again").clicked() {
                         app.refresh_health(ui.ctx());
                     }
                 },
             );
         });
+    });
+    if findings.is_empty() && notes == 0 {
+        return;
+    }
+    ui.add_space(8.0);
+    ui::card(ui, |ui| {
         const SHOWN: usize = 4;
-        if !findings.is_empty() {
-            ui.add_space(10.0);
-        }
         for (i, f) in findings.iter().take(SHOWN).enumerate() {
             let level = widgets::severity_level(f.severity);
             ui.push_id(("worst", i), |ui| {
                 ui.horizontal(|ui| {
-                    ui.add_space(40.0);
                     ui.label(RichText::new(level.icon()).color(level.color()));
                     ui::beside_controls(
                         ui,
@@ -942,7 +967,6 @@ fn health_hero(app: &mut PcToolsApp, ui: &mut Ui, report: &HealthReport, go: &mu
         };
         if let Some(rest) = rest {
             ui.horizontal(|ui| {
-                ui.add_space(40.0);
                 if ui::link(ui, &rest).clicked() {
                     *go = Some(Target::Page(Page::Dashboard));
                 }

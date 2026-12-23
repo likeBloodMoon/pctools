@@ -169,6 +169,19 @@ impl Palette {
             .unwrap_or(Color32::TRANSPARENT)
     }
 
+    /// A verdict's panel: a solid field in the colour of its state, and the
+    /// ink on it. The same in both themes, so a red page is red anywhere.
+    pub fn state(level: crate::ui::Level) -> (Color32, Color32) {
+        use crate::ui::Level;
+        let rgb = Color32::from_rgb;
+        match level {
+            Level::Good => (rgb(0x1B, 0x7A, 0x3D), Color32::WHITE),
+            Level::Caution => (rgb(0xFF, 0xC5, 0x3D), rgb(0x1A, 0x1A, 0x1A)),
+            Level::Bad => (rgb(0xC9, 0x2A, 0x2F), Color32::WHITE),
+            Level::Info | Level::Neutral => (rgb(0x0A, 0x4F, 0xD0), Color32::WHITE),
+        }
+    }
+
     /// A primary button's fill while hovered or pressed.
     pub fn primary_hover(&self) -> Color32 {
         self.accent_fill.lerp_to_gamma(self.on_accent, 0.12)
@@ -541,6 +554,17 @@ mod tests {
                 pairs.push((format!("text on a {t} InfoBar on {s}"), pal.text, bar));
                 pairs.push((format!("text2 on a {t} InfoBar on {s}"), pal.text2, bar));
             }
+        }
+        // A verdict's panel, its inverted button and that button hovered.
+        for level in [
+            crate::ui::Level::Good,
+            crate::ui::Level::Caution,
+            crate::ui::Level::Bad,
+            crate::ui::Level::Info,
+        ] {
+            let (fill, ink) = Palette::state(level);
+            pairs.push((format!("text on a {level:?} panel"), ink, fill));
+            pairs.push((format!("{level:?} panel's hovered button"), fill, ink.lerp_to_gamma(fill, 0.08)));
         }
         // Primary buttons.
         pairs.push(("on_accent on a primary button".into(), pal.on_accent, pal.accent_fill));

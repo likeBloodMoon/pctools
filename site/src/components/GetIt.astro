@@ -4,26 +4,42 @@ import meta from "../generated/meta.json";
 const latest = "https://github.com/likeBloodMoon/pctools/releases/latest/download";
 ---
 
-<p>
-  Version {meta.version}, for 64-bit Windows 10 and 11. Each is a single file with nothing to install.
-</p>
-<div class="row">
-  <a class="btn" href={`${latest}/pctools.exe`}>Download pctools.exe</a>
-  <a href={`${latest}/pctools-cli.exe`}>pctools-cli.exe, for the command line</a>
+<div class="get">
+  <div class="row">
+    <a class="btn" href={`${latest}/pctools.exe`}>Download pctools.exe</a>
+    <a href={`${latest}/pctools-cli.exe`}>pctools-cli.exe, for the command line</a>
+  </div>
+  <p>
+    Version {meta.version}, for 64-bit Windows 10 and 11.{" "}
+    {meta.next && `Version ${meta.next}, shown on this page, isn't out yet. `}Windows may warn about the file, because it isn't signed yet. <a href="/download/"
+      >What the warning means, checksums and Scoop</a
+    >
+  </p>
 </div>
-<p>
-  Windows may warn about it, because the file isn't signed yet. <a href="/download/">What the warning means, checksums and Scoop</a>
-</p>
 
 <style>
-  p {
-    margin: 0;
+  .get {
+    margin-top: 2rem;
+  }
+  .get a:not(.btn) {
+    color: #fff;
+  }
+  .get .btn {
+    color: var(--stop-blue) !important;
+    background: #fff;
+  }
+  .get .btn:hover {
+    background: #dfe9ff;
   }
   .row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem 1.5rem;
-    margin: 1.25rem 0 !important;
+  }
+  p {
+    max-width: 40rem;
+    margin: 1.75rem 0 0;
+    color: #fff;
   }
 </style>
