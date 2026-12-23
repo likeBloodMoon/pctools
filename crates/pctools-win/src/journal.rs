@@ -116,6 +116,7 @@ impl Undoer<'_> {
                     "Opened its Microsoft Store page. Press Get there to install it again.".into(),
                 )
             }
+            Undo::Quarantine { session } => crate::uninstall::put_back(session),
             Undo::Schedule { profile } => match crate::schedule::remove(profile) {
                 Ok(()) => done(Status::Success, format!("The schedule for {profile} is removed.")),
                 Err(err) => done(Status::Failed, err),

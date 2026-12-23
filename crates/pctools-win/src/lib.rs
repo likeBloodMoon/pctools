@@ -26,6 +26,7 @@ pub mod sleep;
 pub mod snapshot;
 pub mod storage;
 pub mod technician;
+pub mod uninstall;
 pub mod updates;
 pub mod winget;
 pub mod winspace;

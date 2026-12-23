@@ -42,6 +42,7 @@ pub mod software;
 pub mod steps;
 pub mod technician;
 pub mod tweaks;
+pub mod uninstall;
 pub mod usage;
 pub mod winspace;
 
