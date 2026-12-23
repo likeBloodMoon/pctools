@@ -257,6 +257,12 @@ fn edge_goes_and_comes_back() {
         uninstall::plan(&edge, true)
     );
     let size = std::fs::metadata(&exe).unwrap().len();
+
+    // Where Edge's own uninstaller agrees, as here, the recipe never gets to
+    // quarantine. So first the same items through it and back.
+    edge_through_quarantine(&PathBuf::from(&x86).join(r"Microsoft\Edge"));
+    assert_eq!(std::fs::metadata(&exe).unwrap().len(), size);
+
     let outcome = remove(&edge);
     println!("{outcome:?}");
     assert!(outcome.removed(), "{outcome:?}");
@@ -272,4 +278,82 @@ fn edge_goes_and_comes_back() {
     assert_eq!(r.status, pctools_core::action::Status::Success, "{}", r.detail);
     assert_eq!(std::fs::metadata(&exe).unwrap().len(), size);
     assert_eq!(uninstall::programs().unwrap().iter().any(|p| p.key == "Microsoft Edge"), had_entry);
+}
+
+fn edge_through_quarantine(folder: &Path) {
+    use pctools_core::uninstall::leftovers::{Evidence, Kind, Leftover};
+    use pctools_core::uninstall::quarantine::{Hive, Item};
+    use pctools_core::uninstall::recipe::EDGE_KEYS;
+    let reg = |key: &str, view32: bool| {
+        let out = std::process::Command::new("reg")
+            .args(["query", &format!(r"HKLM\{key}"), "/s", if view32 { "/reg:32" } else { "/reg:64" }])
+            .output()
+            .unwrap();
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let files = || {
+        let mut all = Vec::new();
+        let mut dirs = vec![folder.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let m = e.metadata().unwrap();
+                if m.is_dir() {
+                    dirs.push(e.path());
+                }
+                all.push((e.path(), m.len()));
+            }
+        }
+        all.sort();
+        all
+    };
+    let mut keys = Vec::new();
+    for key in EDGE_KEYS {
+        for view32 in [false, true] {
+            if view32 && key.starts_with(r"SOFTWARE\Classes") {
+                continue;
+            }
+            if let Some(text) = reg(key, view32) {
+                keys.push((key, view32, text));
+            }
+        }
+    }
+    let before = files();
+    println!("Edge: {} files and folders, {} registry keys", before.len(), keys.len());
+    assert!(before.len() > 50 && keys.len() > 3);
+    let item = |path: String, kind, item| Leftover {
+        path,
+        kind,
+        evidence: Evidence::Certain,
+        reason: String::new(),
+        bytes: 0,
+        has_documents: false,
+        item: Some(item),
+    };
+    let path = folder.to_string_lossy().into_owned();
+    let mut chosen = vec![item(path.clone(), Kind::Folder, Item::Path { path })];
+    for (key, view32, _) in &keys {
+        let key = Item::Key {
+            hive: Hive::LocalMachine,
+            path: key.to_string(),
+            view32: *view32,
+        };
+        chosen.push(item(format!("{key:?}"), Kind::RegistryKey, key));
+    }
+    let (r, undo) = uninstall::clear("Microsoft Edge", &chosen, &Steps::echoing());
+    println!("{:?} {}", r.status, r.detail);
+    assert_eq!(r.status, pctools_core::action::Status::Success, "{}", r.detail);
+    assert!(!folder.exists());
+    for (key, view32, _) in &keys {
+        assert!(reg(key, *view32).is_none(), "{key} is still there");
+    }
+    let Some(Undo::Quarantine { session }) = undo else {
+        panic!("no way back");
+    };
+    let r = uninstall::put_back(&session);
+    println!("{:?} {}", r.status, r.detail);
+    assert_eq!(r.status, pctools_core::action::Status::Success, "{}", r.detail);
+    assert_eq!(files(), before);
+    for (key, view32, text) in &keys {
+        assert_eq!(reg(key, *view32).as_ref(), Some(text), "{key}");
+    }
 }

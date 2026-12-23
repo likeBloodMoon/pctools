@@ -10,6 +10,8 @@ Each app update opens into what winget knows about the new version (publisher, l
 
 **App updates** come from winget, Windows' own package manager, so each app updates silently with its own installer. winget prints its list as a table that cuts long ids short. PC Tools reads that table by position in any display language, then fills in shortened ids from `winget export` when only one id fits. An app whose id is still unclear is listed but can't be ticked; update it from the app itself.
 
+<img src="images/uninstall.png" alt="The Uninstall tab with what a removed program left behind" width="820">
+
 **Uninstall** lists every installed program, desktop and Store, with its size, when it was installed and when you last opened it. Show only the large ones, the ones you haven't opened for six months, or the ones that are gone and still listed. Tick one or several and press Preview uninstall: the plan names the exact command for each.
 
 1. PC Tools runs the program's own uninstaller, without a window where its installer has a documented switch for that, and with its own window otherwise. It never guesses a switch.
