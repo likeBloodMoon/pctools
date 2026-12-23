@@ -284,9 +284,10 @@ pub struct RealKeys;
 
 impl Keys for RealKeys {
     fn key_exists(&self, hive: Hive, path: &str, view32: bool) -> bool {
-        RegKey::predef(predef(hive))
+        // One that may not be read is there all the same.
+        !RegKey::predef(predef(hive))
             .open_subkey_with_flags(path, KEY_READ | view(view32))
-            .is_ok()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     }
 
     /// With Windows' own `reg export`, so the file is one people know.

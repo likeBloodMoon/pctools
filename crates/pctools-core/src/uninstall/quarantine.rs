@@ -88,6 +88,18 @@ pub fn refused(item: &Item, roots: &Roots) -> bool {
     }
 }
 
+/// Whether the item is no longer there, because it went with another one: a
+/// file inside a folder, or a key Windows shows in both registry views.
+pub fn gone(item: &Item, keys: &dyn Keys) -> bool {
+    match item {
+        Item::Path { path } => std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+        Item::Key { hive, path, view32 } => !keys.key_exists(*hive, path, *view32),
+        Item::Value { hive, path, view32, name } => {
+            matches!(keys.read_value(*hive, path, *view32, name), Ok(None))
+        }
+    }
+}
+
 /// The path with every link followed, for as much of it as exists.
 fn resolved(path: &str) -> Option<String> {
     let path = Path::new(path);
@@ -791,6 +803,28 @@ mod tests {
         std::fs::write(&file, good).unwrap();
         assert!(loaded.restore_all(&rules).is_empty());
         assert_eq!(*memory.0.borrow(), before);
+    }
+
+    #[test]
+    fn what_went_with_something_else_is_gone() {
+        let base = scratch("gone");
+        let file = base.join("App").join("a.txt");
+        std::fs::create_dir_all(base.join("App")).unwrap();
+        std::fs::write(&file, b"a").unwrap();
+        let memory = Memory::default();
+        memory.0.borrow_mut().insert(r"Software\App".into(), String::new());
+        let path = Item::Path {
+            path: file.to_string_lossy().into_owned(),
+        };
+        let key = |path: &str| Item::Key {
+            hive: Hive::CurrentUser,
+            path: path.into(),
+            view32: true,
+        };
+        assert!(!gone(&path, &memory) && !gone(&key(r"Software\App"), &memory));
+        std::fs::remove_dir_all(base.join("App")).unwrap();
+        assert!(gone(&path, &memory) && gone(&key(r"Software\Other"), &memory));
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

@@ -303,6 +303,10 @@ pub fn clear(program: &str, chosen: &[Leftover], steps: &Steps) -> (ActionResult
     with_rules(|rules| {
         for l in chosen.iter().filter(|l| l.movable()) {
             let Some(item) = l.item.clone() else { continue };
+            if quarantine::gone(&item, rules.keys) {
+                steps.line(&format!("Already gone: {}", l.path));
+                continue;
+            }
             match session.take(item, &l.path, rules) {
                 Ok(()) => {
                     steps.line(&format!("Moved to quarantine: {}", l.path));
