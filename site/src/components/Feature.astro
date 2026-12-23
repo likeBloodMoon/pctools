@@ -2,6 +2,7 @@
 // One feature on the landing page: words beside the screen they describe.
 import { Image } from "astro:assets";
 import type { ImageMetadata } from "astro";
+import meta from "../generated/meta.json";
 
 interface Props {
   title: string;
@@ -11,13 +12,16 @@ interface Props {
   link: string;
   points: string[];
   flip?: boolean;
+  /** The version that brings it; marked while that one isn't released. */
+  since?: string;
 }
-const { title, image, alt, href, link, points, flip = false } = Astro.props;
+const { title, image, alt, href, link, points, flip = false, since } = Astro.props;
 ---
 
 <section class:list={["feature", { flip }]}>
   <div class="words">
     <h2>{title}</h2>
+    {since && since === meta.next && <p class="soon">Comes with version {since}</p>}
     <p class="lede"><slot /></p>
     <ul>{points.map((p) => <li set:html={p} />)}</ul>
     <a class="more" href={href}>{link}</a>
@@ -28,6 +32,12 @@ const { title, image, alt, href, link, points, flip = false } = Astro.props;
 </section>
 
 <style>
+  .soon {
+    margin: 0.4rem 0 0 !important;
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+    color: var(--sl-color-gray-2);
+  }
   .feature {
     display: grid;
     gap: 1.5rem;

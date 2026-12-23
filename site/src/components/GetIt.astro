@@ -11,6 +11,11 @@ const latest = "https://github.com/likeBloodMoon/pctools/releases/latest/downloa
       Version {meta.version} for 64-bit Windows 10 and 11. One file, nothing to install, and nothing changes until you've
       seen a preview.
     </p>
+    {meta.next && (
+      <p>
+        This page already shows {meta.next}, which isn't released yet. <a href="/changelog/">What it adds</a>
+      </p>
+    )}
   </div>
   <div class="row">
     <a class="btn primary" href={`${latest}/pctools.exe`}>pctools.exe <small>the app</small></a>
