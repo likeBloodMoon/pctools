@@ -134,9 +134,10 @@ pub(crate) fn query<T: DeserializeOwned>(connection: &WMIConnection, wql: &str) 
     connection.raw_query(wql).with_context(|| format!("WMI query failed: {wql}"))
 }
 
-/// A Windows feature's state in DISM's words. WMI answers this without
-/// administrator rights, which DISM doesn't.
-pub(crate) fn features() -> Result<Vec<pctools_core::dism_table::Row>> {
+/// Every Windows feature and its state. WMI answers in about a second and
+/// without administrator rights; DISM needs both more time and those.
+pub(crate) fn features() -> Result<Vec<(String, pctools_core::classic::State)>> {
+    use pctools_core::classic::State;
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "PascalCase")]
     struct Feature {
@@ -146,15 +147,14 @@ pub(crate) fn features() -> Result<Vec<pctools_core::dism_table::Row>> {
     let all: Vec<Feature> = query_in(r"root\cimv2", "SELECT Name, InstallState FROM Win32_OptionalFeature")?;
     Ok(all
         .into_iter()
-        .map(|f| pctools_core::dism_table::Row {
-            name: f.name,
-            state: match f.install_state {
-                1 => "Enabled",
-                2 => "Disabled",
-                3 => "Disabled with Payload Removed",
-                _ => "Unknown",
-            }
-            .into(),
+        .map(|f| {
+            let state = match f.install_state {
+                1 => State::Here,
+                // Disabled, and disabled with its files removed.
+                2 | 3 => State::Off,
+                _ => State::Unknown("Windows doesn't know its state.".into()),
+            };
+            (f.name, state)
         })
         .collect())
 }

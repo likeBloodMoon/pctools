@@ -66,16 +66,12 @@ fn a_component_comes_back_and_goes_again() {
         return;
     }
     let features = || {
-        pctools_win::process::run_hidden(
-            "dism.exe",
-            &["/English", "/Online", "/Get-Features", "/Format:Table"],
-            std::time::Duration::from_secs(120),
-        )
-        .map(|o| pctools_core::dism_table::parse(&o.stdout))
-        .unwrap()
-        .into_iter()
-        .filter(|r| r.name == "DirectPlay" || r.name == "LegacyComponents")
-        .collect::<Vec<_>>()
+        ["DirectPlay", "LegacyComponents"].map(|name| {
+            let name = format!("/FeatureName:{name}");
+            let args = ["/English", "/Online", "/Get-FeatureInfo", &name];
+            let out = pctools_win::process::run_hidden("dism.exe", &args, std::time::Duration::from_secs(120)).unwrap();
+            out.stdout.lines().find(|l| l.starts_with("State")).unwrap().to_string()
+        })
     };
     let before = features();
     assert_eq!(entry("directplay").state, State::Off);

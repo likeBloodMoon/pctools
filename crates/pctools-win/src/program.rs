@@ -40,7 +40,7 @@ fn windows_kind() -> Kind {
 
 /// Whether .NET Framework 3.5 and DirectPlay are here.
 fn installed() -> (Option<bool>, Option<bool>) {
-    use pctools_core::classic::{State, component_state};
+    use pctools_core::classic::State;
     use pctools_core::tweaks::{Hive, Registry, Value};
     let net35 = crate::WinRegistry
         .get(Hive::Machine, r"SOFTWARE\Microsoft\NET Framework Setup\NDP\v3.5", "Install")
@@ -49,11 +49,11 @@ fn installed() -> (Option<bool>, Option<bool>) {
     #[cfg(windows)]
     let features = crate::windows::features().unwrap_or_default();
     #[cfg(not(windows))]
-    let features: Vec<pctools_core::dism_table::Row> = Vec::new();
+    let features: Vec<(String, State)> = Vec::new();
     let directplay = features
         .iter()
-        .find(|f| f.name == "DirectPlay")
-        .map(|f| component_state(&f.state) == State::Here);
+        .find(|(name, _)| name == "DirectPlay")
+        .map(|(_, state)| *state == State::Here);
     (net35, directplay)
 }
 

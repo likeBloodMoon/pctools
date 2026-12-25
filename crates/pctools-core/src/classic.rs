@@ -9,8 +9,6 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::dism_table::Row;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Group {
@@ -70,8 +68,8 @@ pub enum How {
         settings: &'static str,
         next: &'static str,
     },
-    /// An optional component: the name DISM lists it by without its version,
-    /// or a Windows feature. `parent` is switched on with a feature, and off
+    /// An optional component: a capability by its full name, or a Windows
+    /// feature where there is no such capability. `parent` is switched on with a feature, and off
     /// again with it if PC Tools switched it on.
     Component {
         capability: &'static str,
@@ -166,7 +164,7 @@ pub const ITEMS: &[Item] = &[
         what: "The Windows 7 player, with CD ripping, burning and the old library.",
         group: Group::Optional,
         how: How::Component {
-            capability: "Media.WindowsMediaPlayer",
+            capability: "Media.WindowsMediaPlayer~~~~0.0.12.0",
             feature: "WindowsMediaPlayer",
             parent: "",
             files: &[
@@ -181,7 +179,7 @@ pub const ITEMS: &[Item] = &[
         title: "Steps Recorder",
         what: "Records what you click as a page of screenshots, to show someone a problem. Microsoft plans to remove it.",
         group: Group::Optional,
-        how: component("App.StepsRecorder", &[r"%SystemRoot%\System32\psr.exe"]),
+        how: component("App.StepsRecorder~~~~0.0.1.0", &[r"%SystemRoot%\System32\psr.exe"]),
         open: r"%SystemRoot%\System32\psr.exe",
     },
     Item {
@@ -189,7 +187,7 @@ pub const ITEMS: &[Item] = &[
         title: "XPS Viewer",
         what: "Opens and signs XPS and OXPS documents.",
         group: Group::Optional,
-        how: component("XPS.Viewer", &[r"%SystemRoot%\System32\xpsrchvw.exe"]),
+        how: component("XPS.Viewer~~~~0.0.1.0", &[r"%SystemRoot%\System32\xpsrchvw.exe"]),
         open: r"%SystemRoot%\System32\xpsrchvw.exe",
     },
     Item {
@@ -197,7 +195,7 @@ pub const ITEMS: &[Item] = &[
         title: "Windows Fax and Scan",
         what: "Scans from older scanners, and sends faxes with a fax modem.",
         group: Group::Optional,
-        how: component("Print.Fax.Scan", &[r"%SystemRoot%\System32\WFS.exe"]),
+        how: component("Print.Fax.Scan~~~~0.0.1.0", &[r"%SystemRoot%\System32\WFS.exe"]),
         open: r"%SystemRoot%\System32\WFS.exe",
     },
     Item {
@@ -206,7 +204,7 @@ pub const ITEMS: &[Item] = &[
         what: "The old script editor for Windows PowerShell 5.1.",
         group: Group::Optional,
         how: component(
-            "Microsoft.Windows.PowerShell.ISE",
+            "Microsoft.Windows.PowerShell.ISE~~~~0.0.1.0",
             &[r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell_ise.exe"],
         ),
         open: r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell_ise.exe",
@@ -375,7 +373,7 @@ impl State {
     }
 }
 
-/// What DISM or WMI calls the state of a component.
+/// What DISM calls the state of a component.
 pub fn component_state(word: &str) -> State {
     match word.trim().to_ascii_lowercase().as_str() {
         "installed" | "enabled" => State::Here,
@@ -392,7 +390,6 @@ pub fn component_state(word: &str) -> State {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Part {
-    /// Its full name, with the version Windows has.
     Capability(String),
     Feature(String),
 }
@@ -403,24 +400,6 @@ impl Part {
             Part::Capability(n) | Part::Feature(n) => n,
         }
     }
-}
-
-/// Looks an item's component up in DISM's two lists. The capability wins:
-/// where Windows lists both, the feature is only a switch inside it.
-pub fn lookup(capability: &str, feature: &str, capabilities: &[Row], features: &[Row]) -> Option<(Part, State)> {
-    let cap = capabilities.iter().find(|r| {
-        !capability.is_empty()
-            && r.name
-                .split_once('~')
-                .is_some_and(|(name, _)| name.eq_ignore_ascii_case(capability))
-    });
-    if let Some(r) = cap {
-        return Some((Part::Capability(r.name.clone()), component_state(&r.state)));
-    }
-    let f = features
-        .iter()
-        .find(|r| !feature.is_empty() && r.name.eq_ignore_ascii_case(feature))?;
-    Some((Part::Feature(f.name.clone()), component_state(&f.state)))
 }
 
 pub const NOT_OFFERED: &str = "This version of Windows doesn't offer it.";
@@ -599,15 +578,6 @@ pub fn copy_into(found: &Found, dir: &Path) -> std::io::Result<PathBuf> {
 mod tests {
     use super::*;
 
-    fn rows(list: &[(&str, &str)]) -> Vec<Row> {
-        list.iter()
-            .map(|(name, state)| Row {
-                name: (*name).into(),
-                state: (*state).into(),
-            })
-            .collect()
-    }
-
     #[test]
     fn the_list_is_sound() {
         let mut ids: Vec<_> = ITEMS.iter().map(|i| i.id).collect();
@@ -629,34 +599,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn components_are_found_by_name_whatever_their_version() {
-        let caps = rows(&[
-            ("Microsoft.Windows.PowerShell.ISE~~~~0.0.1.0", "Installed"),
-            ("XPS.Viewer~~~~0.0.1.0", "Not Present"),
-        ]);
-        let feats = rows(&[
-            ("DirectPlay", "Disabled"),
-            ("NetFx3", "Disabled with Payload Removed"),
-            ("WindowsMediaPlayer", "Enabled"),
-        ]);
-        assert_eq!(
-            lookup("XPS.Viewer", "", &caps, &feats),
-            Some((Part::Capability("XPS.Viewer~~~~0.0.1.0".into()), State::Off))
-        );
-        assert_eq!(
-            lookup("", "NetFx3", &caps, &feats),
-            Some((Part::Feature("NetFx3".into()), State::Off))
-        );
-        assert_eq!(
-            lookup("Media.WindowsMediaPlayer", "WindowsMediaPlayer", &caps, &feats).map(|r| r.1),
-            Some(State::Here),
-            "Windows 10 has it as a feature only"
-        );
-        assert_eq!(lookup("Print.Fax.Scan", "", &caps, &feats), None);
-        assert_eq!(lookup("XPS", "", &caps, &feats), None, "only the whole name");
     }
 
     #[test]

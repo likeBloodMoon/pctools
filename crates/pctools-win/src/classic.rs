@@ -7,7 +7,6 @@ use std::time::Duration;
 use pctools_core::action::{ActionResult, Change, Mode, Status};
 use pctools_core::classic::{self, Brought, Entry, Found, How, ITEMS, Item, Part, Program, Record, State};
 use pctools_core::cleanup::NEEDS_ADMIN;
-use pctools_core::dism_table::{self, Row};
 use pctools_core::format::format_bytes;
 use pctools_core::journal::{self, Undo};
 use pctools_core::steps::Steps;
@@ -28,81 +27,56 @@ fn exists(path: &str) -> bool {
     expand(path).is_some_and(|p| p.is_file())
 }
 
-/// DISM's two lists, or what can be read without administrator rights.
+/// The state of Windows' optional components. DISM can list them all, but
+/// that takes from seconds to over a minute, so features come from WMI and
+/// DISM is asked only about a capability whose files aren't there.
 struct Components {
-    capabilities: Result<Vec<Row>, String>,
-    features: Result<Vec<Row>, String>,
+    features: Result<Vec<(String, State)>, String>,
     admin: bool,
-}
-
-fn dism_list(what: &str) -> Result<Vec<Row>, String> {
-    let out = run_hidden(
-        "dism.exe",
-        &["/English", "/Online", what, "/Format:Table"],
-        Duration::from_secs(180),
-    )?;
-    match dism::outcome(out.code) {
-        (DismOutcome::Failed, why) => Err(why),
-        _ => Ok(dism_table::parse(&out.stdout)),
-    }
 }
 
 impl Components {
     fn read(is_admin: bool) -> Self {
-        if !is_admin {
-            #[cfg(windows)]
-            let features = crate::windows::features().map_err(|e| format!("{e:#}"));
-            #[cfg(not(windows))]
-            let features = Err("only available on Windows".into());
-            return Self {
-                capabilities: Ok(Vec::new()),
-                features,
-                admin: false,
-            };
-        }
-        // Each takes DISM a few seconds.
-        let (capabilities, features) = std::thread::scope(|s| {
-            let caps = s.spawn(|| dism_list("/Get-Capabilities"));
-            let features = dism_list("/Get-Features");
-            (caps.join().unwrap_or_else(|_| Err("DISM could not be read.".into())), features)
-        });
-        Self {
-            capabilities,
-            features,
-            admin: true,
-        }
+        #[cfg(windows)]
+        let features = crate::windows::features().map_err(|e| format!("{e:#}"));
+        #[cfg(not(windows))]
+        let features = Err("only available on Windows".into());
+        Self { features, admin: is_admin }
     }
 
-    fn find(&self, capability: &str, feature: &str, files: &[&str]) -> (Option<Part>, State) {
-        let none = Vec::new();
-        let caps = self.capabilities.as_ref().unwrap_or(&none);
-        let features = self.features.as_ref().unwrap_or(&none);
-        if let Some((part, state)) = classic::lookup(capability, feature, caps, features) {
-            return (Some(part), state);
+    fn feature(&self, name: &str) -> Option<State> {
+        let list = self.features.as_ref().ok()?;
+        list.iter().find(|(n, _)| n == name).map(|(_, s)| s.clone())
+    }
+
+    fn find(&self, capability: &str, feature: &str, files: &[&str]) -> (Part, State) {
+        if capability.is_empty() {
+            return (Part::Feature(feature.into()), self.only_a_feature(feature));
         }
+        let part = Part::Capability(capability.into());
         if files.iter().any(|f| exists(f)) {
-            return (None, State::Here);
+            return (part, State::Here);
         }
-        if !self.admin && !capability.is_empty() {
-            return (None, State::NeedsAdmin);
+        if !self.admin {
+            return (part, State::NeedsAdmin);
         }
-        let failed = [(capability, &self.capabilities), (feature, &self.features)]
-            .into_iter()
-            .find_map(|(name, list)| list.as_ref().err().filter(|_| !name.is_empty()));
-        let state = match failed {
-            Some(e) => State::Unknown(e.clone()),
-            None if feature == "NetFx3" => State::Unavailable(classic::NET35_ELSEWHERE.into()),
-            None => State::Unavailable(classic::NOT_OFFERED.into()),
-        };
-        (None, state)
+        match state_of(&part) {
+            // Older versions have some of these as a feature instead.
+            State::Unavailable(why) => match self.feature(feature) {
+                Some(state) => (Part::Feature(feature.into()), state),
+                None => (part, State::Unavailable(why)),
+            },
+            state => (part, state),
+        }
     }
 
-    /// A feature's own state, for the parent of one.
-    fn feature_is_on(&self, name: &str) -> bool {
-        self.features.as_ref().is_ok_and(|f| {
-            f.iter()
-                .any(|r| r.name == name && classic::component_state(&r.state) == State::Here)
-        })
+    fn only_a_feature(&self, name: &str) -> State {
+        match (self.feature(name), &self.features) {
+            (Some(state), _) => state,
+            (None, Err(e)) => State::Unknown(e.clone()),
+            (None, Ok(_)) if name == "NetFx3" => State::Unavailable(classic::NET35_ELSEWHERE.into()),
+            (None, Ok(_)) => State::Unavailable(classic::NOT_OFFERED.into()),
+        }
     }
 }
 
@@ -135,8 +109,8 @@ fn look_for(program: &Program, source: Option<&Path>, older: &[PathBuf]) -> Opti
 
 const NO_OLDER: &str = "No older Windows was found on this PC's drives.";
 
-/// Every item and whether it is on this PC. Takes a few seconds as
-/// administrator, when DISM is asked.
+/// Every item and whether it is on this PC. Takes a second, and a few more
+/// as administrator for each part DISM is asked about.
 pub fn list(is_admin: bool) -> Vec<Entry> {
     let parts = Components::read(is_admin);
     let older = older_windows();
@@ -334,20 +308,26 @@ fn run_dism(args: &[&str], steps: &Steps) -> Result<(DismOutcome, String), Strin
     Ok((outcome, text))
 }
 
-/// The state Windows reports for one component, read afresh.
+/// DISM's error for a capability this Windows has never heard of.
+const NO_SUCH_NAME: i32 = 87;
+
+/// The state DISM reports for one component. Needs administrator rights.
 fn state_of(part: &Part) -> State {
     let arg = match part {
         Part::Capability(n) => ["/Get-CapabilityInfo".to_string(), format!("/CapabilityName:{n}")],
         Part::Feature(n) => ["/Get-FeatureInfo".to_string(), format!("/FeatureName:{n}")],
     };
-    let out = run_hidden("dism.exe", &["/English", "/Online", &arg[0], &arg[1]], Duration::from_secs(120));
-    match out {
-        Ok(o) => dism::parse_analysis(&o.stdout)
-            .fields
-            .iter()
-            .find(|(label, _)| label == "State")
-            .map_or(State::Unknown("DISM didn't say.".into()), |(_, s)| classic::component_state(s)),
-        Err(e) => State::Unknown(e),
+    let out = match run_hidden("dism.exe", &["/English", "/Online", &arg[0], &arg[1]], Duration::from_secs(180)) {
+        Ok(o) => o,
+        Err(e) => return State::Unknown(e),
+    };
+    if out.code == Some(NO_SUCH_NAME) {
+        return State::Unavailable(classic::NOT_OFFERED.into());
+    }
+    let analysis = dism::parse_analysis(&out.stdout);
+    match analysis.fields.iter().find(|(label, _)| label == "State") {
+        Some((_, word)) => classic::component_state(word),
+        None => State::Unknown(dism::outcome(out.code).1),
     }
 }
 
@@ -362,7 +342,7 @@ fn add_component(
 ) -> ActionResult {
     let parts = Components::read(is_admin);
     let (part, state) = parts.find(capability, feature, files);
-    match state {
+    match &state {
         State::Here => {
             r.status = Status::Skipped;
             r.detail = format!("{} is already on this PC.", item.title);
@@ -377,7 +357,7 @@ fn add_component(
         State::Unavailable(why) | State::Unknown(why) => return failed(r, format!("{}: {why}", item.title)),
         _ => {}
     }
-    let parent = (!parent.is_empty() && !parts.feature_is_on(parent)).then(|| parent.to_string());
+    let parent = (!parent.is_empty() && parts.feature(parent) != Some(State::Here)).then(|| parent.to_string());
     r.changes = vec![Change {
         target: item.title.into(),
         what: "add it with Windows' own optional features; downloaded from Windows Update if this PC lacks it".into(),
@@ -392,7 +372,7 @@ fn add_component(
     }
     if mode == Mode::Preview {
         r.detail = format!("Would bring back {}. This can take a few minutes.", item.title);
-        if part.is_none() {
+        if state == State::NeedsAdmin {
             r.detail
                 .push_str(" Whether this Windows still offers it shows once PC Tools runs as administrator.");
         }

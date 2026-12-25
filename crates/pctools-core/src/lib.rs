@@ -14,7 +14,6 @@ pub mod clean;
 pub mod cleanup;
 pub mod crashes;
 pub mod diskhistory;
-pub mod dism_table;
 pub mod drivers;
 pub mod drives;
 pub mod duplicates;
