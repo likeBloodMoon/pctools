@@ -108,7 +108,7 @@ pub fn view(v: &mut ClassicView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
 
     ui::secondary(
         ui,
-        "Bring back parts of older Windows. Everything comes from Windows itself, from Microsoft, or from a Windows of your own.",
+        "Bring back parts of older Windows. They come from Windows itself, from Microsoft, or from a Windows of your own.",
     );
     ui.add_space(8.0);
     if v.preview.is_running() {
@@ -122,7 +122,7 @@ pub fn view(v: &mut ClassicView, ui: &mut Ui, is_admin: bool, logger: &Arc<Logge
     }
     let ask = v.ask.clone();
     let (label, allowed) = match &ask {
-        Some(a) => (if a.back { "Bring back" } else { "Take away" }, is_admin || !a.item.needs_admin()),
+        Some(a) => (if a.back { a.item.verb() } else { "Take away" }, is_admin || !a.item.needs_admin()),
         None => ("Bring back", false),
     };
     if batch_card(ui, &mut v.batch, label, allowed)
@@ -213,6 +213,7 @@ fn row(ui: &mut Ui, e: &Entry, free: bool, given: bool) -> Option<bool> {
                 State::Restart | State::Unknown(_) => pal.caution,
                 _ => pal.text3,
             };
+            // "Can come back" is said by the button.
             if e.state != State::Off {
                 ui::badge(ui, e.state.label(), color);
             }
@@ -239,7 +240,7 @@ fn row(ui: &mut Ui, e: &Entry, free: bool, given: bool) -> Option<bool> {
                 asked = Some(false);
             }
             let can = matches!(e.state, State::Off | State::NeedsAdmin) || (given && e.state != State::Here);
-            if can && ui::button_enabled(ui, free, "Bring back").clicked() {
+            if can && ui::button_enabled(ui, free, item.verb()).clicked() {
                 asked = Some(true);
             }
         });

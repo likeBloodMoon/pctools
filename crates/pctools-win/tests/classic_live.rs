@@ -209,3 +209,32 @@ fn a_link_opens_its_page_and_not_documents() {
     run("taskkill.exe", &["/F", "/IM", "SystemSettings.exe"]);
     assert!(opened, "Settings didn't open");
 }
+
+/// A download is kept only when it is the file that was meant.
+#[test]
+fn a_download_with_the_wrong_checksum_is_refused() {
+    use pctools_core::classic::Download;
+    let dir = std::env::temp_dir().join(format!("pctools-fetch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("SUMS.txt");
+    let mut file = Download {
+        url: "https://github.com/likeBloodMoon/pctools/releases/download/v0.12.0/SHA256SUMS",
+        file: "SHA256SUMS",
+        sha256: "d18930c5cd84c52e75a9a6413d2be364eb810534f9af81f4eb918187b8d11cf2",
+        max_bytes: 1 << 20,
+    };
+    let steps = pctools_core::steps::Steps::new();
+    let empty = || std::fs::read_dir(&dir).unwrap().count() == 0;
+    pctools_win::classic::fetch(&file, &to, &steps).unwrap();
+    assert!(to.is_file());
+    std::fs::remove_file(&to).unwrap();
+
+    file.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+    let why = pctools_win::classic::fetch(&file, &to, &steps).unwrap_err();
+    assert!(why.contains("isn't the file") && empty(), "{why}");
+
+    file.url = "https://github.com/likeBloodMoon/pctools/releases/download/v0.12.0/no-such-file";
+    let why = pctools_win::classic::fetch(&file, &to, &steps).unwrap_err();
+    assert!(why.contains("didn't work") && empty(), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

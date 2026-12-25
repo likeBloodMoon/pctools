@@ -115,7 +115,14 @@ pub fn app_removed(app: &crate::software::apps::InstalledApp) -> (String, Option
 /// Bringing back an old part of Windows, or taking it away again.
 pub fn classic(item: &crate::classic::Item, back: bool) -> (String, Option<Undo>) {
     match back {
-        true => (format!("Brought back: {}", item.title), Some(Undo::Classic { id: item.id.into() })),
+        true => (
+            format!(
+                "{}: {}",
+                if item.verb() == "Install" { "Installed" } else { "Brought back" },
+                item.title
+            ),
+            Some(Undo::Classic { id: item.id.into() }),
+        ),
         false => (format!("Took away: {}", item.title), None),
     }
 }
