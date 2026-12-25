@@ -15,24 +15,29 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked -p pctools-app
       - uses: actions/checkout@v5
         with:
           repository: likeBloodMoon/strawweight
           ref: 9b26f568714179e7bd2c2f100e5dbe56081dd8aa
           path: strawweight
-      - name: Put PC Tools on the scale
+      - name: Build the released version and this one
         shell: bash
         run: |
-          cargo build --release --manifest-path strawweight/skills/onemeg/scale/Cargo.toml
-          scale=strawweight/skills/onemeg/scale/target/release/onemeg.exe
-          for backend in dx12 vulkan gl; do
-            echo "== $backend"
-            WGPU_BACKEND=$backend NO_COLOR=1 $scale weigh target/release/pctools.exe --class document --task "powershell -NoProfile -ExecutionPolicy Bypass -File tools/weigh-task.ps1" || true
+          mv strawweight "$RUNNER_TEMP/strawweight"
+          cargo build --release --manifest-path "$RUNNER_TEMP/strawweight/skills/onemeg/scale/Cargo.toml"
+          curl -sSfLo "$RUNNER_TEMP/released.exe" https://github.com/likeBloodMoon/pctools/releases/download/v0.12.0/pctools.exe
+          cargo build --release --locked -p pctools-app
+      - name: Put both on the scale
+        shell: bash
+        run: |
+          scale="$RUNNER_TEMP/strawweight/skills/onemeg/scale/target/release/onemeg.exe"
+          for exe in "$RUNNER_TEMP/released.exe" target/release/pctools.exe "$RUNNER_TEMP/released.exe" target/release/pctools.exe; do
+            echo "== $exe"
+            NO_COLOR=1 "$scale" weigh "$exe" --class document --task "powershell -NoProfile -ExecutionPolicy Bypass -File tools/weigh-task.ps1" || true
           done | tee scorecard.txt
           { echo '```'; cat scorecard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: What the file is made of
         shell: bash
         run: |
-          cargo install cargo-bloat --locked || true
-          cargo bloat --release -p pctools-app --crates -n 40 || true
+          cargo install cargo-bloat --locked -q || true
+          cargo bloat --release -p pctools-app --crates -n 30 || true

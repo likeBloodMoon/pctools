@@ -41,6 +41,28 @@ mod work;
 
 use eframe::egui;
 
+/// The graphics set-up, for a window that draws text and boxes: small
+/// memory blocks instead of the large ones meant for games, and only
+/// Direct3D 12, which every Windows 10 and 11 has, in software if need be.
+/// Asking Vulkan and OpenGL too costs memory and time at every start.
+fn renderer() -> eframe::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
+    use eframe::wgpu;
+    let mut new = WgpuSetupCreateNew::without_display_handle();
+    if cfg!(windows) && std::env::var_os("WGPU_BACKEND").is_none() {
+        new.instance_descriptor.backends = wgpu::Backends::DX12;
+    }
+    let usual = new.device_descriptor.clone();
+    new.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor {
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..usual(adapter)
+    });
+    eframe::WgpuConfiguration {
+        wgpu_setup: WgpuSetup::CreateNew(new),
+        ..Default::default()
+    }
+}
+
 fn main() -> eframe::Result {
     // Before anything is read or written: it may all belong on a stick.
     let stick = pctools_win::technician::start();
@@ -58,7 +80,7 @@ fn main() -> eframe::Result {
             .with_icon(std::sync::Arc::new(theme::window_icon())),
         // One frame queued instead of two: the window answers the mouse a
         // frame sooner. The app draws little, so it never needs the second.
-        wgpu_options: eframe::WgpuConfiguration::default().with_surface_config(eframe::SurfaceConfig::LOW_LATENCY),
+        wgpu_options: renderer().with_surface_config(eframe::SurfaceConfig::LOW_LATENCY),
         ..Default::default()
     };
 
