@@ -72,6 +72,11 @@ pctools-cli apps put-back 20261223-091500
 pctools-cli apps delete-quarantine 20261223-091500 --yes
 pctools-cli apps removed                     # with Store links to get them back
 
+pctools-cli classic list                     # older parts of Windows, and which can come back
+pctools-cli classic restore photo-viewer directplay --preview
+pctools-cli classic restore paint --from D:\
+pctools-cli classic undo directplay
+
 pctools-cli report                           # HTML health report in this folder
 pctools-cli report C:\Reports --format csv
 pctools-cli profiles save "Weekly" temp recycle-bin browser-cache dev-caches

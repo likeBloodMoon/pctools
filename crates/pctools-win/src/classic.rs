@@ -141,6 +141,7 @@ pub fn list(is_admin: bool) -> Vec<Entry> {
     let parts = Components::read(is_admin);
     let older = older_windows();
     let record = Record::load(&Record::default_path());
+    let applied = Backups::load(&Backups::default_path());
     ITEMS
         .iter()
         .map(|item| {
@@ -172,7 +173,8 @@ pub fn list(is_admin: bool) -> Vec<Entry> {
                 How::Gone(_) => State::Gone,
             };
             let can_undo = match item.how {
-                How::Tweak { .. } => state == State::Here,
+                // On by itself in some versions of Windows, which isn't ours to undo.
+                How::Tweak { id, .. } => state == State::Here && applied.0.contains_key(id),
                 _ => brought.is_some() && matches!(state, State::Here | State::Restart),
             };
             Entry {

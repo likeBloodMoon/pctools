@@ -423,7 +423,7 @@ pub fn lookup(capability: &str, feature: &str, capabilities: &[Row], features: &
     Some((Part::Feature(f.name.clone()), component_state(&f.state)))
 }
 
-pub const NOT_OFFERED: &str = "This version of Windows doesn't offer it any more.";
+pub const NOT_OFFERED: &str = "This version of Windows doesn't offer it.";
 pub const NET35_ELSEWHERE: &str = "From Windows 11 26H1 it comes as an installer of its own, from Microsoft's .NET download page.";
 /// Microsoft's page that has the right .NET 3.5 installer per version.
 pub const NET35_PAGE: &str = "https://learn.microsoft.com/dotnet/framework/install/dotnet-35-windows-11";

@@ -6,7 +6,7 @@
 
 - Nothing is deleted without a preview. In the window, **Clean now** only exists for a finished preview of exactly what is ticked; a preview you stopped halfway doesn't count.
 - Actions that give up something for good (Prefetch, `Windows.old`, upgrade leftovers, a network reset) are never part of a profile. In the window you also have to tick "I understand this cannot be undone", and on the command line you have to add `--yes`.
-- Every change goes into the journal with its value before and after. Tweaks, services, startup apps, DNS, removed apps, quarantined leftovers and schedules can be undone from History, and only while nothing else has changed them since.
+- Every change goes into the journal with its value before and after. Tweaks, services, startup apps, DNS, removed apps, quarantined leftovers, older parts of Windows brought back and schedules can be undone from History, and only while nothing else has changed them since.
 - Repairs and resets take a restore point first and stop if one can't be created, unless you choose otherwise in a separate tick box or with `--no-restore-point`.
 - Uninstalling a program can't be undone, and the plan says so. What it leaves behind goes to [quarantine](#quarantine), not away.
 - Service changes and app removal work from allowlists, each with a refusal list that wins: services that break Windows, and apps you need to get anything back (the Store, App Installer) or to stay safe.
@@ -15,7 +15,8 @@
   - the network check: the addresses Windows' own connection test uses (`www.msftconnecttest.com`, `dns.msftncsi.com`), 1.1.1.1 and 8.8.8.8, and the public DNS servers it compares
   - the speed test: Cloudflare's speed test servers
   - the Software page: Microsoft, through Windows Update and winget
-  - a Store page you open to get an app back
+  - an older part of Windows you bring back: Windows Update, when Windows has to download it
+  - a Store page or a page of Microsoft's you open to get something back
 - Windows tools such as DISM, netsh and ipconfig are started from `System32` by full path, never by bare name, so a file with the same name sitting next to `pctools.exe` can't run in their place.
 - Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB. In [technician mode](technician.md) the log, the journal and everything else PC Tools keeps stay on the USB stick. Quarantined leftovers are the exception: they stay on the PC they came from.
 

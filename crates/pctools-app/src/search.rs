@@ -608,6 +608,7 @@ mod tests {
                 "Maintenance",
                 "DNS settings",
                 "Windows Update",
+                "Classic Windows",
             ]
             .iter()
             .any(|w| t.todo.contains(w));

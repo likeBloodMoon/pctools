@@ -14,6 +14,8 @@ struct Fake {
     values: Mutex<Values>,
     /// Writes to this value are silently ignored, as a protected key would be.
     ignore: Option<&'static str>,
+    /// Writes to this value are refused, as Windows 11 refuses Widgets.
+    refuse: Option<&'static str>,
 }
 
 fn k(key: &str) -> String {
@@ -40,6 +42,9 @@ impl Registry for Fake {
             && !self.values.lock().unwrap().keys().any(|(h, x, _)| *h == hive && *x == key)
     }
     fn set(&self, hive: Hive, key: &str, name: &str, value: &Value) -> Result<(), String> {
+        if self.refuse == Some(name) {
+            return Err("Access is denied. (os error 5)".into());
+        }
         let parts: Vec<&str> = key.split('\\').collect();
         for n in 1..=parts.len() {
             self.keys.lock().unwrap().insert((hive, k(&parts[..n].join("\\"))));
@@ -183,6 +188,19 @@ fn tweaks_applied_together_come_off_without_a_trace_in_any_order() {
         }
         assert_eq!(snapshot(&reg), before, "reverse: {reverse}");
     }
+}
+
+#[test]
+fn a_setting_windows_guards_says_so_and_leaves_nothing_behind() {
+    let reg = Fake {
+        refuse: Some("AllowNewsAndInterests"),
+        ..Fake::default()
+    };
+    let mut b = Backups::default();
+    let r = set(&reg, find("widgets").unwrap(), true, Mode::Apply, true, &mut b);
+    assert_eq!(r.status, Status::Failed);
+    assert!(r.detail.contains("(os error 5)") && r.detail.ends_with(PROTECTED), "{}", r.detail);
+    assert!(b.0.is_empty(), "nothing changed, so there is nothing to undo");
 }
 
 #[test]

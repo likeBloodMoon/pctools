@@ -216,6 +216,13 @@ fn row(ui: &mut Ui, e: &Entry, free: bool, given: bool) -> Option<bool> {
             if e.state != State::Off {
                 ui::badge(ui, e.state.label(), color);
             }
+            if e.id == "dotnet35"
+                && matches!(e.state, State::Unavailable(_))
+                && ui::button(ui, "Get it from Microsoft").clicked()
+                && !demo::enabled()
+            {
+                pctools_win::updates::open_article(pctools_core::classic::NET35_PAGE);
+            }
             if let Some((settings, _)) = next
                 && ui::button(ui, "Open Settings").clicked()
                 && !demo::enabled()

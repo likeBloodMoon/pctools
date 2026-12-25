@@ -70,5 +70,14 @@
       "Channel 6 is busy around you",
       "On battery, Wi-Fi is set to save power"
     ]
+  },
+  {
+    "problem": "An old program or game won't start",
+    "title": "DirectPlay is switched off",
+    "detail": "Hillclimb2003.exe uses it for playing over a network, and doesn't start without it.",
+    "mark": "DirectPlay",
+    "others": [
+      "DirectX End-User Runtimes (June 2010) is missing"
+    ]
   }
 ]

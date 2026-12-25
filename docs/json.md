@@ -8,7 +8,7 @@ With `--json`, every `pctools-cli` command prints exactly one JSON document on s
 {
   "schema": 1,
   "command": "duplicates",
-  "pctools": "0.11.0",
+  "pctools": "0.12.0",
   "data": { "group_count": 1, "wasted": 3145728, "groups": [ … ] }
 }
 ```

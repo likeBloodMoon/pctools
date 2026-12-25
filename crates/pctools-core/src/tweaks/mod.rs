@@ -322,6 +322,12 @@ enum Step<'a> {
     DeleteKey(Hive, String),
 }
 
+/// How Windows' error 5 ends, in any display language.
+const ACCESS_DENIED: &str = "(os error 5)";
+/// Newer builds of Windows 11 guard a few settings, such as Widgets, against
+/// every program, administrator or not. PC Tools doesn't work around that.
+pub const PROTECTED: &str = " This version of Windows doesn't let programs change this setting. Change it in Windows' Settings instead.";
+
 /// Turns `tweak` on or off. In Preview nothing is written and the result
 /// lists every value's before and after. `backups` is updated in Apply;
 /// the caller saves it.
@@ -417,7 +423,8 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
 
     // Save the current values before the first change, never overwriting an
     // older save: undo should reach back to before PC Tools touched anything.
-    if on && !backups.0.contains_key(tweak.id) {
+    let first_save = on && !backups.0.contains_key(tweak.id);
+    if first_save {
         let list = tweak
             .settings
             .iter()
@@ -455,6 +462,13 @@ pub fn set(reg: &dyn Registry, tweak: &Tweak, on: bool, mode: Mode, is_admin: bo
     if let Some(e) = failed.first() {
         result.status = Status::Failed;
         result.detail = format!("Could not {verb}: {}. {e}", tweak.title);
+        if e.contains(ACCESS_DENIED) {
+            result.detail.push_str(PROTECTED);
+        }
+        // Refused before anything changed, so there is nothing to undo.
+        if first_save && state(reg, tweak) == Ok(current) && failed.len() == steps.len() {
+            backups.0.remove(tweak.id);
+        }
     } else if !took {
         result.status = Status::Warning;
         result.detail = format!("{}: the values were written, but Windows reads them back differently.", tweak.title);

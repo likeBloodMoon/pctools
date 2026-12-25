@@ -92,6 +92,29 @@ fn a_component_comes_back_and_goes_again() {
     assert_eq!(go("directplay", false, None, Mode::Apply).status, Status::Skipped);
 }
 
+/// A started program that is closed again also when a check fails: one left
+/// open would keep the test run waiting for its output.
+struct Running(std::process::Child);
+
+impl Running {
+    fn start(exe: &Path) -> Self {
+        use std::process::{Command, Stdio};
+        let child = Command::new(exe)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        Self(child.unwrap())
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Windows Server still has the old Paint and Calculator, so it stands in
 /// for an older Windows: they must start from the folder they are copied to.
 #[test]
@@ -113,16 +136,15 @@ fn a_program_copied_from_an_older_windows_starts() {
         let e = entry(id);
         let exe = e.open.expect("it can be opened");
         assert!(exe.to_string_lossy().contains("PC Tools Classic"), "{exe:?}");
-        let mut child = std::process::Command::new(&exe).spawn().unwrap();
+        let mut child = Running::start(&exe);
         std::thread::sleep(std::time::Duration::from_secs(4));
-        let ended = child.try_wait().unwrap();
+        let ended = child.0.try_wait().unwrap();
         println!("{id}: {exe:?} after 4 s: {ended:?}");
         assert!(ended.is_none(), "{id} closed by itself");
         let r = go(id, false, None, Mode::Apply);
         assert_eq!(r.status, Status::Failed, "it is open, so nothing is deleted");
         assert!(exe.is_file());
-        let _ = child.kill();
-        let _ = child.wait();
+        drop(child);
         assert_eq!(go(id, false, None, Mode::Apply).status, Status::Success);
         assert!(!exe.parent().unwrap().exists());
         let link = PathBuf::from(std::env::var("APPDATA").unwrap()).join(r"Microsoft\Windows\Start Menu\Programs");
@@ -143,7 +165,8 @@ fn hidden_parts_are_shown_and_hidden_again() {
             continue;
         }
         assert_eq!(go(id, true, None, Mode::Apply).status, Status::Success);
-        assert_eq!(entry(id).state, State::Here);
+        let e = entry(id);
+        assert!(e.state == State::Here && e.can_undo);
         assert_eq!(go(id, false, None, Mode::Apply).status, Status::Success);
         assert_eq!(entry(id).state, State::Off);
     }

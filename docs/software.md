@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-The Software page has five tabs. Each one lists what it found, shows a plan when you press Preview, and changes nothing until you press the plan's own button.
+The Software page has six tabs. Each one lists what it found, shows a plan when you press Preview, and changes nothing until you press the plan's own button.
 
 **Windows Update** asks the Windows Update Agent, the same service Settings uses, for what is waiting. Each update shows its KB number, its severity for security updates, the most it downloads, and whether it may need a restart. Waiting updates are ticked and optional ones (often drivers) are not. Installing needs administrator rights and installs only what you ticked. Each row opens downwards into its details: the Microsoft article for each KB, when it was published, what kind of update it is, whether it is already downloaded, Microsoft's description, and what Windows Update's own history says about it on this PC. That history lists each earlier try with its date, its result, who started it (Windows Update, Defender or PC Tools) and, for a failure, the error code in plain words. So an update that has failed three times says so, and why, before you try it a fourth time. The page also shows when the last update went in, whether a restart is still needed, and a pause you set in Settings. That pause is left alone, like every other Windows Update setting.
 
@@ -47,3 +47,31 @@ The uninstall itself can't be undone; you would install the program again. A res
 | Others | Phone Link, Maps, Films & TV, People, Sticky Notes, Family Safety, Dev Home, Cortana, Sound Recorder, Clock, LinkedIn, Spotify |
 
 Apps are removed for your account only, without administrator rights, the way Settings' own Uninstall does it. Each one can come back from the Microsoft Store, and the page keeps a **Get it back** button that opens its Store page. A second list wins over the first: the Store, App Installer (which winget needs), Windows Security, Terminal, Notepad, Calculator, Photos, Paint, the Snipping Tool, the shell and every framework package are never removed, and a test keeps the two lists apart.
+
+## Classic Windows
+
+<img src="images/classic.png" alt="The Classic Windows tab with each older part and whether it is on this PC" width="820">
+
+This tab brings back parts of older Windows. Each row says whether it is on this PC. **Bring back** shows the plan first, and **Undo** takes away again what PC Tools brought back, here or from History.
+
+| Group | What | How it comes back |
+|---|---|---|
+| Still in Windows, but hidden | Windows Photo Viewer, classic Notepad, the full right-click menu | A registry setting, the same as on Tweaks |
+| Optional parts of Windows | Windows Media Player Legacy, Steps Recorder, XPS Viewer, Fax and Scan, PowerShell ISE | Windows' own optional features (DISM), from Windows Update |
+| For old programs and games | .NET Framework 3.5, DirectPlay | The same |
+| From an older Windows you have | Classic Paint, Calculator, WordPad | Copied into your user folder, with a shortcut in the Start menu |
+| Games | Solitaire, Spider and FreeCell, Minesweeper, Mahjong | Microsoft's current versions, in its Store |
+| Gone for good | Windows PowerShell 2.0, the `wmic` command | They don't; the row names what to use instead |
+
+- **Photo Viewer as the default.** Windows lets no program choose your default apps. PC Tools opens the right page in Settings, and you choose it there.
+- **Classic Notepad.** While the new Notepad is installed, Windows opens it in place of the old one. Turn Notepad off under App execution aliases in Settings; the row's button opens it.
+- **What Windows still offers** differs per version, so PC Tools asks Windows each time. That takes administrator rights; without them a missing part says so. From Windows 11 26H1, .NET Framework 3.5 is an installer of its own, and the row opens Microsoft's page for it.
+- **An older Windows** is looked for in `Windows.old`, which Windows deletes about ten days after an upgrade, and on the PC's other drives. For anywhere else, type the drive or folder. Only files that name Microsoft as their maker are copied, but nothing proves a file in an old folder is unchanged, so use a Windows you trust.
+- **The Windows 7 games.** The originals check for Windows 7 and refuse to start on anything newer unless their files are altered. PC Tools alters no programs and links to no altered copies.
+
+```powershell
+pctools-cli classic list
+pctools-cli classic restore directplay --preview
+pctools-cli classic restore paint --from D:\
+pctools-cli classic undo directplay
+```

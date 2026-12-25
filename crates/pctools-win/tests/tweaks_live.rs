@@ -63,6 +63,12 @@ fn every_tweak_turns_on_and_back_off_exactly() {
             continue;
         }
         let on = tweaks::set(&REG, t, true, Mode::Apply, admin, &mut backups);
+        // Windows 11 guards the Widgets policy against every program.
+        if t.id == "widgets" && on.detail.ends_with(tweaks::PROTECTED) {
+            assert_eq!(snapshot(t), before, "refused, and nothing changed");
+            println!("{:<24} refused by this Windows", t.id);
+            continue;
+        }
         assert_eq!(on.status, Status::Success, "{}: {}", t.id, on.detail);
         assert_eq!(tweaks::state(&REG, t).unwrap(), State::On, "{}", t.id);
         let off = tweaks::set(&REG, t, false, Mode::Apply, admin, &mut backups);

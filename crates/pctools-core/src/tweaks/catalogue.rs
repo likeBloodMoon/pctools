@@ -366,7 +366,7 @@ pub const TWEAKS: &[Tweak] = &[
     tweak(
         "widgets",
         "Turn off Widgets",
-        "Removes the Widgets board, its taskbar button and the news feed, and the weather on the lock screen.",
+        "Removes the Widgets board, its taskbar button and the news feed, and the weather on the lock screen. Newer builds of Windows 11 may refuse it; then turn Widgets off in Settings, Personalization, Taskbar.",
         Category::Ai,
         After::SignOut,
         &[machine(

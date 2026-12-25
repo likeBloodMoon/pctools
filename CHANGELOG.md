@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.12.0
+
+- **Classic Windows**, a new tab on Software that brings back older parts of Windows, each with a plan first and an undo. Windows Photo Viewer, classic Notepad and the full right-click menu are still in Windows and only hidden. Windows Media Player Legacy, Steps Recorder, XPS Viewer, Fax and Scan, PowerShell ISE, .NET Framework 3.5 and DirectPlay are added through Windows' own optional features, where this version still offers them. Classic Paint, Calculator and WordPad are copied from an older Windows you have: the `Windows.old` of an upgrade, an old drive or a backup. Solitaire, Minesweeper and Mahjong open in the Microsoft Store. PC Tools carries and downloads no copies of Microsoft's programs, and what is gone for good is listed with what to use instead. CLI: `classic list`, `classic restore`, `classic undo`. See [Software](docs/software.md#classic-windows).
+- **"An old program or game won't start"**, a guided check on Diagnose. Give it the .exe and it reads, without running it, what the file says it needs: a 16-bit or wrong kind of program, .NET Framework 3.5, DirectPlay, and each file Windows couldn't find, with the package it comes in. CLI: `check old-program --program game.exe`.
+- **One more setting on Tweaks**, 68 in all: offer classic Notepad under Open with.
+- **Fixed: "Turn off Widgets" only said "Access is denied"** on newer builds of Windows 11, which guard that setting against every program. It now says so and names where to turn Widgets off yourself. The live tests now also run on Windows 11, not only on Windows Server, which is how this was found.
+
 ## 0.11.0
 
 - **A new look**, written down in [Design](docs/design.md). A page opens with its verdict on a solid green, yellow or red panel, with a picture of this PC's own data in it: on the Dashboard the last seven days as a pulse, with a beat where it crashed; on Network the way to the internet, stop by stop, broken where nothing answers; on Storage every drive to one scale. Around it things are quieter: glows, shadows, pill badges and icon tiles are gone, and buttons are words. The sidebar is in three groups, Check, Change and Record, so Ctrl+3 to Ctrl+8 open the pages in the new order. The icon lost its gradient. On the website you can now pick a problem and read what PC Tools finds, and try a tweak and its undo.

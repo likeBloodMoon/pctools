@@ -51,12 +51,22 @@ Riskier features come later, and each version stops for testing before the next 
 - A latency and throttling check for audio crackle and stutter. ✅
 - Guided checks for stutter, audio problems and Wi-Fi drops. ✅
 
-### v0.11: Technician
+### v0.11: Technician ✅
 
 - 23 more settings on Tweaks, with groups for the right-click menu (Copy to folder, Move to folder, hiding entries) and for sound and Bluetooth (absolute volume). ✅
 - A technician mode: runs from a USB stick, leaves none of its files behind, collects reports from several PCs, compares them, and writes a plain summary for the PC's owner. ✅
 - A privacy overview: which apps used the camera, microphone and location, and what each browser extension may do. ✅
 - The firmware's version and age on Health, with a link to the maker's support page. ✅
+
+### v0.12: Classic ✅
+
+- Older parts of Windows brought back, each with a plan and an undo: what is only hidden, Windows' own optional features, and programs copied from an older Windows you have. ✅
+- A guided check for an old program or game that won't start, from what its file says it needs. ✅
+- Live tests on Windows 11 beside Windows Server. ✅
+
+### v0.13: Play
+
+- Power plans and game profiles, journaled and measured.
 
 ### v1.0: Trust release
 
@@ -70,7 +80,6 @@ Riskier features come later, and each version stops for testing before the next 
 
 - An uninstaller that removes what a program leaves behind, always previewed and kept in quarantine. ✅ (in 0.11)
 - Check packs: read-only checks anyone can write as data files, with no code to run.
-- Windows optional features, power plans and game profiles, all journaled and measured.
 - An optional, separately downloaded on-device assistant that explains findings and never leaves the PC.
 
 These rules hold for every version: read-only by default; every change previewed, journaled and undoable, or clearly marked as permanent before you confirm; security settings reported and never changed; no finding without evidence, so a healthy PC can score 100; nothing running in the background; and no network traffic you didn't start.

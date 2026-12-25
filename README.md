@@ -29,13 +29,14 @@ You download one `.exe` and run it. There is no installer, nothing runs in the b
 ## What it does
 
 - **Health score with reasons.** A score out of 100 and the findings that pulled it down, worst first, each with a button to where it is fixed.
-- **Start from the problem.** Pick "It starts slowly", "It crashes or freezes", "Games or video stutter", "Sound crackles or cuts out", "Wi-Fi keeps dropping", "The battery drains" or "Updates fail", and get what was found, marked likely, possible or a lead, with the evidence.
+- **Start from the problem.** Pick "It starts slowly", "It crashes or freezes", "Games or video stutter", "Sound crackles or cuts out", "Wi-Fi keeps dropping", "The battery drains", "Updates fail" or "An old program or game won't start", and get what was found, marked likely, possible or a lead, with the evidence.
 - **Storage.** Free space per drive, a fast scan for the largest folders and files, and files with identical bytes.
 - **Cleanup with a preview.** 16 cleanup actions that show every file before anything is deleted.
 - **Network.** Which part of the connection fails, a speed test that also measures lag under load, Wi-Fi signal and channels, and DNS.
-- **Tweaks.** 67 Windows settings for privacy, ads, AI features, the right-click menu, Bluetooth sound and more, each with a preview and an exact undo, plus startup apps and optional services.
+- **Tweaks.** 68 Windows settings for privacy, ads, AI features, the right-click menu, Bluetooth sound and more, each with a preview and an exact undo, plus startup apps and optional services.
 - **Repair and software.** DISM, SFC and CHKDSK in the right order behind a restore point; Windows Update, app updates with winget, built-in app removal, and driver backup.
 - **Uninstaller.** Runs a program's own uninstaller, then finds what it left behind and moves it to a quarantine you can put back.
+- **Classic Windows.** Brings back Photo Viewer, classic Notepad, Media Player Legacy, .NET 3.5, DirectPlay and more, from Windows itself or an older Windows you have.
 - **Several PCs.** Runs from a USB stick without leaving its files behind, saves a report of each PC, writes a plain page for its owner, and compares them all.
 - **History.** Every change PC Tools made, with Undo, and whether a cleanup or startup change actually helped.
 
@@ -94,9 +95,9 @@ All of it is also on the [documentation site](https://pctools-docs.vercel.app), 
 | [Storage](docs/storage.md) | Identical files: how they are compared and what is skipped |
 | [Cleanup, profiles and reports](docs/cleanup.md) | The 16 cleanup actions, your own profiles, schedules and health reports |
 | [Network](docs/network.md) | The connection check, speed test, Wi-Fi and DNS |
-| [Tweaks](docs/tweaks.md) | The 67 settings, startup apps and services, and how undo works |
+| [Tweaks](docs/tweaks.md) | The 68 settings, startup apps and services, and how undo works |
 | [Repair](docs/repair.md) | DISM, SFC, CHKDSK and the common fixes |
-| [Software](docs/software.md) | Windows Update, app updates, the uninstaller, built-in apps and drivers |
+| [Software](docs/software.md) | Windows Update, app updates, the uninstaller, built-in apps, drivers and older parts of Windows |
 | [History](docs/history.md) | The journal, Undo, "Did it help?" and what changed on the PC |
 | [Technician mode](docs/technician.md) | Several PCs from one USB stick: reports, a page for the owner, a comparison |
 | [Design](docs/design.md) | How the app and the website should look, and why |
@@ -114,7 +115,8 @@ What changed in each version is in the [changelog](CHANGELOG.md).
 
 ```powershell
 pctools-cli health                       # the score and its reasons
-pctools-cli check wifi-drops             # a guided check: also slow-start, crashes, battery, updates, stutter, sound
+pctools-cli check wifi-drops             # a guided check: also slow-start, crashes, battery, updates, stutter, sound, old-program
+pctools-cli classic list                 # older parts of Windows and which can come back
 pctools-cli duplicates --path D:\Photos  # identical files, reported only
 pctools-cli --profile Quick --preview    # what a cleanup would delete, deleting nothing
 ```
