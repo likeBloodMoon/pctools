@@ -43,6 +43,26 @@ pub fn windows_tool(name: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// How Explorer has to be given a link. Without the quotes it takes a `=` or
+/// a comma for the end of the address and opens Documents instead. None for
+/// a link that could end the quotes itself.
+fn link_argument(link: &str) -> Option<String> {
+    (!link.contains('"')).then(|| format!("\"{link}\""))
+}
+
+/// Opens a web page, a Settings page or a Store page. Explorer opens it, so
+/// the browser doesn't get PC Tools' administrator rights.
+pub fn open_link(link: &str) {
+    let Some(argument) = link_argument(link) else { return };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new(windows_tool("explorer.exe")).raw_arg(argument).spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = argument;
+}
+
 /// Runs a Windows tool with no window and no input, waiting at most `timeout`.
 pub fn run_hidden(program: &str, args: &[&str], timeout: Duration) -> Result<ProcessOutput, String> {
     run_streaming(program, args, timeout, &mut |_| {}, &|| false)
@@ -167,7 +187,14 @@ pub fn file_company(path: &std::path::Path) -> Option<String> {
 
 #[cfg(test)]
 mod decode_tests {
-    use super::decode;
+    use super::{decode, link_argument};
+
+    #[test]
+    fn links_are_quoted_for_explorer() {
+        let store = "ms-windows-store://search/?query=Microsoft%20Minesweeper";
+        assert_eq!(link_argument(store), Some(format!("\"{store}\"")));
+        assert_eq!(link_argument("https://x/\" /select,C:\\"), None);
+    }
 
     #[test]
     fn utf16_and_utf8_console_output() {

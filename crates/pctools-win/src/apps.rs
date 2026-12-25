@@ -53,15 +53,7 @@ pub fn remove(app: &InstalledApp, mode: Mode, removed: &mut RemovedApps) -> Acti
 
 /// Opens the Store page for an app PC Tools removed.
 pub fn open_store_page(family: &str) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new(crate::process::windows_tool("explorer.exe"))
-            .raw_arg(store_link(family))
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    let _ = store_link(family);
+    crate::process::open_link(&store_link(family));
 }
 
 #[cfg(windows)]

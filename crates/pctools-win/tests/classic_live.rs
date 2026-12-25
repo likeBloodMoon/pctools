@@ -185,3 +185,27 @@ fn programs_of_windows_itself_lack_nothing() {
     }
     assert!(program::read(&root).unwrap_err().contains("folder"));
 }
+
+/// Explorer opens Documents for a link it can't read, so this opens a real
+/// one with a `=` in it and looks for the Settings app.
+#[test]
+fn a_link_opens_its_page_and_not_documents() {
+    if !destructive() {
+        return;
+    }
+    let How::Tweak { settings, .. } = find("photo-viewer").unwrap().how else {
+        panic!()
+    };
+    assert!(settings.contains('='), "{settings}");
+    let run = |tool: &str, args: &[&str]| pctools_win::process::run_hidden(tool, args, std::time::Duration::from_secs(30)).unwrap();
+    run("taskkill.exe", &["/F", "/IM", "SystemSettings.exe"]);
+    pctools_win::process::open_link(settings);
+    let opened = (0..30).any(|_| {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        run("tasklist.exe", &["/FI", "IMAGENAME eq SystemSettings.exe"])
+            .stdout
+            .contains("SystemSettings.exe")
+    });
+    run("taskkill.exe", &["/F", "/IM", "SystemSettings.exe"]);
+    assert!(opened, "Settings didn't open");
+}

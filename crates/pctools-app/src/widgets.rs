@@ -94,15 +94,7 @@ pub fn open_power_options() {
 
 /// Opens a Windows Settings page, e.g. "ms-settings:privacy-location".
 pub fn open_settings(uri: &str) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new(pctools_win::process::windows_tool("explorer.exe"))
-            .raw_arg(uri)
-            .spawn();
-    }
-    #[cfg(not(windows))]
-    let _ = uri;
+    pctools_win::process::open_link(uri);
 }
 
 /// What the buttons under a change's details asked for.
