@@ -12,6 +12,6 @@ function Click($x, $y) {
     $at = [IntPtr](($y -shl 16) -bor $x)
     foreach ($m in 0x200, 0x201, 0x202) { [void][Weigh.Win]::PostMessageW($w, $m, [IntPtr]([int]($m -eq 0x201)), $at); Start-Sleep -Milliseconds 40 }
 }
-foreach ($round in 1, 2) { for ($y = 90; $y -lt $r.B - 20; $y += 36) { Click 90 $y; Start-Sleep -Milliseconds 700 } }
+foreach ($round in 1, 2) { for ($y = 90; $y -lt $r.B * 0.6; $y += 36) { Click 90 $y; Start-Sleep -Milliseconds 700 } }
 Click 90 90
 Start-Sleep 3

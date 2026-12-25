@@ -28,13 +28,21 @@ jobs:
           curl -sSfLo "$RUNNER_TEMP/released.exe" https://github.com/likeBloodMoon/pctools/releases/download/v0.12.0/pctools.exe
           cargo build --release --locked -p pctools-app
       - name: Put both on the scale
+        timeout-minutes: 15
         shell: bash
         run: |
           scale="$RUNNER_TEMP/strawweight/skills/onemeg/scale/target/release/onemeg.exe"
-          for exe in "$RUNNER_TEMP/released.exe" target/release/pctools.exe "$RUNNER_TEMP/released.exe" target/release/pctools.exe; do
-            echo "== $exe"
-            NO_COLOR=1 "$scale" weigh "$exe" --class document --task "powershell -NoProfile -ExecutionPolicy Bypass -File tools/weigh-task.ps1" || true
+          released="$RUNNER_TEMP/released.exe"
+          for exe in "$released" target/release/pctools.exe "$released" target/release/pctools.exe; do
+            echo "== at rest: $exe"
+            NO_COLOR=1 timeout 120 "$scale" weigh "$exe" --class document < /dev/null 2>&1 || echo "exit $?"
+            taskkill //F //IM pctools.exe //IM released.exe > /dev/null 2>&1 || true
           done | tee scorecard.txt
+          for exe in "$released" target/release/pctools.exe; do
+            echo "== at work: $exe"
+            NO_COLOR=1 timeout 180 "$scale" weigh "$exe" --class document --task "powershell -NoProfile -ExecutionPolicy Bypass -File tools/weigh-task.ps1" < /dev/null 2>&1 || echo "exit $?"
+            taskkill //F //IM pctools.exe //IM released.exe > /dev/null 2>&1 || true
+          done | tee -a scorecard.txt
           { echo '```'; cat scorecard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: What the file is made of
         shell: bash
