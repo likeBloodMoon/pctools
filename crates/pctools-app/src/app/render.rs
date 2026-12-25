@@ -201,7 +201,7 @@ fn render() {
     // Tabs and opened rows that the pages above don't show.
     type Setup = fn(&mut PcToolsApp, &egui::Context);
     use crate::latency_view::Shot;
-    let tabs: [(&str, Setup); 26] = [
+    let tabs: [(&str, Setup); 29] = [
         ("uninstall", |a, _| {
             a.page = Page::Software;
             a.software.show_uninstall();
@@ -215,6 +215,20 @@ fn render() {
             a.page = Page::Software;
             a.software.show_uninstall();
             a.software.uninstall.show_demo(true);
+        }),
+        ("classic", |a, _| {
+            a.page = Page::Software;
+            a.software.show_classic();
+        }),
+        ("classic-plan", |a, c| {
+            a.page = Page::Software;
+            a.software.show_classic();
+            a.software.classic.show_plan(c, "directplay");
+        }),
+        ("old-program", |a, c| {
+            a.page = Page::Diagnose;
+            a.diagnose.show_problem(c, pctools_core::guide::Problem::OldProgram);
+            a.diagnose.old_program = crate::job::Job::Done(Ok(crate::demo::diagnose::old_program()));
         }),
         ("privacy", |a, _| {
             a.page = Page::Diagnose;

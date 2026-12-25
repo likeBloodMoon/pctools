@@ -1,9 +1,10 @@
 //! Guided checks: start from the problem you have ("it starts slowly",
 //! "it crashes", "the battery drains", "updates fail", "games stutter",
-//! "sound crackles", "Wi-Fi drops") and get an ordered list of what was
+//! "sound crackles", "Wi-Fi drops", "an old program won't start") and get an ordered list of what was
 //! found, each with where to fix it. Pure: it reads the reports the other
 //! modules make.
 
+mod program;
 mod timing;
 mod wifi;
 
@@ -15,6 +16,7 @@ use crate::crashes::{Confidence, CrashReport, Kind};
 use crate::health::HealthReport;
 use crate::model::{Pressure, RESTART_PENDING};
 use crate::sleep::{Severity, SleepReport};
+pub use program::{ProgramReading, old_program};
 pub use timing::{Measured, sound, stutter};
 pub use wifi::{Disconnect, WifiReading, WifiState, parse_disconnect, parse_standby, wifi_drops};
 
@@ -28,10 +30,11 @@ pub enum Problem {
     Stutter,
     Sound,
     WifiDrops,
+    OldProgram,
 }
 
 impl Problem {
-    pub const ALL: [Problem; 7] = [
+    pub const ALL: [Problem; 8] = [
         Problem::SlowStart,
         Problem::Crashes,
         Problem::BatteryDrain,
@@ -39,6 +42,7 @@ impl Problem {
         Problem::Stutter,
         Problem::Sound,
         Problem::WifiDrops,
+        Problem::OldProgram,
     ];
 
     pub fn title(self) -> &'static str {
@@ -50,6 +54,7 @@ impl Problem {
             Problem::Stutter => "Games or video stutter",
             Problem::Sound => "Sound crackles or cuts out",
             Problem::WifiDrops => "Wi-Fi keeps dropping",
+            Problem::OldProgram => "An old program or game won't start",
         }
     }
 
@@ -62,6 +67,9 @@ impl Problem {
             Problem::Stutter => "A 15-second measurement of delays and speed, power settings, memory, the disk and the graphics driver.",
             Problem::Sound => "A 15-second measurement of delays and speed, power settings, and the sound devices and their drivers.",
             Problem::WifiDrops => "Disconnects Windows logged, the signal and channel, the adapter's power saving and its driver.",
+            Problem::OldProgram => {
+                "What the program's own file says it needs: the kind of Windows, .NET Framework 3.5, DirectPlay and runtime files."
+            }
         }
     }
 
@@ -88,6 +96,7 @@ pub enum Go {
     Network,
     Drivers,
     PowerOptions,
+    Classic,
 }
 
 impl Go {
@@ -106,6 +115,7 @@ impl Go {
             Go::Network => "Open Network",
             Go::Drivers => "Open drivers",
             Go::PowerOptions => "Open Power Options",
+            Go::Classic => "Open Classic Windows",
         }
     }
 }
@@ -153,6 +163,7 @@ impl Step {
             Some(Go::Network) => "network/wifi-signal",
             Some(Go::Drivers) => "drivers/old",
             Some(Go::PowerOptions) => "network/wifi-power",
+            Some(Go::Classic) => "program/needs",
             Some(Go::Health) | None => "health/disk-concern",
         }
     }

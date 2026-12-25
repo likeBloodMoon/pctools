@@ -737,6 +737,10 @@ pub mod reg {
                     (Hive::Machine, k(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"), k("EditionID")),
                     Value::Str("Professional".into()),
                 );
+                m.insert(
+                    (Hive::Machine, k(r"SOFTWARE\Classes\Applications\notepad.exe"), k("NoOpenWith")),
+                    Value::Str(String::new()),
+                );
                 Mutex::new(m)
             })
         }
@@ -1018,6 +1022,94 @@ pub mod uninstall {
 }
 
 /// Updates and apps for screenshots; installing and removing pretend.
+/// Older parts of Windows on the sample PC. What is brought back stays so
+/// until the window closes.
+pub mod classic {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use pctools_core::action::{ActionResult, Change, Mode, Status};
+    use pctools_core::classic::{Entry, How, ITEMS, Item, State};
+    use pctools_core::steps::Steps;
+    use pctools_core::tweaks::{self, Backups};
+
+    static BROUGHT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+
+    pub fn list() -> Vec<Entry> {
+        let brought = BROUGHT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        ITEMS
+            .iter()
+            .map(|item| {
+                let back = brought.contains(item.id);
+                let state = match item.how {
+                    How::Tweak { id, .. } => pctools_win::classic::tweak_state(id, "", &super::reg::DEMO),
+                    How::Store(_) => State::Store,
+                    How::Gone(_) => State::Gone,
+                    _ if back => State::Here,
+                    _ => match item.id {
+                        "media-player" | "powershell-ise" | "steps-recorder" => State::Here,
+                        "fax-scan" => State::Unavailable(pctools_core::classic::NOT_OFFERED.into()),
+                        _ => State::Off,
+                    },
+                };
+                Entry {
+                    id: item.id,
+                    title: item.title,
+                    what: item.what,
+                    group: item.group,
+                    can_undo: state == State::Here && (back || matches!(item.how, How::Tweak { .. })),
+                    open: (state == State::Here && !item.open.is_empty() || back && matches!(item.how, How::Copy(_)))
+                        .then(|| item.open.into()),
+                    state,
+                }
+            })
+            .collect()
+    }
+
+    pub fn change(item: &'static Item, back: bool, source: Option<&Path>, mode: Mode, steps: &Steps) -> ActionResult {
+        if let How::Tweak { id, .. } = item.how {
+            let t = tweaks::catalogue::find(id).expect("in the catalogue");
+            return tweaks::set(&super::reg::DEMO, t, back, mode, true, &mut Backups::default());
+        }
+        let mut r = ActionResult::simple(item.id, mode, Status::Success, "");
+        let from = source.map_or(r"C:\Windows.old".into(), |p| p.display().to_string());
+        let what = match (item.how, back) {
+            (How::Copy(_), true) => format!("copy it from {from}, with a shortcut in the Start menu"),
+            (_, true) => "add it with Windows' own optional features; downloaded from Windows Update if this PC lacks it".into(),
+            (How::Copy(_), false) => "delete the copy and its shortcut".into(),
+            (_, false) => "remove it with Windows' own optional features".into(),
+        };
+        r.changes.push(Change {
+            target: item.title.into(),
+            what,
+            bytes: None,
+        });
+        if mode == Mode::Preview {
+            r.detail = format!("Would {} {}.", if back { "bring back" } else { "take away" }, item.title);
+            return r;
+        }
+        steps.begin(format!("{} {}", if back { "Add" } else { "Take away" }, item.title));
+        for p in 0..=20 {
+            steps.progress(Some(p as f32 / 20.0), format!("{}%", p * 5));
+            std::thread::sleep(std::time::Duration::from_millis(80));
+        }
+        let mut set = BROUGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if back {
+            set.insert(item.id);
+        } else {
+            set.remove(item.id);
+        }
+        r.detail = format!(
+            "{} is {} (demo: nothing changed).",
+            item.title,
+            if back { "back" } else { "gone again" }
+        );
+        steps.finish(r.status.into(), r.detail.clone());
+        r
+    }
+}
+
 pub mod software {
     use pctools_core::action::{ActionResult, Mode, Status};
     use pctools_core::software::apps::{InstalledApp, REMOVABLE};
@@ -1431,6 +1523,32 @@ pub fn snapshot_now() -> pctools_core::snapshot::Snapshot {
 pub mod diagnose {
     /// A laptop on busy 2.4 GHz that drops now and then, mostly for one
     /// reason, with a few disconnects as it went to sleep.
+    /// A game from 2003 on a new PC.
+    pub fn old_program() -> pctools_core::guide::ProgramReading {
+        use pctools_core::exe::{Kind, Needs};
+        let dlls = [
+            "kernel32.dll",
+            "user32.dll",
+            "ddraw.dll",
+            "dplayx.dll",
+            "msvcp71.dll",
+            "d3dx9_31.dll",
+        ];
+        pctools_core::guide::ProgramReading {
+            name: "Hillclimb2003.exe".into(),
+            needs: Needs {
+                kind: Kind::X86,
+                dotnet: None,
+                dlls: dlls.map(String::from).to_vec(),
+            },
+            missing: vec!["d3dx9_31.dll".into()],
+            accepts_net4: false,
+            windows: Kind::X64,
+            net35: Some(false),
+            directplay: Some(false),
+        }
+    }
+
     pub fn wifi_drops() -> pctools_core::guide::WifiReading {
         use chrono::{Duration, Local};
         use pctools_core::guide::{Disconnect, WifiReading};
@@ -2169,6 +2287,7 @@ mod tests {
                     Problem::Stutter => guide::stutter(Measured::Done(&latency), &health, &drivers),
                     Problem::Sound => guide::sound(Measured::Done(&latency), &health, &drivers),
                     Problem::WifiDrops => guide::wifi_drops(&diagnose::wifi_drops()),
+                    Problem::OldProgram => guide::old_program(&diagnose::old_program()),
                 };
                 (problem.title(), problem.what(), steps)
             })

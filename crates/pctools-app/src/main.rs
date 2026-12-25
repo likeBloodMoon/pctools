@@ -8,6 +8,7 @@ mod autostart_view;
 mod changes;
 mod charts;
 mod checks_view;
+mod classic_view;
 mod demo;
 mod diagnose;
 mod drivers_view;

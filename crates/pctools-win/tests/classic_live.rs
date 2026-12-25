@@ -1,0 +1,168 @@
+//! Older parts of Windows against a real one. Reads always; changes only
+//! with PCTOOLS_DESTRUCTIVE_TESTS=1, which CI sets on its throwaway runner.
+
+#![cfg(windows)]
+
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use pctools_core::action::{Mode, Status};
+use pctools_core::classic::{Entry, How, State, find};
+use pctools_core::exe::Kind;
+use pctools_core::log::Logger;
+use pctools_core::steps::Steps;
+use pctools_win::classic::{change, list};
+use pctools_win::{is_elevated, program};
+
+/// The record of what was brought back is one file, so tests that change
+/// something take turns.
+fn my_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn destructive() -> bool {
+    std::env::var("PCTOOLS_DESTRUCTIVE_TESTS").as_deref() == Ok("1")
+}
+
+fn entry(id: &str) -> Entry {
+    list(is_elevated()).into_iter().find(|e| e.id == id).unwrap()
+}
+
+fn go(id: &str, back: bool, source: Option<&Path>, mode: Mode) -> pctools_core::action::ActionResult {
+    let r = change(
+        find(id).unwrap(),
+        back,
+        source,
+        mode,
+        is_elevated(),
+        &Steps::new(),
+        &Logger::at(None),
+    );
+    println!("{id} back={back} {mode:?}: {:?} {}", r.status, r.detail);
+    r
+}
+
+#[test]
+fn every_item_has_an_answer() {
+    for admin in [false, is_elevated()] {
+        let t = Instant::now();
+        let all = list(admin);
+        println!("as administrator: {admin}, {:.1} s", t.elapsed().as_secs_f32());
+        for e in &all {
+            println!("  {:<16} {:?} open={:?}", e.id, e.state, e.open);
+            assert!(!matches!(e.state, State::Unknown(_)), "{}: {:?}", e.id, e.state);
+        }
+        let photo = all.iter().find(|e| e.id == "photo-viewer").unwrap();
+        assert!(matches!(photo.state, State::Here | State::Off), "Windows still has it");
+    }
+}
+
+/// DirectPlay is off by default everywhere, and has a parent to put back.
+#[test]
+fn a_component_comes_back_and_goes_again() {
+    let _turn = my_turn();
+    if !destructive() || !is_elevated() {
+        return;
+    }
+    let features = || {
+        pctools_win::process::run_hidden(
+            "dism.exe",
+            &["/English", "/Online", "/Get-Features", "/Format:Table"],
+            std::time::Duration::from_secs(120),
+        )
+        .map(|o| pctools_core::dism_table::parse(&o.stdout))
+        .unwrap()
+        .into_iter()
+        .filter(|r| r.name == "DirectPlay" || r.name == "LegacyComponents")
+        .collect::<Vec<_>>()
+    };
+    let before = features();
+    assert_eq!(entry("directplay").state, State::Off);
+    let p = go("directplay", true, None, Mode::Preview);
+    assert_eq!((p.status, p.changes.len()), (Status::Success, 2));
+    assert_eq!(features(), before, "a preview changes nothing");
+
+    assert_eq!(go("directplay", true, None, Mode::Apply).status, Status::Success);
+    let e = entry("directplay");
+    assert!(e.state == State::Here && e.can_undo);
+    assert_eq!(go("directplay", true, None, Mode::Apply).status, Status::Skipped, "twice");
+    assert_eq!(go("directplay", false, None, Mode::Apply).status, Status::Success);
+    assert_eq!(features(), before, "its parent went back too");
+    assert_eq!(go("directplay", false, None, Mode::Apply).status, Status::Skipped);
+}
+
+/// Windows Server still has the old Paint and Calculator, so it stands in
+/// for an older Windows: they must start from the folder they are copied to.
+#[test]
+fn a_program_copied_from_an_older_windows_starts() {
+    let _turn = my_turn();
+    if !destructive() {
+        return;
+    }
+    let system = PathBuf::from(std::env::var("SystemRoot").unwrap());
+    for id in ["paint", "calculator", "wordpad"] {
+        let How::Copy(what) = find(id).unwrap().how else { panic!() };
+        if pctools_core::classic::find_in(what, system.parent().unwrap()).is_none() {
+            println!("{id}: this Windows doesn't have it, so there is nothing to copy");
+            let r = go(id, true, Some(&std::env::temp_dir()), Mode::Apply);
+            assert_eq!(r.status, Status::Failed, "an empty folder is said to be one");
+            continue;
+        }
+        assert_eq!(go(id, true, Some(&system), Mode::Apply).status, Status::Success);
+        let e = entry(id);
+        let exe = e.open.expect("it can be opened");
+        assert!(exe.to_string_lossy().contains("PC Tools Classic"), "{exe:?}");
+        let mut child = std::process::Command::new(&exe).spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let ended = child.try_wait().unwrap();
+        println!("{id}: {exe:?} after 4 s: {ended:?}");
+        assert!(ended.is_none(), "{id} closed by itself");
+        let r = go(id, false, None, Mode::Apply);
+        assert_eq!(r.status, Status::Failed, "it is open, so nothing is deleted");
+        assert!(exe.is_file());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(go(id, false, None, Mode::Apply).status, Status::Success);
+        assert!(!exe.parent().unwrap().exists());
+        let link = PathBuf::from(std::env::var("APPDATA").unwrap()).join(r"Microsoft\Windows\Start Menu\Programs");
+        assert!(!link.join(format!("{}.lnk", find(id).unwrap().title)).exists());
+    }
+}
+
+/// On Windows 11 the classic Notepad starts off the Open with list.
+#[test]
+fn hidden_parts_are_shown_and_hidden_again() {
+    let _turn = my_turn();
+    if !destructive() || !is_elevated() {
+        return;
+    }
+    for id in ["photo-viewer", "notepad", "context-menu"] {
+        if entry(id).state != State::Off {
+            println!("{id}: already on");
+            continue;
+        }
+        assert_eq!(go(id, true, None, Mode::Apply).status, Status::Success);
+        assert_eq!(entry(id).state, State::Here);
+        assert_eq!(go(id, false, None, Mode::Apply).status, Status::Success);
+        assert_eq!(entry(id).state, State::Off);
+    }
+}
+
+#[test]
+fn programs_of_windows_itself_lack_nothing() {
+    let root = std::env::var("SystemRoot").unwrap();
+    for (file, wide) in [
+        (r"System32\notepad.exe", true),
+        (r"SysWOW64\cmd.exe", false),
+        (r"System32\mmc.exe", true),
+    ] {
+        let r = program::read(&format!("\"{root}\\{file}\"")).unwrap();
+        println!("{file}: {:?} {} files, missing {:?}", r.needs.kind, r.needs.dlls.len(), r.missing);
+        assert!(!r.needs.dlls.is_empty());
+        assert_eq!(r.missing, Vec::<String>::new(), "{file}");
+        assert_eq!(r.needs.kind == Kind::X86, !wide);
+        assert!(r.net35.is_some() && r.directplay.is_some());
+    }
+    assert!(program::read(&root).unwrap_err().contains("folder"));
+}

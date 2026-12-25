@@ -791,6 +791,26 @@ pub fn app_updates(list: &[pctools_core::software::winget::AppUpgrade]) -> Strin
     out
 }
 
+pub fn classic(list: &[pctools_core::classic::Entry]) -> String {
+    use pctools_core::classic::{Group, How};
+    let mut out = String::new();
+    for group in Group::ALL {
+        let _ = writeln!(out, "{}", group.title());
+        for e in list.iter().filter(|e| e.group == group) {
+            let undo = if e.can_undo { ", can be undone" } else { "" };
+            let _ = writeln!(out, "  {:<16} {} ({}{undo})", e.id, e.title, e.state.label());
+            let more = match e.item().how {
+                How::Gone(instead) => Some(instead),
+                _ => e.state.why(),
+            };
+            if let Some(more) = more {
+                let _ = writeln!(out, "  {:<16} {more}", "");
+            }
+        }
+    }
+    out
+}
+
 pub fn removable_apps(list: &[pctools_core::software::apps::InstalledApp]) -> String {
     if list.is_empty() {
         return "None of the removable built-in apps is installed for you.\n".into();
@@ -1034,6 +1054,9 @@ pub fn steps(steps: &[pctools_core::guide::Step]) -> String {
             // The window's tab is the CLI's own command.
             Some(pctools_core::guide::Go::Stutter) => {
                 let _ = writeln!(out, "       -> pctools-cli latency");
+            }
+            Some(pctools_core::guide::Go::Classic) => {
+                let _ = writeln!(out, "       -> pctools-cli classic list");
             }
             Some(go) => {
                 let _ = writeln!(

@@ -37,6 +37,8 @@ pub enum Undo {
     Schedule { profile: String },
     /// Put back what the uninstaller moved into this quarantine session.
     Quarantine { session: String },
+    /// Take away an old part of Windows that PC Tools brought back.
+    Classic { id: String },
 }
 
 impl Undo {
@@ -50,6 +52,7 @@ impl Undo {
             Undo::App { .. } => "Open its Microsoft Store page to install it again".into(),
             Undo::Schedule { .. } => "Remove the schedule".into(),
             Undo::Quarantine { .. } => "Put it back from quarantine".into(),
+            Undo::Classic { .. } => "Take it away again".into(),
         }
     }
 }
@@ -107,6 +110,14 @@ pub fn app_removed(app: &crate::software::apps::InstalledApp) -> (String, Option
             family: app.family.clone(),
         }),
     )
+}
+
+/// Bringing back an old part of Windows, or taking it away again.
+pub fn classic(item: &crate::classic::Item, back: bool) -> (String, Option<Undo>) {
+    match back {
+        true => (format!("Brought back: {}", item.title), Some(Undo::Classic { id: item.id.into() })),
+        false => (format!("Took away: {}", item.title), None),
+    }
 }
 
 pub fn startup(toggle: &crate::model::StartupToggle, app: &str, on: bool) -> (String, Option<Undo>) {

@@ -160,6 +160,9 @@ fn tweaks_applied_together_come_off_without_a_trace_in_any_order() {
     let reg = Fake::default();
     reg.put(Hive::User, r"Software\Classes", "x", Value::Dword(1));
     reg.put(Hive::Machine, "SYSTEM", "x", Value::Dword(1));
+    // The one tweak that takes a value away, as Windows 11 has it.
+    let notepad = &find("classic-notepad").unwrap().settings[0];
+    reg.put(notepad.hive, notepad.key, notepad.name, Value::Str(String::new()));
     let before = snapshot(&reg);
     for reverse in [false, true] {
         let mut b = Backups::default();

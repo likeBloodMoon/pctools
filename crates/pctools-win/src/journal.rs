@@ -117,6 +117,10 @@ impl Undoer<'_> {
                 )
             }
             Undo::Quarantine { session } => crate::uninstall::put_back(session),
+            Undo::Classic { id } => match pctools_core::classic::find(id) {
+                Some(item) => crate::classic::take_away(item, Mode::Apply, self.is_admin, &Default::default()),
+                None => done(Status::Failed, format!("This version of PC Tools no longer knows '{id}'.")),
+            },
             Undo::Schedule { profile } => match crate::schedule::remove(profile) {
                 Ok(()) => done(Status::Success, format!("The schedule for {profile} is removed.")),
                 Err(err) => done(Status::Failed, err),

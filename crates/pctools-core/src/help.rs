@@ -504,6 +504,28 @@ pub const TOPICS: &[Topic] = &[
         "The size of the minidumps, MEMORY.DMP and app crash dumps.",
         "Look at them on Diagnose first; then Maintenance can remove them.",
     ),
+    // Old programs
+    t(
+        "program/needs",
+        "What an old program needs to start",
+        "Programs rely on parts of Windows and on shared runtimes that newer Windows leaves out: .NET Framework 3.5, DirectPlay, older Visual C++ and DirectX files. When one is missing, the program closes at once or shows an error about a file.",
+        "PC Tools reads the program's own headers, which list the kind of Windows, the .NET version and the files it can't start without, and looks for each where Windows would. The program is never run.",
+        "Open Classic Windows on the Software page to bring back .NET Framework 3.5 or DirectPlay, or install the runtime named in the finding. If nothing is missing, try the Compatibility tab in the program's Properties.",
+    ),
+    t(
+        "program/missing-dll",
+        "A file the program needs is missing",
+        "Windows loads these files before the program's first instruction. If one can't be found, the program doesn't start at all.",
+        "From the import table in the program's file, looked up in the program's folder, Windows' folders and the folders on the PATH.",
+        "Install the package named in the finding from its maker's own site, or install the program again. Single DLL files from download sites are often the wrong version, and sometimes malware.",
+    ),
+    t(
+        "program/wrong-kind",
+        "The program is made for another kind of Windows",
+        "64-bit Windows can't run 16-bit programs from the days of MS-DOS and Windows 3.x, 32-bit Windows can't run 64-bit ones, and only Windows on ARM runs programs made for ARM.",
+        "From the type and processor written in the program's file.",
+        "Look for a newer version of the program. DOSBox runs most MS-DOS games, and a virtual machine with an older Windows runs the rest.",
+    ),
 ];
 
 pub fn topic(id: &str) -> Option<&'static Topic> {
@@ -633,6 +655,7 @@ mod tests {
             crate::guide::Go::Network,
             crate::guide::Go::Drivers,
             crate::guide::Go::PowerOptions,
+            crate::guide::Go::Classic,
         ] {
             assert!(
                 topic(

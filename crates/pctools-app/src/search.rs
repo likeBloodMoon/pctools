@@ -21,6 +21,8 @@ pub enum Target {
     BuiltinApps,
     Uninstall,
     Drivers,
+    /// Older parts of Windows to bring back.
+    Classic,
     Crashes,
     Boot,
     Sleep,
@@ -56,6 +58,7 @@ impl Target {
             Go::Network => Target::Page(Page::Network),
             Go::Software => Target::WindowsUpdate,
             Go::Drivers => Target::Drivers,
+            Go::Classic => Target::Classic,
             Go::StartupApps => Target::StartupApps,
             Go::Crashes => Target::Crashes,
             Go::Boot => Target::Boot,
@@ -80,6 +83,7 @@ pub fn help_target(topic: &str) -> Option<(Target, &'static str)> {
         | "windows-space/upgrade-leftovers"
         | "windows-space/update-downloads"
         | "windows-space/delivery-optimization" => (Target::Page(Page::Maintenance), "Open Maintenance"),
+        "program/needs" => (Target::Classic, "Open Classic Windows"),
         _ => return None,
     })
 }
@@ -170,6 +174,13 @@ fn entries() -> Vec<Entry> {
             "driver backup restore device old",
             icon::CPU,
             Target::Drivers,
+        ),
+        place(
+            "Classic Windows",
+            "Software",
+            "old bring back restore legacy features windows 7 10 games optional",
+            icon::CLOCK_COUNTER_CLOCKWISE,
+            Target::Classic,
         ),
         place(
             "Crashes",
@@ -267,6 +278,11 @@ fn entries() -> Vec<Entry> {
             "wifi wi-fi wireless disconnect disconnects drops dropping connection",
             icon::WIFI_SLASH,
         ),
+        (
+            pctools_core::guide::Problem::OldProgram,
+            "old program game start open launch compatibility dll missing 16-bit",
+            icon::APP_WINDOW,
+        ),
     ] {
         out.push(Entry {
             title: problem.title().into(),
@@ -274,6 +290,16 @@ fn entries() -> Vec<Entry> {
             words: words.into(),
             glyph,
             target: Target::Guide(problem),
+        });
+    }
+    // The items with a tweak of their own are found there too.
+    for i in pctools_core::classic::ITEMS {
+        out.push(Entry {
+            title: i.title.into(),
+            kind: "Classic Windows".into(),
+            words: format!("old classic bring back restore windows 7 {} {}", i.id, i.what),
+            glyph: icon::CLOCK_COUNTER_CLOCKWISE,
+            target: Target::Classic,
         });
     }
     for t in TWEAKS {

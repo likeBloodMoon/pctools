@@ -975,6 +975,14 @@ pub const TWEAKS: &[Tweak] = &[
             machine(PHOTO_VIEWER, ".gif", Str("PhotoViewer.FileAssoc.Tiff"), Absent),
         ],
     ),
+    tweak(
+        "classic-notepad",
+        "Offer classic Notepad under Open with",
+        "Windows 11 still has the Notepad without tabs and AI, but keeps it off the Open with list. While the new Notepad is installed, also turn it off under App execution aliases in Settings.",
+        Category::System,
+        After::Now,
+        &[machine(r"SOFTWARE\Classes\Applications\notepad.exe", "NoOpenWith", Absent, Str(""))],
+    ),
 ];
 
 pub fn find(id: &str) -> Option<&'static Tweak> {

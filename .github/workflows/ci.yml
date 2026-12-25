@@ -131,6 +131,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\target\ci\pctools-cli.exe apps removable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\ci\pctools-cli.exe classic list
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\ci\pctools-cli.exe classic restore directplay photo-viewer --preview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\ci\pctools-cli.exe check old-program --program .\target\ci\pctools.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\target\ci\pctools-cli.exe apps installed git
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\target\ci\pctools-cli.exe apps uninstall 7-zip --preview
@@ -163,6 +169,20 @@ jobs:
           path: |
             target/ci/pctools.exe
             target/ci/pctools-cli.exe
+
+  # The other jobs run on Windows Server. What Windows 11 itself still has,
+  # hides or dropped can only be seen on Windows 11.
+  windows11:
+    name: Windows 11 (older parts, tweaks)
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Live tests
+        env:
+          PCTOOLS_DESTRUCTIVE_TESTS: "1"
+        run: cargo test -p pctools-win --locked --no-fail-fast --test classic_live --test tweaks_live -- --nocapture
 
   linux:
     name: Linux (core logic)

@@ -134,6 +134,74 @@ pub(crate) fn query<T: DeserializeOwned>(connection: &WMIConnection, wql: &str) 
     connection.raw_query(wql).with_context(|| format!("WMI query failed: {wql}"))
 }
 
+/// A Windows feature's state in DISM's words. WMI answers this without
+/// administrator rights, which DISM doesn't.
+pub(crate) fn features() -> Result<Vec<pctools_core::dism_table::Row>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Feature {
+        name: String,
+        install_state: u32,
+    }
+    let all: Vec<Feature> = query_in(r"root\cimv2", "SELECT Name, InstallState FROM Win32_OptionalFeature")?;
+    Ok(all
+        .into_iter()
+        .map(|f| pctools_core::dism_table::Row {
+            name: f.name,
+            state: match f.install_state {
+                1 => "Enabled",
+                2 => "Disabled",
+                3 => "Disabled with Payload Removed",
+                _ => "Unknown",
+            }
+            .into(),
+        })
+        .collect())
+}
+
+/// Puts a shortcut to `target` at `link`.
+pub(crate) fn make_shortcut(target: &std::path::Path, link: &std::path::Path) -> Result<()> {
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IPersistFile,
+    };
+    use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+    use windows::core::{HSTRING, Interface};
+    // SAFETY: COM is balanced on this thread, and only when this call
+    // started it; every string outlives the call it is passed to.
+    unsafe {
+        let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let run = || -> Result<()> {
+            let shell: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            shell.SetPath(&HSTRING::from(target.as_os_str()))?;
+            if let Some(dir) = target.parent() {
+                shell.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+            }
+            shell.cast::<IPersistFile>()?.Save(&HSTRING::from(link.as_os_str()), true)?;
+            Ok(())
+        };
+        let r = run();
+        if started {
+            CoUninitialize();
+        }
+        r
+    }
+}
+
+/// The processor Windows itself runs on, also when PC Tools is emulated.
+pub(crate) fn native_kind() -> pctools_core::exe::Kind {
+    use pctools_core::exe::Kind;
+    use windows::Win32::System::SystemInformation::{IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64, IMAGE_FILE_MACHINE_I386};
+    use windows::Win32::System::Threading::{GetCurrentProcess, IsWow64Process2};
+    let (mut process, mut native) = (IMAGE_FILE_MACHINE::default(), IMAGE_FILE_MACHINE::default());
+    // SAFETY: writes the two values it is given.
+    let _ = unsafe { IsWow64Process2(GetCurrentProcess(), &mut process, Some(&mut native)) };
+    match native {
+        IMAGE_FILE_MACHINE_ARM64 => Kind::Arm64,
+        IMAGE_FILE_MACHINE_I386 => Kind::X86,
+        _ => Kind::X64,
+    }
+}
+
 /// Opens `namespace` and runs one query.
 pub(crate) fn query_in<T: DeserializeOwned>(namespace: &str, wql: &str) -> Result<Vec<T>> {
     query(&connect(namespace)?, wql)

@@ -104,6 +104,11 @@ enum Command {
         #[command(subcommand)]
         what: AppCommand,
     },
+    /// Older parts of Windows: which are on this PC, and bringing them back.
+    Classic {
+        #[command(subcommand)]
+        what: ClassicCommand,
+    },
     /// Blue screens, sudden restarts, hardware errors and app crashes, with
     /// the driver each points at. Reading crash dumps needs admin rights.
     Crashes {
@@ -138,11 +143,15 @@ enum Command {
         what: Option<DriverCommand>,
     },
     /// Start from the problem: slow-start, crashes, battery, updates,
-    /// stutter, sound or wifi-drops. Lists what usually causes it, worst
-    /// first, with where to fix it. Stutter and sound measure first.
+    /// stutter, sound, wifi-drops or old-program. Lists what usually causes
+    /// it, worst first, with where to fix it. Stutter and sound measure
+    /// first; old-program reads the file given with --program.
     Check {
-        #[arg(value_parser = ["slow-start", "crashes", "battery", "updates", "stutter", "sound", "wifi-drops"])]
+        #[arg(value_parser = ["slow-start", "crashes", "battery", "updates", "stutter", "sound", "wifi-drops", "old-program"])]
         problem: String,
+        /// The .exe that doesn't start, for old-program. It is never run.
+        #[arg(long, required_if_eq("problem", "old-program"))]
+        program: Option<String>,
         /// How long stutter and sound measure.
         #[arg(long, default_value_t = pctools_core::latency::DEFAULT_SECS, value_parser = clap::value_parser!(u32).range(3..=120))]
         seconds: u32,
@@ -334,6 +343,27 @@ enum UpdateCommand {
     Install { kbs: Vec<String> },
     /// One waiting update in full, and how earlier tries of it went.
     Show { kb: String },
+}
+
+#[derive(Subcommand)]
+enum ClassicCommand {
+    /// Every older part PC Tools knows, and whether it is on this PC. As
+    /// administrator it also says what Windows still offers.
+    List,
+    /// Bring parts back by id; look at --preview first.
+    Restore {
+        #[arg(required = true)]
+        ids: Vec<String>,
+        /// The drive or folder of an older Windows, for the programs that
+        /// are copied from one: classic Paint, Calculator and WordPad.
+        #[arg(long)]
+        from: Option<PathBuf>,
+    },
+    /// Take away again what PC Tools brought back.
+    Undo {
+        #[arg(required = true)]
+        ids: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -601,6 +631,7 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
         }
         Command::Technician { what } => technician(cli, logger, what),
         Command::Updates { what } => updates_command(cli, logger, what.as_ref().unwrap_or(&UpdateCommand::List)),
+        Command::Classic { what } => classic_command(cli, logger, what),
         Command::Apps { what } => apps_command(cli, logger, what),
         Command::Crashes { days } => {
             let r = pctools_win::crashes::report(*days);
@@ -655,8 +686,13 @@ fn run(cli: &Cli, logger: &Logger) -> Result<i32> {
                 exit::WARNING
             })
         }
-        Command::Check { problem, seconds } => {
+        Command::Check { problem, seconds, program } => {
             use pctools_core::guide;
+            if problem == "old-program" {
+                let path = program.as_deref().unwrap_or_default();
+                let r = pctools_win::program::read(path).map_err(anyhow::Error::msg)?;
+                return finish_check(cli, guide::old_program(&r));
+            }
             if problem == "wifi-drops" {
                 let r = pctools_win::wifi_drops(7).map_err(anyhow::Error::msg)?;
                 let steps = guide::wifi_drops(&r);
@@ -1235,6 +1271,39 @@ fn updates_command(cli: &Cli, logger: &Logger, what: &UpdateCommand) -> Result<i
             finish(cli, vec![r])
         }
     }
+}
+
+fn classic_command(cli: &Cli, logger: &Logger, what: &ClassicCommand) -> Result<i32> {
+    use pctools_core::classic::{self, ITEMS};
+    let is_admin = pctools_win::is_elevated();
+    let (ids, from, back) = match what {
+        ClassicCommand::List => {
+            let list = pctools_win::classic::list(is_admin);
+            emit(cli, &list, |l: &Vec<_>| text::classic(l))?;
+            return Ok(exit::SUCCESS);
+        }
+        ClassicCommand::Restore { ids, from } => (ids, from.as_deref(), true),
+        ClassicCommand::Undo { ids } => (ids, None, false),
+    };
+    // Every id is checked before the first change.
+    let mut items = Vec::new();
+    for id in ids {
+        let Some(item) = classic::find(id) else {
+            let known: Vec<_> = ITEMS.iter().map(|i| i.id).collect();
+            anyhow::bail!("'{id}' is not one of: {}", known.join(", "));
+        };
+        items.push(item);
+    }
+    let mode = if cli.preview { Mode::Preview } else { Mode::Apply };
+    let mut results = Vec::new();
+    for item in items {
+        if !cli.quiet && !cli.json && mode == Mode::Apply {
+            eprintln!("{}…", item.title);
+        }
+        let steps = pctools_core::steps::Steps::new();
+        results.push(pctools_win::classic::change(item, back, from, mode, is_admin, &steps, logger));
+    }
+    finish(cli, results)
 }
 
 fn apps_command(cli: &Cli, logger: &Logger, what: &AppCommand) -> Result<i32> {

@@ -873,6 +873,10 @@ impl PcToolsApp {
                 self.software.show_builtin();
                 Page::Software
             }
+            Target::Classic => {
+                self.software.show_classic();
+                Page::Software
+            }
             Target::Drivers => {
                 self.software.show_drivers();
                 Page::Software

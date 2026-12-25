@@ -781,3 +781,40 @@ fn a_stick_leaves_nothing_on_the_pc() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("runs from a stick"), "{out:?}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The list is the same everywhere; what is on the PC differs.
+#[test]
+fn classic_lists_and_refuses() {
+    let out = cli().args(["classic", "list", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let list = doc["data"].as_array().unwrap();
+    let photo = list.iter().find(|e| e["id"] == "photo-viewer").unwrap();
+    assert!(photo["state"].is_string(), "{photo}");
+    assert!(list.iter().any(|e| e["id"] == "wmic" && e["state"] == "gone"));
+
+    let out = cli().args(["classic", "restore", "chess-titans", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("photo-viewer"),
+        "it names the known ids"
+    );
+    let out = cli().args(["classic", "undo", "directplay", "--json"]).output().unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(doc.to_string().contains("didn't bring back"), "{doc}");
+}
+
+#[test]
+fn an_old_program_is_read_not_run() {
+    // Itself: a program on Windows, and not one anywhere else.
+    let me = env!("CARGO_BIN_EXE_pctools-cli");
+    let out = cli().args(["check", "old-program", "--program", me, "--json"]).output().unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    if cfg!(windows) {
+        assert_eq!(doc["data"][0]["title"], "Nothing stood out", "{doc}");
+    } else {
+        assert!(doc["error"].as_str().unwrap().contains("isn't a Windows program"), "{doc}");
+    }
+    let out = cli().args(["check", "old-program"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "it needs the program");
+}

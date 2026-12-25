@@ -1,5 +1,5 @@
-//! The Software page: Windows Update, app updates with winget, and built-in
-//! apps to remove. Each tab lists, then shows a plan, then runs it.
+//! The Software page: Windows Update, app updates with winget, built-in
+//! apps to remove, and older parts of Windows to bring back. Each tab lists, then shows a plan, then runs it.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,13 +32,14 @@ enum Tab {
     Uninstall,
     Builtin,
     Drivers,
+    Classic,
 }
 
 /// A plan shown before anything runs, the run, and what came of it.
 #[derive(Default)]
-struct Batch {
-    plan: Option<Vec<ActionResult>>,
-    job: Job<Vec<ActionResult>>,
+pub(crate) struct Batch {
+    pub(crate) plan: Option<Vec<ActionResult>>,
+    pub(crate) job: Job<Vec<ActionResult>>,
     /// The run's steps, for the detail view.
     steps: Arc<Steps>,
     cancel: Arc<AtomicBool>,
@@ -47,16 +48,20 @@ struct Batch {
 }
 
 impl Batch {
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.job.is_running()
     }
 
-    fn propose(&mut self, plan: Vec<ActionResult>) {
+    pub(crate) fn propose(&mut self, plan: Vec<ActionResult>) {
         self.plan = Some(plan);
         self.scroll = true;
     }
 
-    fn start(&mut self, ctx: &egui::Context, work: impl FnOnce(&Steps, &dyn Fn() -> bool) -> Vec<ActionResult> + Send + 'static) {
+    pub(crate) fn start(
+        &mut self,
+        ctx: &egui::Context,
+        work: impl FnOnce(&Steps, &dyn Fn() -> bool) -> Vec<ActionResult> + Send + 'static,
+    ) {
         if !crate::work::free(ctx) {
             return;
         }
@@ -86,6 +91,10 @@ impl SoftwarePage {
         self.tab = Tab::Uninstall;
     }
 
+    pub fn show_classic(&mut self) {
+        self.tab = Tab::Classic;
+    }
+
     pub fn show_builtin(&mut self) {
         self.tab = Tab::Builtin;
     }
@@ -111,6 +120,7 @@ pub struct SoftwarePage {
     /// A page a detail view's button asked for, for the window to open.
     go: Option<Go>,
     drivers: crate::drivers_view::DriversView,
+    pub(crate) classic: crate::classic_view::ClassicView,
     pub(crate) uninstall: crate::uninstall_view::UninstallView,
     /// App update rows open to their details, and what winget said.
     pub(crate) open_apps: BTreeSet<String>,
@@ -136,6 +146,7 @@ impl SoftwarePage {
             open_updates: BTreeSet::new(),
             go: None,
             drivers: Default::default(),
+            classic: Default::default(),
             uninstall: Default::default(),
             open_apps: BTreeSet::new(),
             app_info: std::collections::HashMap::new(),
@@ -146,7 +157,7 @@ impl SoftwarePage {
     }
 
     pub fn busy(&self) -> bool {
-        self.windows.busy() || self.winget.busy() || self.builtin.busy() || self.uninstall.busy()
+        self.windows.busy() || self.winget.busy() || self.builtin.busy() || self.uninstall.busy() || self.classic.busy()
     }
 
     /// What this page is changing now, if anything.
@@ -159,6 +170,8 @@ impl SoftwarePage {
             Some("the app removal")
         } else if self.uninstall.busy() {
             Some("the uninstall")
+        } else if self.classic.changing() {
+            Some("the change to Windows' older parts")
         } else {
             None
         }
@@ -243,7 +256,7 @@ pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
     ui::page_header(
         ui,
         "Software",
-        "Windows updates, app updates, and uninstalling. Every change shows its plan first.",
+        "Windows updates, app updates, uninstalling, and bringing back what Windows dropped. Every change shows its plan first.",
     );
     ui::tabs(
         ui,
@@ -254,6 +267,7 @@ pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
             (Tab::Uninstall, "Uninstall"),
             (Tab::Builtin, "Built-in apps"),
             (Tab::Drivers, "Drivers"),
+            (Tab::Classic, "Classic Windows"),
         ],
     );
     match s.tab {
@@ -261,6 +275,7 @@ pub fn page(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool, logger: &Arc<Logg
         Tab::Apps => apps_tab(s, ui, logger),
         Tab::Uninstall => crate::uninstall_view::view(&mut s.uninstall, ui, is_admin || demo::enabled(), logger),
         Tab::Builtin => builtin_tab(s, ui, logger),
+        Tab::Classic => crate::classic_view::view(&mut s.classic, ui, is_admin || demo::enabled(), logger),
         Tab::Drivers => crate::drivers_view::view(&mut s.drivers, ui, is_admin || demo::enabled(), logger),
     }
 }
@@ -273,7 +288,7 @@ impl SoftwarePage {
             Tab::Apps => matches!(self.upgrades.done(), Some(Ok(l)) if !l.is_empty()),
             Tab::Uninstall => self.uninstall.has_footer(),
             Tab::Builtin => matches!(self.apps.done(), Some(Ok(l)) if !l.is_empty()),
-            Tab::Drivers => false,
+            Tab::Drivers | Tab::Classic => false,
         }
     }
 }
@@ -340,7 +355,7 @@ pub fn footer(s: &mut SoftwarePage, ui: &mut Ui, is_admin: bool) {
             });
         }
         Tab::Uninstall => crate::uninstall_view::footer(&mut s.uninstall, ui),
-        Tab::Drivers => {}
+        Tab::Drivers | Tab::Classic => {}
     });
 }
 
@@ -355,7 +370,7 @@ fn level(status: Status) -> Level {
 
 /// The plan, the progress or the results of a batch. Returns true when Start
 /// was pressed.
-fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) -> bool {
+pub(crate) fn batch_card(ui: &mut Ui, b: &mut Batch, start_label: &str, can_start: bool) -> bool {
     let pal = p();
     let mut start = false;
     if let Some(secs) = b.job.elapsed_secs() {

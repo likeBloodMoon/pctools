@@ -43,6 +43,9 @@ pub struct DiagnosePage {
     /// For the stutter and sound guides.
     drivers: Job<Result<Vec<Driver>, String>>,
     wifi: Job<Result<WifiReading, String>>,
+    /// The old program to look at, and what its file says.
+    program: String,
+    pub(crate) old_program: Job<Result<guide::ProgramReading, String>>,
 }
 
 impl DiagnosePage {
@@ -58,6 +61,7 @@ impl DiagnosePage {
             || self.update_failures.is_running()
             || self.drivers.is_running()
             || self.wifi.is_running()
+            || self.old_program.is_running()
     }
 
     /// Opens a tab, for Ctrl+K and links from other pages.
@@ -183,6 +187,7 @@ pub fn page(d: &mut DiagnosePage, ui: &mut Ui, is_admin: bool, health: Option<&H
     d.update_failures.poll();
     d.drivers.poll();
     d.wifi.poll();
+    d.old_program.poll();
     d.latency.poll();
     if d.problem.is_some_and(Problem::measures) && matches!(d.drivers, Job::Idle) {
         d.drivers = Job::spawn(ui.ctx(), || {
@@ -369,6 +374,9 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
         measurement_card(d, ui);
         ui.add_space(8.0);
     }
+    if problem == Problem::OldProgram {
+        return old_program(d, ui);
+    }
     let Some(health) = health else {
         ui::loading_card(ui, "Running the health check first…");
         return None;
@@ -398,6 +406,8 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
                 guide::sound(measured, health, drivers)
             }
         }),
+        // Answered above: it reads a file, not this PC's health.
+        Problem::OldProgram => None,
         Problem::WifiDrops => match d.wifi.done() {
             Some(Ok(r)) => Some(guide::wifi_drops(r)),
             Some(Err(e)) => {
@@ -411,6 +421,55 @@ fn start_tab(d: &mut DiagnosePage, ui: &mut Ui, health: Option<&HealthReport>) -
         ui::loading_card(ui, "Checking…");
         return None;
     };
+    show_steps(ui, &steps)
+}
+
+/// Which program doesn't start, and what its file says it needs.
+fn old_program(d: &mut DiagnosePage, ui: &mut Ui) -> Option<Go> {
+    ui::secondary(
+        ui,
+        "Give the .exe that doesn't start. In File Explorer, right-click it and choose Copy as path. PC Tools reads the file and never runs it.",
+    );
+    ui.add_space(4.0);
+    let running = d.old_program.is_running();
+    let mut check = false;
+    ui.horizontal(|ui| {
+        let edit = ui.add(
+            eframe::egui::TextEdit::singleline(&mut d.program)
+                .hint_text(r"C:\Games\Old Game\game.exe")
+                .align(eframe::egui::Align2::LEFT_CENTER)
+                .desired_width(420.0),
+        );
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(eframe::egui::Key::Enter));
+        check = ui::primary_enabled(ui, !running && !d.program.trim().is_empty(), "Check").clicked() || enter;
+    });
+    if check && !running && !d.program.trim().is_empty() {
+        let path = d.program.clone();
+        d.old_program = Job::spawn(ui.ctx(), move || {
+            if demo::enabled() {
+                Ok(demo::diagnose::old_program())
+            } else {
+                pctools_win::program::read(&path)
+            }
+        });
+    }
+    ui.add_space(8.0);
+    if d.old_program.is_running() {
+        ui::loading_card(ui, "Reading the file…");
+    }
+    match d.old_program.done() {
+        Some(Ok(r)) => show_steps(ui, &guide::old_program(r)),
+        Some(Err(e)) => {
+            ui::info_bar(ui, Level::Caution, "", e);
+            None
+        }
+        None => None,
+    }
+}
+
+/// A guide's answer: a card per step, with the button to where it is fixed.
+fn show_steps(ui: &mut Ui, steps: &[guide::Step]) -> Option<Go> {
+    let pal = p();
     let mut go = None;
     for (i, s) in steps.iter().enumerate() {
         let level = crate::sleeptab::level(s.severity);
