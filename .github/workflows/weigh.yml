@@ -1,0 +1,38 @@
+name: Weigh
+
+on:
+  push:
+    branches: [weigh]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  weigh:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p pctools-app
+      - uses: actions/checkout@v5
+        with:
+          repository: likeBloodMoon/strawweight
+          ref: 9b26f568714179e7bd2c2f100e5dbe56081dd8aa
+          path: strawweight
+      - name: Put PC Tools on the scale
+        shell: bash
+        run: |
+          cargo build --release --manifest-path strawweight/skills/onemeg/scale/Cargo.toml
+          scale=strawweight/skills/onemeg/scale/target/release/onemeg.exe
+          for backend in dx12 vulkan gl; do
+            echo "== $backend"
+            WGPU_BACKEND=$backend NO_COLOR=1 $scale weigh target/release/pctools.exe --class document --task "powershell -NoProfile -ExecutionPolicy Bypass -File tools/weigh-task.ps1" || true
+          done | tee scorecard.txt
+          { echo '```'; cat scorecard.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: What the file is made of
+        shell: bash
+        run: |
+          cargo install cargo-bloat --locked || true
+          cargo bloat --release -p pctools-app --crates -n 40 || true
