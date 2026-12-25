@@ -20,8 +20,8 @@ import TryUndo from "../../components/TryUndo.astro";
 import GetIt from "../../components/GetIt.astro";
 import dashboard from "../../assets/screens/dashboard.png";
 import dashboardLight from "../../assets/screens/dashboard-light.png";
-import uninstall from "../../assets/screens/uninstall.png";
-import uninstallLight from "../../assets/screens/uninstall-light.png";
+import classic from "../../assets/screens/classic.png";
+import classicLight from "../../assets/screens/classic-light.png";
 import route from "../../assets/screens/route.png";
 import routeLight from "../../assets/screens/route-light.png";
 import drives from "../../assets/screens/drives.png";
@@ -83,29 +83,29 @@ It never switches off Defender, SmartScreen, the firewall, User Account Control,
 
 </Band>
 
-<Band title={meta.next === "0.11.0" ? "Coming in 0.11.0" : "New in 0.11.0"} tone="sky">
+<Band title={meta.next === "0.12.0" ? "Coming in 0.12.0" : "New in 0.12.0"} tone="sky">
 
 <div class="split news">
 <div>
 
+### [Classic Windows](/software/#classic-windows) brought back
+
+Windows Photo Viewer and classic Notepad are still in Windows, only hidden. .NET 3.5, DirectPlay and Media Player Legacy come from Windows itself. Each shows its plan first, and Undo takes it away again.
+
+### [An old program won't start?](/diagnose/)
+
+Give it the .exe. PC Tools reads what the file says it needs, without running it, and names what is missing.
+
 ### [Uninstall](/software/) that finishes the job
 
-It runs a program's own uninstaller, waits until it is really gone, and lists what it left behind with the reason for each. What you tick goes to a quarantine you can put back.
-
-### [Technician mode](/technician/)
-
-Runs from a USB stick for several PCs. Reports stay on the stick, and each owner gets a page they can read.
-
-### [Privacy](/diagnose/#privacy)
-
-Which apps last used the camera, the microphone and your location, and what each browser extension may do.
+Since 0.11: a program's own uninstaller first, then what it left behind, in a quarantine you can put back.
 
 </div>
 <Shot
-  dark={uninstall}
-  light={uninstallLight}
-  alt="The Uninstall tab: a removed program and four things it left behind, two of them ticked"
-  caption="Only what is certainly the program's own starts out ticked. Sample data."
+  dark={classic}
+  light={classicLight}
+  alt="The Classic Windows tab: older parts of Windows, each with a button to bring it back"
+  caption="What is on the PC, and what can come back. Sample data."
 />
 </div>
 
