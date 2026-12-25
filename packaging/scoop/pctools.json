@@ -1,12 +1,12 @@
 {
-    "version": "0.10.0",
+    "version": "0.12.0",
     "description": "Windows maintenance and diagnostics: health score, cleanup with a preview, crash and boot history, repairs behind a restore point, and an undo for every change.",
     "homepage": "https://github.com/likeBloodMoon/pctools",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/likeBloodMoon/pctools/releases/download/v0.10.0/pctools-0.10.0-x64.zip",
-            "hash": "a7b8667280b9203e041c3a5c4b702e70392bd1244860eff3441d87e42f8eb8ff"
+            "url": "https://github.com/likeBloodMoon/pctools/releases/download/v0.12.0/pctools-0.12.0-x64.zip",
+            "hash": "27dbff2e55d325db896ab217dc66ef4451e5701a4d1a111868a41217ccd1cecc"
         }
     },
     "bin": "pctools-cli.exe",
