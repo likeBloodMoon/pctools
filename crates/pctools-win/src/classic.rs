@@ -378,9 +378,9 @@ fn add_component(
         }
         return r;
     }
-    let Some(part) = part.filter(|_| is_admin) else {
+    if !is_admin {
         return failed(r, NEEDS_ADMIN);
-    };
+    }
 
     steps.begin(format!("Add {}", item.title));
     let ran = match &part {
