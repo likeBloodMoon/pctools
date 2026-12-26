@@ -16,6 +16,7 @@
   - the speed test: Cloudflare's speed test servers
   - the Software page: Microsoft, through Windows Update and winget
   - an older part of Windows you bring back: Windows Update, when Windows has to download it
+  - GitHub, when you install Plumedeck from Classic Windows
   - a Store page or a page of Microsoft's you open to get something back
 - Windows tools such as DISM, netsh and ipconfig are started from `System32` by full path, never by bare name, so a file with the same name sitting next to `pctools.exe` can't run in their place.
 - Everything is logged to `%LOCALAPPDATA%\PCTools\logs`, rotated at 2 MB. In [technician mode](technician.md) the log, the journal and everything else PC Tools keeps stay on the USB stick. Quarantined leftovers are the exception: they stay on the PC they came from.

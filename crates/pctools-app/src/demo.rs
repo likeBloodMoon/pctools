@@ -1059,7 +1059,7 @@ pub mod classic {
                     what: item.what,
                     group: item.group,
                     can_undo: state == State::Here && (back || matches!(item.how, How::Tweak { .. })),
-                    open: (state == State::Here && !item.open.is_empty() || back && matches!(item.how, How::Copy(_)))
+                    open: (state == State::Here && !item.open.is_empty() || back && matches!(item.how, How::Copy(_) | How::Download(_)))
                         .then(|| item.open.into()),
                     state,
                 }
@@ -1076,8 +1076,9 @@ pub mod classic {
         let from = source.map_or(r"C:\Windows.old".into(), |p| p.display().to_string());
         let what = match (item.how, back) {
             (How::Copy(_), true) => format!("copy it from {from}, with a shortcut in the Start menu"),
+            (How::Download(d), true) => format!("download {} into your user folder, with a shortcut in the Start menu", d.url),
             (_, true) => "add it with Windows' own optional features; downloaded from Windows Update if this PC lacks it".into(),
-            (How::Copy(_), false) => "delete the copy and its shortcut".into(),
+            (How::Copy(_) | How::Download(_), false) => "delete the copy and its shortcut".into(),
             (_, false) => "remove it with Windows' own optional features".into(),
         };
         r.changes.push(Change {

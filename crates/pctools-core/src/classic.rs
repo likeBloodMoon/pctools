@@ -1,7 +1,7 @@
 //! Older parts of Windows and how each one comes back: a setting that shows
 //! what is still there, one of Windows' own optional components, or a copy
-//! from an older Windows the user has. PC Tools neither carries nor downloads
-//! copies of Microsoft's programs, so what has none of these ways back is
+//! from an older Windows the user has. The games can also be Plumedeck, our
+//! own. PC Tools neither carries nor downloads copies of Microsoft's programs, so what has none of these ways back is
 //! listed with what to use instead.
 
 use std::collections::BTreeMap;
@@ -49,7 +49,7 @@ impl Group {
                 "Copied from the Windows.old folder an upgrade leaves behind, or from an old drive or backup. PC Tools doesn't download Microsoft's programs."
             }
             Group::Games => {
-                "Microsoft's current versions, from its Store, with ads. The Windows 7 originals refuse to start on newer Windows unless their files are altered, which PC Tools doesn't do."
+                "Plumedeck is a free program of its own, by the maker of PC Tools. The others are Microsoft's current versions, from its Store, with ads. The Windows 7 originals refuse to start on newer Windows unless their files are altered, which PC Tools doesn't do."
             }
             Group::Gone => "",
         }
@@ -81,6 +81,9 @@ pub enum How {
     },
     /// Copied from an older Windows.
     Copy(&'static Program),
+    /// One program file from its maker's releases, checked against the
+    /// checksum here before it is kept.
+    Download(&'static Download),
     /// Searched for in the Microsoft Store.
     Store(&'static str),
     /// No way back; what to use instead.
@@ -96,6 +99,25 @@ pub struct Program {
     /// Smaller than this is only a stub that opens the Store app.
     pub min_bytes: u64,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Download {
+    pub url: &'static str,
+    pub file: &'static str,
+    /// Lower case hex. Empty until there is a release: then the row says so.
+    pub sha256: &'static str,
+    pub max_bytes: u64,
+}
+
+pub const NOT_RELEASED: &str = "It isn't released yet.";
+
+/// The games: <https://github.com/likeBloodMoon/plumedeck>.
+const PLUMEDECK: Download = Download {
+    url: "https://github.com/likeBloodMoon/plumedeck/releases/download/v0.1.0/plumedeck.exe",
+    file: "plumedeck.exe",
+    sha256: "0fe267ba9bfdf9d890dcfb406c57cc8ce9f6480c57dd400f154d0efd20f5e177",
+    max_bytes: 4 << 20,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Item {
@@ -272,6 +294,14 @@ pub const ITEMS: &[Item] = &[
         open: "",
     },
     Item {
+        id: "plumedeck",
+        title: "Plumedeck",
+        what: "Solitaire, Spider, FreeCell, Mines and Mahjong in one small program. No ads, no account, and it never goes online.",
+        group: Group::Games,
+        how: How::Download(&PLUMEDECK),
+        open: "",
+    },
+    Item {
         id: "solitaire",
         title: "Solitaire, Spider and FreeCell",
         what: "Microsoft Solitaire Collection. Also has Pyramid and TriPeaks.",
@@ -314,6 +344,14 @@ pub const ITEMS: &[Item] = &[
 ];
 
 impl Item {
+    /// What the button and the plan say.
+    pub fn verb(&self) -> &'static str {
+        match self.how {
+            How::Download(_) => "Install",
+            _ => "Bring back",
+        }
+    }
+
     pub fn needs_admin(&self) -> bool {
         match self.how {
             How::Tweak { id, .. } => crate::tweaks::catalogue::find(id).is_some_and(|t| t.needs_admin()),
@@ -588,6 +626,10 @@ mod tests {
             assert!(i.what.ends_with('.'), "{}", i.id);
             if let How::Tweak { id, .. } = i.how {
                 assert!(crate::tweaks::catalogue::find(id).is_some(), "{id} is not a tweak");
+            }
+            if let How::Download(d) = i.how {
+                assert!(d.url.starts_with("https://github.com/likeBloodMoon/") && d.url.ends_with(d.file));
+                assert!(d.sha256.is_empty() || d.sha256.len() == 64 && d.sha256 == d.sha256.to_lowercase());
             }
             assert_eq!(matches!(i.how, How::Gone(_)), i.group == Group::Gone, "{}", i.id);
         }

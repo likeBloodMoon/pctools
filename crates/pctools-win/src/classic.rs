@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pctools_core::action::{ActionResult, Change, Mode, Status};
-use pctools_core::classic::{self, Brought, Entry, Found, How, ITEMS, Item, Part, Program, Record, State};
+use pctools_core::classic::{self, Brought, Download, Entry, Found, How, ITEMS, Item, Part, Program, Record, State};
 use pctools_core::cleanup::NEEDS_ADMIN;
 use pctools_core::format::format_bytes;
 use pctools_core::journal::{self, Undo};
@@ -143,6 +143,14 @@ pub fn list(is_admin: bool) -> Vec<Entry> {
                         None => State::Unavailable(NO_OLDER.into()),
                     },
                 },
+                How::Download(d) => match brought {
+                    Some(Brought::Copy { exe, .. }) if exe.is_file() => {
+                        open = Some(exe.clone());
+                        State::Here
+                    }
+                    _ if d.sha256.is_empty() => State::Unavailable(classic::NOT_RELEASED.into()),
+                    _ => State::Off,
+                },
                 How::Store(_) => State::Store,
                 How::Gone(_) => State::Gone,
             };
@@ -223,6 +231,7 @@ pub fn bring_back(item: &Item, source: Option<&Path>, mode: Mode, is_admin: bool
             files,
         } => add_component(item, [capability, feature, parent], files, r, mode, is_admin, steps),
         How::Copy(program) => copy_program(item, program, source, r, mode, steps),
+        How::Download(d) => download_program(item, d, r, mode, steps),
         How::Store(_) => {
             let mut r = r;
             r.status = Status::Skipped;
@@ -536,6 +545,118 @@ fn copy_program(item: &Item, program: &Program, source: Option<&Path>, mut r: Ac
     r
 }
 
+/// Fetches `d` into `to` with Windows' own curl. Kept only when it is byte
+/// for byte the file whose checksum is known; otherwise nothing stays.
+pub fn fetch(d: &Download, to: &Path, steps: &Steps) -> Result<u64, String> {
+    let part = to.with_extension("part");
+    let tidy = |why: String| {
+        let _ = std::fs::remove_file(&part);
+        why
+    };
+    let curl = pctools_core::net::speed::default_curl().display().to_string();
+    let file = part.display().to_string();
+    let max = d.max_bytes.to_string();
+    let args = [
+        "--fail",
+        "--location",
+        "--silent",
+        "--show-error",
+        "--stderr",
+        "-",
+        "--proto",
+        "=https",
+        "--connect-timeout",
+        "20",
+        "--max-time",
+        "300",
+        "--max-filesize",
+        &max,
+        "--output",
+        &file,
+        d.url,
+    ];
+    steps.progress(None, "Downloading");
+    let out = run_hidden(&curl, &args, Duration::from_secs(320)).map_err(tidy)?;
+    if out.code != Some(0) {
+        let why = out.stdout.trim().trim_start_matches("curl: ").to_string();
+        return Err(tidy(format!(
+            "The download didn't work. Check the internet connection, then try again. ({why})"
+        )));
+    }
+    let bytes = std::fs::read(&part).map_err(|e| tidy(e.to_string()))?;
+    if sha256(&bytes).as_deref() != Some(d.sha256) {
+        return Err(tidy(
+            "What arrived isn't the file PC Tools expects, so it was deleted and nothing was installed.".into(),
+        ));
+    }
+    std::fs::rename(&part, to).map_err(|e| tidy(e.to_string()))?;
+    Ok(bytes.len() as u64)
+}
+
+#[cfg(windows)]
+fn sha256(bytes: &[u8]) -> Option<String> {
+    use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+    let mut out = [0u8; 32];
+    // SAFETY: a built-in algorithm handle, and slices with their own lengths.
+    let done = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, &mut out) };
+    done.is_ok().then(|| out.iter().map(|b| format!("{b:02x}")).collect())
+}
+#[cfg(not(windows))]
+fn sha256(_: &[u8]) -> Option<String> {
+    None
+}
+
+fn download_program(item: &Item, d: &Download, mut r: ActionResult, mode: Mode, steps: &Steps) -> ActionResult {
+    let Some(base) = copies_dir() else {
+        return failed(r, "Windows didn't say where your programs go.");
+    };
+    if matches!(Record::load(&Record::default_path()).0.get(item.id), Some(Brought::Copy { exe, .. }) if exe.is_file()) {
+        r.status = Status::Skipped;
+        r.detail = format!("{} is already on this PC.", item.title);
+        return r;
+    }
+    if d.sha256.is_empty() {
+        return failed(r, format!("{}: {}", item.title, classic::NOT_RELEASED));
+    }
+    let dir = base.join(item.title);
+    r.changes = vec![Change {
+        target: dir.display().to_string(),
+        what: format!(
+            "download {} here, check that it is the right file, and add a shortcut to the Start menu",
+            d.url
+        ),
+        bytes: None,
+    }];
+    if mode == Mode::Preview {
+        r.detail = format!("Would install {}, for your account only.", item.title);
+        return r;
+    }
+    steps.begin(format!("Install {}", item.title));
+    let exe = dir.join(d.file);
+    let got = std::fs::create_dir_all(&dir)
+        .map_err(|e| e.to_string())
+        .and_then(|()| fetch(d, &exe, steps));
+    r = match got {
+        Err(e) => {
+            // Only if it is empty: an old copy may still be in it.
+            let _ = std::fs::remove_dir(&dir);
+            failed(r, e)
+        }
+        Ok(bytes) => {
+            r.detail = format!("{} is in the Start menu. ({})", item.title, format_bytes(bytes));
+            let shortcut = shortcut(item.title, &exe);
+            if shortcut.is_none() {
+                r.status = Status::Warning;
+                r.detail = format!("{} is in {}, but its shortcut could not be made.", item.title, dir.display());
+            }
+            remember(item, Brought::Copy { dir, exe, shortcut }, &mut r);
+            r
+        }
+    };
+    steps.finish(r.status.into(), r.detail.clone());
+    r
+}
+
 fn shortcut(title: &str, exe: &Path) -> Option<PathBuf> {
     let menu = PathBuf::from(std::env::var_os("APPDATA")?).join(r"Microsoft\Windows\Start Menu\Programs");
     let link = menu.join(format!("{title}.lnk"));
@@ -547,6 +668,20 @@ fn shortcut(title: &str, exe: &Path) -> Option<PathBuf> {
         false
     };
     made.then_some(link)
+}
+
+/// Deletes a program. Windows can hold on to one for a moment after it was
+/// closed, so a refusal is final only after a few seconds.
+fn remove_soon(exe: &Path) -> std::io::Result<()> {
+    let begun = std::time::Instant::now();
+    loop {
+        match std::fs::remove_file(exe) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && begun.elapsed() < Duration::from_secs(6) => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            done => return done,
+        }
+    }
 }
 
 fn remove_copy(item: &Item, dir: &Path, exe: &Path, shortcut: Option<&Path>, mut r: ActionResult, mode: Mode) -> ActionResult {
@@ -567,7 +702,7 @@ fn remove_copy(item: &Item, dir: &Path, exe: &Path, shortcut: Option<&Path>, mut
     // The program first: Windows refuses that while it is open, and then
     // nothing else has been touched.
     if exe.exists()
-        && let Err(e) = std::fs::remove_file(exe)
+        && let Err(e) = remove_soon(exe)
     {
         return failed(
             r,

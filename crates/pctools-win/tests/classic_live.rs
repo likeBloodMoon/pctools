@@ -209,3 +209,67 @@ fn a_link_opens_its_page_and_not_documents() {
     run("taskkill.exe", &["/F", "/IM", "SystemSettings.exe"]);
     assert!(opened, "Settings didn't open");
 }
+
+/// A download is kept only when it is the file that was meant.
+#[test]
+fn a_download_with_the_wrong_checksum_is_refused() {
+    use pctools_core::classic::Download;
+    let dir = std::env::temp_dir().join(format!("pctools-fetch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("SUMS.txt");
+    let mut file = Download {
+        url: "https://github.com/likeBloodMoon/pctools/releases/download/v0.12.0/SHA256SUMS",
+        file: "SHA256SUMS",
+        sha256: "d18930c5cd84c52e75a9a6413d2be364eb810534f9af81f4eb918187b8d11cf2",
+        max_bytes: 1 << 20,
+    };
+    let steps = pctools_core::steps::Steps::new();
+    let empty = || std::fs::read_dir(&dir).unwrap().count() == 0;
+    pctools_win::classic::fetch(&file, &to, &steps).unwrap();
+    assert!(to.is_file());
+    std::fs::remove_file(&to).unwrap();
+
+    file.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+    let why = pctools_win::classic::fetch(&file, &to, &steps).unwrap_err();
+    assert!(why.contains("isn't the file") && empty(), "{why}");
+
+    file.url = "https://github.com/likeBloodMoon/pctools/releases/download/v0.12.0/no-such-file";
+    let why = pctools_win::classic::fetch(&file, &to, &steps).unwrap_err();
+    assert!(why.contains("didn't work") && empty(), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The whole way: from GitHub to the Start menu, running, and gone again.
+#[test]
+fn plumedeck_installs_runs_and_goes_again() {
+    if !destructive() {
+        return;
+    }
+    let _turn = my_turn();
+    let item = find("plumedeck").unwrap();
+    let steps = Steps::new();
+    let state = || pctools_win::classic::list(false).into_iter().find(|e| e.id == "plumedeck").unwrap();
+    assert_eq!(state().state, State::Off);
+
+    let (r, _, _) = pctools_win::classic::bring_back(item, None, Mode::Preview, false, &steps);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert_eq!(state().state, State::Off, "a preview changes nothing");
+
+    let (r, title, undo) = pctools_win::classic::bring_back(item, None, Mode::Apply, false, &steps);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert!(title.starts_with("Installed") && undo.is_some());
+    let entry = state();
+    assert!(entry.state == State::Here && entry.can_undo);
+    let exe = entry.open.unwrap();
+    let mut game = std::process::Command::new(&exe).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(game.try_wait().unwrap().is_none(), "it closed by itself");
+    let r = pctools_win::classic::take_away(item, Mode::Apply, false, &steps);
+    assert_eq!(r.status, Status::Failed, "it is open: {}", r.detail);
+    game.kill().unwrap();
+    game.wait().unwrap();
+
+    let r = pctools_win::classic::take_away(item, Mode::Apply, false, &steps);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert!(!exe.exists() && state().state == State::Off);
+}

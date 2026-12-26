@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Install Plumedeck** from Classic Windows: Solitaire, Spider, FreeCell, Mines and Mahjong in one small program of its own, without ads. PC Tools downloads it from GitHub, checks it against a known checksum, and takes it away again with Undo. CLI: `classic restore plumedeck`.
+
 ## 0.12.0
 
 - **Classic Windows**, a new tab on Software that brings back older parts of Windows, each with a plan first and an undo. Windows Photo Viewer, classic Notepad and the full right-click menu are still in Windows and only hidden. Windows Media Player Legacy, Steps Recorder, XPS Viewer, Fax and Scan, PowerShell ISE, .NET Framework 3.5 and DirectPlay are added through Windows' own optional features, where this version still offers them. Classic Paint, Calculator and WordPad are copied from an older Windows you have: the `Windows.old` of an upgrade, an old drive or a backup. Solitaire, Minesweeper and Mahjong open in the Microsoft Store. PC Tools carries and downloads no copies of Microsoft's programs, and what is gone for good is listed with what to use instead. CLI: `classic list`, `classic restore`, `classic undo`. See [Software](docs/software.md#classic-windows).

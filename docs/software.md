@@ -60,7 +60,8 @@ This tab brings back parts of older Windows. Each row says whether it is on this
 | Optional parts of Windows | Windows Media Player Legacy, Steps Recorder, XPS Viewer, Fax and Scan, PowerShell ISE | Windows' own optional features (DISM), from Windows Update |
 | For old programs and games | .NET Framework 3.5, DirectPlay | The same |
 | From an older Windows you have | Classic Paint, Calculator, WordPad | Copied into your user folder, with a shortcut in the Start menu |
-| Games | Solitaire, Spider and FreeCell, Minesweeper, Mahjong | Microsoft's current versions, in its Store |
+| Games | [Plumedeck](https://github.com/likeBloodMoon/plumedeck): Solitaire, Spider, FreeCell, Mines and Mahjong, without ads | **Install** downloads one small program from its GitHub releases. PC Tools keeps it only if its checksum is the expected one |
+| | Solitaire Collection, Minesweeper, Mahjong | Microsoft's current versions, in its Store, with ads |
 | Gone for good | Windows PowerShell 2.0, the `wmic` command | They don't; the row names what to use instead |
 
 - **Photo Viewer as the default.** Windows lets no program choose your default apps. PC Tools opens the right page in Settings, and you choose it there.
