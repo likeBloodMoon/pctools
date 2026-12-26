@@ -670,6 +670,20 @@ fn shortcut(title: &str, exe: &Path) -> Option<PathBuf> {
     made.then_some(link)
 }
 
+/// Deletes a program. Windows can hold on to one for a moment after it was
+/// closed, so a refusal is final only after a few seconds.
+fn remove_soon(exe: &Path) -> std::io::Result<()> {
+    let begun = std::time::Instant::now();
+    loop {
+        match std::fs::remove_file(exe) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && begun.elapsed() < Duration::from_secs(6) => {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            done => return done,
+        }
+    }
+}
+
 fn remove_copy(item: &Item, dir: &Path, exe: &Path, shortcut: Option<&Path>, mut r: ActionResult, mode: Mode) -> ActionResult {
     // The record is a file anyone can edit: only a copy's own folder goes.
     let ours = copies_dir().is_some_and(|b| dir == b.join(item.title)) && exe.parent() == Some(dir);
@@ -688,7 +702,7 @@ fn remove_copy(item: &Item, dir: &Path, exe: &Path, shortcut: Option<&Path>, mut
     // The program first: Windows refuses that while it is open, and then
     // nothing else has been touched.
     if exe.exists()
-        && let Err(e) = std::fs::remove_file(exe)
+        && let Err(e) = remove_soon(exe)
     {
         return failed(
             r,
