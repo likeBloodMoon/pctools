@@ -238,3 +238,38 @@ fn a_download_with_the_wrong_checksum_is_refused() {
     assert!(why.contains("didn't work") && empty(), "{why}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The whole way: from GitHub to the Start menu, running, and gone again.
+#[test]
+fn plumedeck_installs_runs_and_goes_again() {
+    if !destructive() {
+        return;
+    }
+    let _turn = my_turn();
+    let item = find("plumedeck").unwrap();
+    let steps = Steps::new();
+    let state = || pctools_win::classic::list(false).into_iter().find(|e| e.id == "plumedeck").unwrap();
+    assert_eq!(state().state, State::Off);
+
+    let (r, _, _) = pctools_win::classic::bring_back(item, None, Mode::Preview, false, &steps);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert_eq!(state().state, State::Off, "a preview changes nothing");
+
+    let (r, title, undo) = pctools_win::classic::bring_back(item, None, Mode::Apply, false, &steps);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert!(title.starts_with("Installed") && undo.is_some());
+    let entry = state();
+    assert!(entry.state == State::Here && entry.can_undo);
+    let exe = entry.open.unwrap();
+    let mut game = std::process::Command::new(&exe).spawn().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert!(game.try_wait().unwrap().is_none(), "it closed by itself");
+    let r = pctools_win::classic::take_away(item, Mode::Apply, false, &steps);
+    assert_eq!(r.status, Status::Failed, "it is open: {}", r.detail);
+    game.kill().unwrap();
+    game.wait().unwrap();
+
+    let r = pctools_win::classic::take_away(item, Mode::Apply, false, &steps);
+    assert_eq!(r.status, Status::Success, "{}", r.detail);
+    assert!(!exe.exists() && state().state == State::Off);
+}

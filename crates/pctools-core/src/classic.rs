@@ -115,7 +115,7 @@ pub const NOT_RELEASED: &str = "It isn't released yet.";
 const PLUMEDECK: Download = Download {
     url: "https://github.com/likeBloodMoon/plumedeck/releases/download/v0.1.0/plumedeck.exe",
     file: "plumedeck.exe",
-    sha256: "",
+    sha256: "0fe267ba9bfdf9d890dcfb406c57cc8ce9f6480c57dd400f154d0efd20f5e177",
     max_bytes: 4 << 20,
 };
 
